@@ -25,7 +25,6 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, getDefaultKey)
 
-  const hasSkip = !!config.skip
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
@@ -35,41 +34,74 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !options.key
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    return createMiddleware(async (c, next) => {
-      const key = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-        || c.req.header('x-real-ip')
-        || 'unknown'
-      const result = store.hit(key, windowMs, limit) as StoreResult
-      const allowed = result.count <= limit
+  // Simple path: no tiers, ban or group. Mirrors the Express adapter: a key or skip
+  // function that returns a plain value and a store that returns a plain result are
+  // never awaited, so next() runs before the middleware yields for the first time.
+  // Only values that are actually promises (async key, async skip, network store)
+  // are awaited. The middleware itself stays async because Hono needs `await next()`.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+
+    // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
+    const apply = (c: Context, key: string, result: StoreResult): Response | undefined => {
       const remaining = Math.max(0, limit - result.count)
-      const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+      const resetAt = result.resetAt
 
       if (standardHeaders) {
         c.header('RateLimit-Limit', String(limit))
         c.header('RateLimit-Remaining', String(remaining))
-        c.header('RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
+        c.header('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       }
       if (legacyHeaders) {
         c.header('X-RateLimit-Limit', String(limit))
         c.header('X-RateLimit-Remaining', String(remaining))
-        c.header('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
+        c.header('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       }
 
-      if (!allowed) {
-        if (retryAfterHeader) {
-          c.header('Retry-After', String(resetIn))
+      if (result.count <= limit) return undefined
+
+      const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      if (retryAfterHeader) {
+        c.header('Retry-After', String(resetIn))
+      }
+      return c.json(buildResponseBody(responseConfig, {
+        limit, remaining: 0, resetIn, resetAt, key
+      }), 429)
+    }
+
+    return createMiddleware(async (c, next) => {
+      // Errors thrown by skip propagate to Hono's error handling, as before
+      if (skipFn) {
+        let skipped = skipFn(c)
+        if (skipped !== true && skipped !== false) skipped = await skipped
+        if (skipped) {
+          await next()
+          return
         }
-        const body = buildResponseBody(responseConfig, {
-          limit, remaining: 0, resetIn, resetAt: result.resetAt, key
-        })
-        return c.json(body, 429)
       }
 
+      let blocked: Response | undefined
+      try {
+        let key = keyFn ? keyFn(c) : getDefaultKey(c)
+        if (typeof key !== 'string') key = await key
+        let result = store.hit(key, windowMs, limit)
+        if (typeof (result as Promise<StoreResult>).then === 'function') result = await result
+        blocked = apply(c, key, result as StoreResult)
+      } catch (error) {
+        // Errors from the key function, the store or the response formatter
+        let action = onStoreError(error as Error, c)
+        if (typeof action !== 'string') action = await action
+        if (action === 'deny') {
+          return c.json({ hitlimit: true, message: 'Rate limit error' }, 429)
+        }
+        await next()
+        return
+      }
+
+      if (blocked) return blocked
       await next()
     })
   }

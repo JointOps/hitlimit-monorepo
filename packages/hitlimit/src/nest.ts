@@ -31,11 +31,150 @@ function getDefaultKey(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown'
 }
 
+type GuardCheck = (request: Request, response: Response) => boolean | Promise<boolean>
+
+function denyOnError(response: Response): false {
+  response.status(429).json({ hitlimit: true, message: 'Rate limit error' })
+  return false
+}
+
+// Builds the per-request check for one resolved config. Built once per config
+// (the module config, and once per route handler with @HitLimit options).
+function createCheck(config: ResolvedConfig<Request>): GuardCheck {
+  const store = config.store
+
+  // Full path: tiers, ban or group — delegates to core checkLimit
+  if ((config.tier && config.tiers) || config.ban || config.group) {
+    return async (request, response) => {
+      if (config.skip) {
+        const shouldSkip = await config.skip(request)
+        if (shouldSkip) {
+          return true
+        }
+      }
+
+      try {
+        const result = await checkLimit(config, request)
+
+        for (const [key, value] of Object.entries(result.headers)) {
+          response.setHeader(key, value)
+        }
+
+        if (!result.allowed) {
+          response.status(429).json(result.body)
+          return false
+        }
+
+        return true
+      } catch (error) {
+        const action = await config.onStoreError(error as Error, request)
+        if (action === 'deny') return denyOnError(response)
+        return true
+      }
+    }
+  }
+
+  // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
+  // function, skip function and store all return plain values the guard returns a
+  // boolean; anything that returns a promise (async key, async skip, network store)
+  // is awaited from that point on and the guard returns a Promise<boolean>.
+  // config.key is the route key, else the module key, else the default key.
+  const keyFn = config.key === getDefaultKey ? undefined : config.key
+  const skipFn = config.skip
+  const onStoreError = config.onStoreError
+  const limit = config.limit
+  const windowMs = config.windowMs
+  const standardHeaders = config.headers.standard
+  const legacyHeaders = config.headers.legacy
+  const retryAfterHeader = config.headers.retryAfter
+  const responseConfig = config.response
+
+  // Errors from the key function, the store or the response formatter
+  const fail = (error: unknown, request: Request, response: Response): boolean | Promise<boolean> => {
+    const action = onStoreError(error as Error, request)
+    if (typeof action === 'string') return action === 'deny' ? denyOnError(response) : true
+    return action.then(resolved => resolved === 'deny' ? denyOnError(response) : true)
+  }
+
+  // Writes headers and, when over the limit, the 429. Returns true when the request may continue.
+  const apply = (response: Response, key: string, result: StoreResult): boolean => {
+    const remaining = Math.max(0, limit - result.count)
+    const resetAt = result.resetAt
+
+    if (standardHeaders) {
+      response.setHeader('RateLimit-Limit', limit)
+      response.setHeader('RateLimit-Remaining', remaining)
+      response.setHeader('RateLimit-Reset', Math.ceil(resetAt / 1000))
+    }
+    if (legacyHeaders) {
+      response.setHeader('X-RateLimit-Limit', limit)
+      response.setHeader('X-RateLimit-Remaining', remaining)
+      response.setHeader('X-RateLimit-Reset', Math.ceil(resetAt / 1000))
+    }
+
+    if (result.count <= limit) return true
+
+    const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+    if (retryAfterHeader) {
+      response.setHeader('Retry-After', resetIn)
+    }
+    const body = typeof responseConfig === 'function'
+      ? responseConfig({ limit, remaining: 0, resetIn, resetAt, key })
+      : { ...responseConfig, limit, remaining: 0, resetIn }
+    response.status(429).json(body)
+    return false
+  }
+
+  const withKey = (request: Request, response: Response, key: string): boolean | Promise<boolean> => {
+    try {
+      const result = store.hit(key, windowMs, limit)
+      if (typeof (result as Promise<StoreResult>).then === 'function') {
+        return (result as Promise<StoreResult>)
+          .then(resolved => apply(response, key, resolved))
+          .then(undefined, error => fail(error, request, response))
+      }
+      return apply(response, key, result as StoreResult)
+    } catch (error) {
+      return fail(error, request, response)
+    }
+  }
+
+  const afterSkip: GuardCheck = (request, response) => {
+    if (!keyFn) {
+      return withKey(request, response, request.ip || request.socket?.remoteAddress || 'unknown')
+    }
+    let key: string | Promise<string>
+    try {
+      key = keyFn(request)
+    } catch (error) {
+      return fail(error, request, response)
+    }
+    if (typeof key === 'string') return withKey(request, response, key)
+    return Promise.resolve(key).then(
+      resolved => withKey(request, response, resolved),
+      error => fail(error, request, response)
+    )
+  }
+
+  if (!skipFn) return afterSkip
+
+  // Errors thrown by skip propagate to Nest (not through onStoreError)
+  return (request, response) => {
+    const skipped = skipFn(request)
+    if (skipped === true) return true
+    if (skipped === false) return afterSkip(request, response)
+    return Promise.resolve(skipped).then(resolved => resolved ? true : afterSkip(request, response))
+  }
+}
+
 @Injectable()
 export class HitLimitGuard implements CanActivate {
   private config: ResolvedConfig<Request>
   private store: HitLimitStore
   private reflector: Reflector
+  private readonly defaultCheck: GuardCheck
+  // Route options are static metadata, so each handler's merged config and check are built once
+  private readonly checks = new WeakMap<Function, GuardCheck>()
 
   constructor(
     @Inject(HITLIMIT_OPTIONS) private options: HitLimitModuleOptions,
@@ -44,103 +183,28 @@ export class HitLimitGuard implements CanActivate {
     this.reflector = reflector || new Reflector()
     this.store = options.store ?? memoryStore()
     this.config = resolveConfig(options, this.store, getDefaultKey)
+    this.defaultCheck = createCheck(this.config)
   }
 
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
-    const request = context.switchToHttp().getRequest<Request>()
-    const response = context.switchToHttp().getResponse<Response>()
-
-    const routeOptions = this.reflector.get<HitLimitOptions<Request>>(
-      HITLIMIT_ROUTE_OPTIONS,
-      context.getHandler()
-    )
-
-    let config = this.config
-    if (routeOptions) {
-      config = resolveConfig(
-        { ...this.options, ...routeOptions },
-        routeOptions.store ?? this.store,
-        routeOptions.key ?? getDefaultKey
-      )
+    const handler = context.getHandler()
+    let check = this.checks.get(handler)
+    if (check === undefined) {
+      check = this.resolveCheck(handler)
+      this.checks.set(handler, check)
     }
-
-    // Sync fast path: sync store + default key + no skip/tiers/ban/group + no route overrides
-    const store = config.store
-    if (
-      store.isSync === true &&
-      !config.skip &&
-      !(config.tier && config.tiers) &&
-      !config.ban &&
-      !config.group &&
-      !routeOptions?.key
-    ) {
-      return this.canActivateSync(request, response, config)
-    }
-
-    return this.canActivateAsync(request, response, config)
+    const http = context.switchToHttp()
+    return check(http.getRequest<Request>(), http.getResponse<Response>())
   }
 
-  private canActivateSync(request: Request, response: Response, config: ResolvedConfig<Request>): boolean {
-    const key = request.ip || request.socket?.remoteAddress || 'unknown'
-    const result = config.store.hit(key, config.windowMs, config.limit) as StoreResult
-    const allowed = result.count <= config.limit
-    const remaining = Math.max(0, config.limit - result.count)
-    const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-
-    if (config.headers.standard) {
-      response.setHeader('RateLimit-Limit', config.limit)
-      response.setHeader('RateLimit-Remaining', remaining)
-      response.setHeader('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
-    }
-    if (config.headers.legacy) {
-      response.setHeader('X-RateLimit-Limit', config.limit)
-      response.setHeader('X-RateLimit-Remaining', remaining)
-      response.setHeader('X-RateLimit-Reset', Math.ceil(result.resetAt / 1000))
-    }
-
-    if (!allowed) {
-      if (config.headers.retryAfter) {
-        response.setHeader('Retry-After', resetIn)
-      }
-      const body = typeof config.response === 'function'
-        ? config.response({ limit: config.limit, remaining: 0, resetIn, resetAt: result.resetAt, key })
-        : { ...config.response, limit: config.limit, remaining: 0, resetIn }
-      response.status(429).json(body)
-      return false
-    }
-
-    return true
-  }
-
-  private async canActivateAsync(request: Request, response: Response, config: ResolvedConfig<Request>): Promise<boolean> {
-    if (config.skip) {
-      const shouldSkip = await config.skip(request)
-      if (shouldSkip) {
-        return true
-      }
-    }
-
-    try {
-      const result = await checkLimit(config, request)
-
-      Object.entries(result.headers).forEach(([key, value]) => {
-        response.setHeader(key, value)
-      })
-
-      if (!result.allowed) {
-        response.status(429).json(result.body)
-        return false
-      }
-
-      return true
-    } catch (error) {
-      const action = await config.onStoreError(error as Error, request)
-      if (action === 'deny') {
-        response.status(429).json({ hitlimit: true, message: 'Rate limit error' })
-        return false
-      }
-      return true
-    }
+  private resolveCheck(handler: Function): GuardCheck {
+    const routeOptions = this.reflector.get<HitLimitOptions<Request>>(HITLIMIT_ROUTE_OPTIONS, handler)
+    if (!routeOptions) return this.defaultCheck
+    return createCheck(resolveConfig(
+      { ...this.options, ...routeOptions },
+      routeOptions.store ?? this.store,
+      routeOptions.key ?? getDefaultKey
+    ))
   }
 }
 

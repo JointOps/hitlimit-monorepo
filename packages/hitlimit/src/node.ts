@@ -22,71 +22,120 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, getDefaultKey)
 
-  const hasSkip = !!config.skip
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !options.key
+  const limit = config.limit
+  const windowMs = config.windowMs
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    return {
-      check(req: IncomingMessage): HitLimitResult {
-        const key = req.socket?.remoteAddress || 'unknown'
-        const result = store.hit(key, config.windowMs, config.limit) as StoreResult
-        const allowed = result.count <= config.limit
-        const remaining = Math.max(0, config.limit - result.count)
-        const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+  const skippedResult = (): HitLimitResult => ({
+    allowed: true,
+    info: { limit, remaining: limit, resetIn: 0, resetAt: 0, key: '' },
+    headers: {},
+    body: {}
+  })
 
-        const info = {
-          limit: config.limit, remaining, resetIn, resetAt: result.resetAt, key
-        }
-        const headers = buildHeaders(info, config.headers, allowed)
-        const body = allowed ? {} : buildBody(config.response, info)
-
-        return { allowed, info, headers, body }
-      },
-
-      reset(key: string) {
-        return store.reset(key)
+  const errorResult = (action: 'allow' | 'deny'): HitLimitResult => action === 'deny'
+    ? {
+        allowed: false,
+        info: { limit, remaining: 0, resetIn: 0, resetAt: 0, key: '' },
+        headers: {},
+        body: { hitlimit: true, message: 'Rate limit error' }
       }
+    : {
+        allowed: true,
+        info: { limit, remaining: limit, resetIn: 0, resetAt: 0, key: '' },
+        headers: {},
+        body: {}
+      }
+
+  // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
+  // function, skip function and store all return plain values, check() returns a plain
+  // result. Anything that returns a promise (async key, async skip, network store) is
+  // awaited from that point on and check() returns a promise.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+
+    // Errors from the key function, the store or the response formatter
+    const fail = (error: unknown, req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> => {
+      const action = onStoreError(error as Error, req)
+      if (typeof action === 'string') return errorResult(action)
+      return action.then(errorResult)
+    }
+
+    const build = (key: string, result: StoreResult): HitLimitResult => {
+      const allowed = result.count <= limit
+      const remaining = Math.max(0, limit - result.count)
+      const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+
+      const info = { limit, remaining, resetIn, resetAt: result.resetAt, key }
+      const headers = buildHeaders(info, config.headers, allowed)
+      const body = allowed ? {} : buildBody(config.response, info)
+
+      return { allowed, info, headers, body }
+    }
+
+    const withKey = (req: IncomingMessage, key: string): HitLimitResult | Promise<HitLimitResult> => {
+      try {
+        const result = store.hit(key, windowMs, limit)
+        if (typeof (result as Promise<StoreResult>).then === 'function') {
+          return (result as Promise<StoreResult>)
+            .then(resolved => build(key, resolved))
+            .then(undefined, error => fail(error, req))
+        }
+        return build(key, result as StoreResult)
+      } catch (error) {
+        return fail(error, req)
+      }
+    }
+
+    const afterSkip = (req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> => {
+      if (!keyFn) {
+        return withKey(req, req.socket?.remoteAddress || 'unknown')
+      }
+      let key: string | Promise<string>
+      try {
+        key = keyFn(req)
+      } catch (error) {
+        return fail(error, req)
+      }
+      if (typeof key === 'string') return withKey(req, key)
+      return Promise.resolve(key).then(
+        resolved => withKey(req, resolved),
+        error => fail(error, req)
+      )
+    }
+
+    const reset = (key: string) => store.reset(key)
+
+    if (!skipFn) return { check: afterSkip, reset }
+
+    return {
+      // Errors thrown by skip propagate to the caller (not through onStoreError)
+      check(req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> {
+        const skipped = skipFn(req)
+        if (skipped === true) return skippedResult()
+        if (skipped === false) return afterSkip(req)
+        return Promise.resolve(skipped).then(resolved => resolved ? skippedResult() : afterSkip(req))
+      },
+      reset
     }
   }
 
-  // Full async path
+  // Full async path: tiers, ban or group — delegates to core checkLimit
   return {
     async check(req: IncomingMessage): Promise<HitLimitResult> {
       if (config.skip) {
         const shouldSkip = await config.skip(req)
-        if (shouldSkip) {
-          return {
-            allowed: true,
-            info: { limit: config.limit, remaining: config.limit, resetIn: 0, resetAt: 0, key: '' },
-            headers: {},
-            body: {}
-          }
-        }
+        if (shouldSkip) return skippedResult()
       }
 
       try {
         return await checkLimit(config, req)
       } catch (error) {
-        const action = await config.onStoreError(error as Error, req)
-        if (action === 'deny') {
-          return {
-            allowed: false,
-            info: { limit: config.limit, remaining: 0, resetIn: 0, resetAt: 0, key: '' },
-            headers: {},
-            body: { hitlimit: true, message: 'Rate limit error' }
-          }
-        }
-        return {
-          allowed: true,
-          info: { limit: config.limit, remaining: config.limit, resetIn: 0, resetAt: 0, key: '' },
-          headers: {},
-          body: {}
-        }
+        return errorResult(await config.onStoreError(error as Error, req))
       }
     },
 

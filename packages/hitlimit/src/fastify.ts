@@ -5,6 +5,8 @@ import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { memoryStore } from './stores/memory.js'
 
+type HookDone = (err?: Error) => void
+
 function getDefaultKey(req: FastifyRequest): string {
   return req.ip || 'unknown'
 }
@@ -26,7 +28,6 @@ async function hitlimitPlugin(
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, getDefaultKey)
 
-  const hasSkip = !!config.skip
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
@@ -36,41 +37,125 @@ async function hitlimitPlugin(
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !options.key
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    fastify.addHook('onRequest', (request: FastifyRequest, reply: FastifyReply, done) => {
-      const key = request.ip || 'unknown'
-      const result = store.hit(key, windowMs, limit) as StoreResult
-      const allowed = result.count <= limit
+  // Simple path: no tiers, ban or group. Mirrors the Express adapter: a key or skip
+  // function that returns a plain value and a store that returns a plain result run
+  // synchronously and call done() before the hook returns. Anything that returns a
+  // promise (async key, async skip, network store) is awaited from that point on.
+  // This is a callback-style hook, so it must never return a promise: Fastify would
+  // then continue the chain a second time when that promise resolved.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+
+    const deny = (reply: FastifyReply) => {
+      reply.status(429).send({ hitlimit: true, message: 'Rate limit error' })
+    }
+
+    // Errors from the key function, the store or the response formatter
+    const fail = (error: unknown, request: FastifyRequest, reply: FastifyReply, done: HookDone): void => {
+      let action: ReturnType<typeof onStoreError>
+      try {
+        action = onStoreError(error as Error, request)
+      } catch (handlerError) {
+        // A throwing onStoreError fails the request, as it did when the hook was async
+        done(handlerError as Error)
+        return
+      }
+      if (typeof action === 'string') {
+        if (action === 'deny') deny(reply)
+        else done()
+        return
+      }
+      action.then(resolved => {
+        if (resolved === 'deny') deny(reply)
+        else done()
+      }, done)
+    }
+
+    // Writes headers and, when over the limit, the 429. Returns true when the request may continue.
+    const apply = (reply: FastifyReply, key: string, result: StoreResult): boolean => {
       const remaining = Math.max(0, limit - result.count)
-      const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+      const resetAt = result.resetAt
 
       if (standardHeaders) {
         reply.header('RateLimit-Limit', limit)
         reply.header('RateLimit-Remaining', remaining)
-        reply.header('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
+        reply.header('RateLimit-Reset', Math.ceil(resetAt / 1000))
       }
       if (legacyHeaders) {
         reply.header('X-RateLimit-Limit', limit)
         reply.header('X-RateLimit-Remaining', remaining)
-        reply.header('X-RateLimit-Reset', Math.ceil(result.resetAt / 1000))
+        reply.header('X-RateLimit-Reset', Math.ceil(resetAt / 1000))
       }
 
-      if (!allowed) {
-        if (retryAfterHeader) {
-          reply.header('Retry-After', resetIn)
+      if (result.count <= limit) return true
+
+      const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      if (retryAfterHeader) {
+        reply.header('Retry-After', resetIn)
+      }
+      reply.status(429).send(buildResponseBody(responseConfig, {
+        limit, remaining: 0, resetIn, resetAt, key
+      }))
+      return false
+    }
+
+    const withKey = (request: FastifyRequest, reply: FastifyReply, done: HookDone, key: string): void => {
+      let ok: boolean
+      try {
+        const result = store.hit(key, windowMs, limit)
+        if (typeof (result as Promise<StoreResult>).then === 'function') {
+          (result as Promise<StoreResult>)
+            .then(resolved => apply(reply, key, resolved))
+            .then(allowed => { if (allowed) done() }, error => fail(error, request, reply, done))
+          return
         }
-        const body = buildResponseBody(responseConfig, {
-          limit, remaining: 0, resetIn, resetAt: result.resetAt, key
-        })
-        reply.status(429).send(body)
+        ok = apply(reply, key, result as StoreResult)
+      } catch (error) {
+        fail(error, request, reply, done)
         return
       }
+      if (ok) done()
+    }
 
-      done()
+    const afterSkip = (request: FastifyRequest, reply: FastifyReply, done: HookDone): void => {
+      if (!keyFn) {
+        withKey(request, reply, done, request.ip || 'unknown')
+        return
+      }
+      let key: string | Promise<string>
+      try {
+        key = keyFn(request)
+      } catch (error) {
+        fail(error, request, reply, done)
+        return
+      }
+      if (typeof key === 'string') {
+        withKey(request, reply, done, key)
+        return
+      }
+      Promise.resolve(key).then(
+        resolved => withKey(request, reply, done, resolved),
+        error => fail(error, request, reply, done)
+      )
+    }
+
+    if (!skipFn) {
+      fastify.addHook('onRequest', afterSkip)
+      return
+    }
+
+    // Errors thrown by skip propagate: synchronously to Fastify's hook runner, or via done(err).
+    fastify.addHook('onRequest', (request: FastifyRequest, reply: FastifyReply, done: HookDone) => {
+      const skipped = skipFn(request)
+      if (skipped === true) { done(); return }
+      if (skipped === false) { afterSkip(request, reply, done); return }
+      Promise.resolve(skipped).then(resolved => {
+        if (resolved) done()
+        else afterSkip(request, reply, done)
+      }, done)
     })
     return
   }
