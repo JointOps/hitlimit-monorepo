@@ -10,7 +10,7 @@
 import data from './benchmarks.json'
 
 export type Runtime = 'node' | 'bun'
-export type ScenarioKey = 'singleIp' | 'multi1k' | 'multi10k' | 'blocked1k'
+export type ScenarioKey = 'singleIp' | 'multi1k' | 'multi10k' | 'blocked1k' | 'customKey10k'
 export type Verdict = 'ahead' | 'tie' | 'behind'
 export type StoreStatus = 'measured' | 'partial' | 'not-measured'
 

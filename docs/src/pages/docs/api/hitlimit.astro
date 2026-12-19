@@ -51,7 +51,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations</td></tr>
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Resolve tier name per request</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban after repeated violations</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store, or the <code>key</code>/<code>tier</code>/<code>group</code> function, throws. <code>'deny'</code> responds 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code></td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. <code>'deny'</code> responds 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code></td></tr>
       <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
       <tr><td><code>group</code></td><td>string | (req) =&gt; string | Promise&lt;string&gt;</td><td>-</td><td>Namespaces the key as <code>group:&lt;id&gt;:&lt;key&gt;</code>. To share one limit across all clients in a group, also set <code>key</code> to a constant</td></tr>
     </tbody>
@@ -59,7 +59,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <h2 id="returns">Return Value</h2>
 
-  <p>Returns Express (Connect-style) middleware. For other frameworks use the matching subpath export: <code>@joint-ops/hitlimit/fastify</code>, <code>@joint-ops/hitlimit/hono</code> or <code>@joint-ops/hitlimit/nest</code>.</p>
+  <p>Returns Express (Connect-style) middleware. For other frameworks use the matching subpath export: <code>@joint-ops/hitlimit/fastify</code>, <code>@joint-ops/hitlimit/hono</code>, <code>@joint-ops/hitlimit/nest</code>, <code>@joint-ops/hitlimit/node</code>, <code>@joint-ops/hitlimit/koa</code>, <code>@joint-ops/hitlimit/h3</code> or <code>@joint-ops/hitlimit/web</code>.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">type</span> Middleware = (req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;</code></pre>

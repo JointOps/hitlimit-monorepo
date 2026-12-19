@@ -92,7 +92,7 @@ class MySQLStore implements HitLimitStore {
     // ban (if any) alongside the count.
     const conn = await this.pool.getConnection()
     try {
-      await conn.execute(`
+      const [inserted] = await conn.execute(`
         INSERT INTO ${this.prefix}_hits (\`key\`, count, reset_at)
         SELECT ?, LAST_INSERT_ID(1), ? FROM DUAL
         WHERE NOT EXISTS (SELECT 1 FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?)
@@ -115,6 +115,13 @@ class MySQLStore implements HitLimitStore {
           violations: 0,
           banExpiresAt: Number((hitRows as any)[0].ban_expires_at)
         }
+      }
+
+      // The insert was skipped for a ban that was lifted (reset or cleanup)
+      // before the read: nothing was counted, so count this request now.
+      if ((inserted as any).affectedRows === 0) {
+        const hit = await this.hit(key, windowMs, limit)
+        return { count: hit.count, resetAt: hit.resetAt, banned: false, violations: 0, banExpiresAt: 0 }
       }
 
       const hitCount = Number((hitRows as any)[0].count)

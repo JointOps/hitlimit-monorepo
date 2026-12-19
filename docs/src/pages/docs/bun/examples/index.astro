@@ -45,19 +45,17 @@ Bun.<span class="fn">serve</span>({"{"}
 <span class="kw">new</span> <span class="fn">Elysia</span>()
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
-    window: <span class="str">'1m'</span>,
-    <span class="cm">// Required: the plugin's default key is the constant 'unknown'.</span>
-    <span class="cm">// The key function receives {"{"} request {"}"} only.</span>
-    key: ({"{"} request {"}"}) =>
-      request.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
+    window: <span class="str">'1m'</span>
+    <span class="cm">// key defaults to the client IP from server.requestIP(request)</span>
   {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello!'</span>)
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
 
   <p>
-    Without a <code>key</code>, the Elysia plugin counts every request under the single key <code>'unknown'</code>, so all
-    clients share one limit. The <code>X-Forwarded-For</code> key above is only trustworthy behind a proxy that sets the header.
+    Without a <code>key</code>, the Elysia plugin keys on the client IP that Bun reports (<code>server.requestIP(request)</code>),
+    or <code>'unknown'</code> when there is no server (<code>app.handle()</code> without <code>listen()</code>). Behind a reverse proxy
+    that address is the proxy's, so pass a <code>key</code>; it receives <code>{"{"} request, server {"}"}</code>.
   </p>
 
   <div class="code-block">

@@ -53,8 +53,8 @@ const rows = (runtime: Runtime) =>
   <h2 id="redis-cluster">Redis Cluster</h2>
 
   <p>
-    The Redis store takes only two options, <code>url</code> and <code>keyPrefix</code>, and opens its own single-node
-    ioredis connection from the URL. You cannot pass in an existing client, and Redis Cluster is not supported.
+    The Redis store opens a single-node ioredis connection from <code>url</code> (with any <code>redisOptions</code> you pass),
+    or uses an existing single-node ioredis client passed as <code>client</code>. Redis Cluster is not supported.
     Point all instances at the same Redis (or Valkey / Dragonfly / KiviDB) server.
   </p>
 
@@ -145,10 +145,10 @@ const rows = (runtime: Runtime) =>
   <ul>
     <li><strong>Start with memory</strong> — It's the default and the fastest of the stores. Only move to SQLite or Redis when you actually need persistence or multi-instance support.</li>
     <li><strong>Keep keys short</strong> — Shorter keys reduce memory and storage overhead.</li>
-    <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters.</li>
+    <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters, or pass an ioredis client your app already has as <code>client</code>.</li>
     <li><strong>Skip health checks</strong> — Exclude <code>/health</code> and monitoring endpoints from rate limiting.</li>
     <li><strong>Set <code>keyPrefix</code> per service</strong> — When multiple services share Redis, use distinct <code>keyPrefix</code> values to avoid key collisions. Limiters that share one store must also use different keys (for example <code>auth:</code> / <code>read:</code> as above), or they share a counter.</li>
-    <li><strong>Fail open in production</strong> — <code>onStoreError</code> defaults to <code>'allow'</code>, so a Redis outage doesn't block all requests. While Redis is unreachable, each check first waits in ioredis's offline queue and retry loop before <code>onStoreError</code> runs; the store has no timeout option.</li>
+    <li><strong>Fail open in production</strong> — <code>onStoreError</code> defaults to <code>'allow'</code>, so a Redis outage doesn't block all requests. While Redis is unreachable, each check first waits in ioredis's offline queue and retry loop before <code>onStoreError</code> runs, unless you change that through <code>redisOptions</code> (for example <code>commandTimeout</code> or <code>maxRetriesPerRequest</code>).</li>
   </ul>
 </DocsLayout>
 

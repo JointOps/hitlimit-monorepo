@@ -49,7 +49,7 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store, or the <code>key</code>/<code>tier</code>/<code>group</code> function, throws. Return <code>'deny'</code> to respond 429</td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
       <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
     </tbody>
   </table>

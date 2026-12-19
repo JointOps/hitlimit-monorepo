@@ -18,7 +18,7 @@ Bun.serve({
 })
 ```
 
-100 req/min per client IP on Bun.serve. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers. On Elysia, pass a `key` function (the default key is shared by every client); on Hono, the default key is read from `X-Forwarded-For`/`X-Real-IP`.
+100 req/min per client IP on Bun.serve. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers. On Elysia, the default key is the client IP from `server.requestIP(request)` (`'unknown'` when there is no server, e.g. `app.handle()` without `listen()`); on Hono, the default key is read from `X-Forwarded-For`/`X-Real-IP`, which clients can forge unless a trusted proxy sets them.
 
 **[Full Docs](https://hitlimit.jointops.dev/docs/bun)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
@@ -132,9 +132,15 @@ No peer dependency — `bun:sqlite` is built into Bun.
 import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
 
 Bun.serve({ fetch: hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) }, handler) })
+
+// ioredis options for the connection the store creates (TLS, timeouts, retries, ...)
+redisStore({ url: 'rediss://cache:6380', redisOptions: { commandTimeout: 500 } })
+
+// Or reuse your own ioredis client (the store does not close it on shutdown())
+redisStore({ client: existingRedis })
 ```
 
-Peer dep: `ioredis`
+Peer dep: `ioredis`. Valkey, DragonflyDB and KiviDB take the same options.
 
 ### Valkey — open-source Redis fork (BSD-3), drop-in replacement
 
@@ -313,8 +319,8 @@ hitlimit({
 
 ```typescript
 hitlimit({
-  // Called when an async store (Redis, Postgres, ...) throws.
-  // Sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
+  // Called when the store (sync or async), the key function or the response formatter throws.
+  // Errors thrown by skip propagate instead.
   onStoreError: (err, req) => {
     if (new URL(req.url).pathname.startsWith('/admin')) return 'deny'
     return 'allow'
@@ -372,7 +378,7 @@ await limiter.reset('some-key')
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: client IP on Bun.serve; Hono reads X-Forwarded-For/X-Real-IP; Elysia has no IP default)
+  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: client IP on Bun.serve and Elysia; Hono reads X-Forwarded-For/X-Real-IP)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.headers.get('x-tier') || 'free',
@@ -397,7 +403,7 @@ hitlimit({
 
 ## Related
 
-- **[@joint-ops/hitlimit](https://www.npmjs.com/package/@joint-ops/hitlimit)** — same thing, built for Node.js (Express, Fastify, Hono, NestJS)
+- **[@joint-ops/hitlimit](https://www.npmjs.com/package/@joint-ops/hitlimit)** — same thing, built for Node.js (Express, Fastify, Hono, NestJS, Koa, h3, Node.js HTTP, Web Request/Response)
 
 **[Full Documentation](https://hitlimit.jointops.dev/docs/bun)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 

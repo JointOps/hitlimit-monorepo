@@ -122,10 +122,9 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   </ul>
 
   <p>
-    For endpoints with ban detection enabled, the store handles increment, expiry,
-    violation tracking, and ban threshold checking through separate queries. Ban tracking is
-    several sequential queries (2–4 round trips), not one atomic operation; each counter upsert
-    is individually atomic.
+    For endpoints with ban detection enabled, the store runs the ban check, the hit, the violation count
+    and, when the threshold is reached, the ban itself as a single SQL statement (chained CTEs), so the
+    ban path is one round trip. A request that arrives while its key is banned is not counted.
   </p>
 
   <h2 id="characteristics">Characteristics</h2>

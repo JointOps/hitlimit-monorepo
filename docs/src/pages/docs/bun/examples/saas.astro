@@ -136,8 +136,7 @@ Bun.<span class="fn">serve</span>({"{"}
     tier: ({"{"} request {"}"}) => {"{"}
       <span class="kw">return</span> <span class="fn">getUserTier</span>(request) || <span class="str">'free'</span>
     {"}"},
-    <span class="cm">// Always pass a key: the plugin's default key is the constant 'unknown'.</span>
-    <span class="cm">// Here all anonymous callers deliberately share one 'anonymous' bucket.</span>
+    <span class="cm">// Key by workspace; all anonymous callers deliberately share one 'anonymous' bucket.</span>
     key: ({"{"} request {"}"}) => {"{"}
       <span class="kw">const</span> user = <span class="fn">getUser</span>(request)
       <span class="kw">return</span> user ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span> : <span class="str">'anonymous'</span>

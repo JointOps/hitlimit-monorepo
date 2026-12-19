@@ -190,7 +190,8 @@ router.<span class="fn">post</span>(<span class="str">'/token/refresh'</span>, l
     <p>
       With the Redis store, an outage does not produce an immediate rejection: each command first waits in ioredis's
       offline queue and retry loop, and only when it fails does <code>onStoreError</code> run and the 429 go out.
-      The store has no timeout option. The deny response is the fixed body
+      To fail sooner, set ioredis options such as <code>commandTimeout</code> or <code>maxRetriesPerRequest</code> through the
+      store's <code>redisOptions</code>. The deny response is the fixed body
       <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, not your custom <code>response</code>.
     </p>
   </div>

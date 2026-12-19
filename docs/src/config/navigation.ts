@@ -47,6 +47,9 @@ export const nodeNavigation: NavSection[] = [
       { label: 'Hono', href: '/docs/adapters/hono' },
       { label: 'NestJS', href: '/docs/adapters/nestjs' },
       { label: 'Node.js HTTP', href: '/docs/adapters/node' },
+      { label: 'Koa', href: '/docs/adapters/koa' },
+      { label: 'h3', href: '/docs/adapters/h3' },
+      { label: 'Web (Request/Response)', href: '/docs/adapters/web' },
     ],
   },
   {

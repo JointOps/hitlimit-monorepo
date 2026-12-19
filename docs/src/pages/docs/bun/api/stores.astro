@@ -34,10 +34,11 @@ const storeRows = bench.stores.map((s) => {
 
   <p>
     Stores manage rate limit data persistence in hitlimit-bun. Every store implements
-    the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) set
-    <code>isSync = true</code> so the limiter can skip <code>await</code> on the hot path
-    for maximum throughput when no <code>key</code>, <code>skip</code>, <code>tiers</code>,
-    <code>ban</code> or <code>group</code> options are set (<code>hitlimit()</code>, Elysia and Hono adapters).
+    the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) return plain results, and the
+    adapters do not await a plain result: with no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a
+    <code>key</code> and <code>skip</code> that return plain values, the store call costs no promise. These stores
+    also set <code>isSync = true</code>; the Elysia plugin reads it, together with the default key, no
+    <code>skip</code> and the default <code>onStoreError</code>, to register a hook that Elysia runs synchronously.
   </p>
 
   <h2 id="interface">HitLimitStore Interface</h2>
@@ -240,6 +241,18 @@ const storeRows = bench.stores.map((s) => {
         <td><code>'hitlimit:'</code></td>
         <td>Prefix prepended to all Redis keys.</td>
       </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -311,6 +324,18 @@ const storeRows = bench.stores.map((s) => {
         <td><code>'hitlimit:'</code></td>
         <td>Prefix prepended to all Valkey keys.</td>
       </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -380,6 +405,18 @@ const storeRows = bench.stores.map((s) => {
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
         <td>Prefix prepended to all DragonflyDB keys.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
@@ -452,6 +489,18 @@ const storeRows = bench.stores.map((s) => {
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
         <td>Prefix prepended to all KiviDB keys.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
@@ -787,10 +836,11 @@ const storeRows = bench.stores.map((s) => {
 
   <p>
     Set <code>isSync = true</code> if your store's <code>hit()</code> method returns
-    a <code>StoreResult</code> directly (not a <code>Promise</code>). This lets the
-    limiter skip <code>await</code> on the hot path for better performance when no
-    <code>key</code>, <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>
-    options are set.
+    a <code>StoreResult</code> directly (not a <code>Promise</code>). The adapters check the value
+    <code>hit()</code> returns and only await a promise, so a synchronous store is not awaited either way;
+    <code>isSync</code> additionally lets the Elysia plugin, with the default key, no <code>skip</code> and the
+    default <code>onStoreError</code>, register a hook that Elysia runs synchronously. Never set it on a store
+    whose <code>hit()</code> returns a promise.
   </p>
 
   <h2 id="store-comparison">Store Comparison</h2>

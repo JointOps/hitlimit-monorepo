@@ -134,16 +134,18 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
     <strong>How it behaves:</strong> without <code>onStoreError</code> the limiter fails open (<code>'allow'</code>).
     The handler is called for any error thrown while checking the limit, including errors thrown by your own
     <code>key</code> function or <code>response</code> formatter. A <code>'deny'</code> answers with status 429 and the fixed body
-    <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, without rate limit headers or your custom <code>response</code>.
-    The synchronous fast path (memory or SQLite store with the default key and no <code>skip</code>, <code>tiers</code>,
-    <code>ban</code> or <code>group</code>) does not call <code>onStoreError</code>.
+    <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, without your custom <code>response</code>.
+    This applies to synchronous stores (memory, SQLite) as well as network stores, on every adapter.
+    Errors thrown by a <code>skip</code> function are not passed to <code>onStoreError</code>; they propagate to the framework.
   </p>
 
   <p class="note">
-    <strong>When Redis is down:</strong> the Redis-compatible stores use ioredis with its default settings, so a command issued
-    while Redis is unreachable waits in ioredis's offline queue and retry loop before it fails. Only then does
-    <code>onStoreError</code> run, so requests are delayed rather than answered immediately. The store options are only
-    <code>url</code> and <code>keyPrefix</code>; there is no timeout option.
+    <strong>When Redis is down:</strong> by default the Redis-compatible stores create an ioredis connection with ioredis's default
+    settings, so a command issued while Redis is unreachable waits in ioredis's offline queue and retry loop before it fails. Only then
+    does <code>onStoreError</code> run, so requests are delayed rather than answered immediately. To fail sooner, pass ioredis options
+    through <code>redisOptions</code> (for example <code>commandTimeout</code>, <code>maxRetriesPerRequest</code> or
+    <code>enableOfflineQueue: false</code>), or pass your own configured ioredis instance as <code>client</code>.
+    See the <a href="/docs/stores/redis#options">Redis store options</a>.
   </p>
 
   <h2 id="headers">Security Headers</h2>
@@ -226,11 +228,13 @@ Bun.<span class="fn">serve</span>({"{"}
 
   <p class="note">
     <strong>Default keys differ by adapter:</strong> Express and NestJS use <code>req.ip</code>, Fastify uses <code>request.ip</code>
-    (configure Fastify's <code>trustProxy</code>), and <code>Bun.serve</code> uses <code>server.requestIP()</code>.
-    The Hono adapters use the left-most <code>X-Forwarded-For</code> value, then <code>X-Real-IP</code>, then the constant
-    <code>'unknown'</code>, without checking for a trusted proxy, so the header can be forged and clients without it share one bucket.
-    The Elysia plugin's default key is always <code>'unknown'</code>, so every client shares one bucket.
-    With Hono and Elysia, pass an explicit <code>key</code>.
+    (configure Fastify's <code>trustProxy</code>), Koa uses <code>ctx.ip</code> (set <code>app.proxy = true</code> behind a trusted proxy),
+    h3 uses <code>getRequestIP(event)</code> without reading <code>X-Forwarded-For</code>, and <code>Bun.serve</code> and the Elysia plugin
+    use <code>server.requestIP()</code> (Elysia falls back to <code>'unknown'</code> when there is no server, as under <code>app.handle()</code>).
+    The Hono adapters and the Web adapter (<code>@joint-ops/hitlimit/web</code>) use the left-most <code>X-Forwarded-For</code> value,
+    then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>, without checking for a trusted proxy, so the header can be
+    forged and clients without it share one bucket. With Hono and the Web adapter, pass an explicit <code>key</code> unless a proxy
+    you trust overwrites those headers.
   </p>
 
   <h2 id="checklist">Production Checklist</h2>

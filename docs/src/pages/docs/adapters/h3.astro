@@ -1,0 +1,169 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import Tabs from '../../../components/Tabs.astro';
+---
+
+<DocsLayout
+  title="h3 Rate Limit Middleware - hitlimit | h3 v2 Rate Limiter"
+  description="h3 v2 rate limiting with hitlimit. Global or per-route event handler middleware, custom keys, tiered limits, bans and Redis, SQLite or Postgres stores."
+  keywords="h3 rate limit, h3 rate limiter, h3 middleware rate limiting, h3 v2 rate limit, unjs h3 rate limit, nitro rate limit, h3 api throttle"
+>
+  <h1>h3 Adapter</h1>
+
+  <p>The h3 adapter, exported from <code>@joint-ops/hitlimit/h3</code>, returns an h3 event handler that works as global middleware or as route middleware. It is written for <strong>h3 v2</strong> (<code>event.req</code>, <code>event.res</code>); the peer dependency is <code>h3 &gt;=2.0.0</code>.</p>
+
+  <p><strong>h3 v1 is not supported, and neither are Nuxt 3 and Nuxt 4</strong>, which ship h3 v1.</p>
+
+  <h2 id="installation">Installation</h2>
+
+  <Tabs
+    tabs={[
+      { label: 'npm', content: 'npm install @joint-ops/hitlimit h3' },
+      { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit h3' },
+      { label: 'yarn', content: 'yarn add @joint-ops/hitlimit h3' },
+      { label: 'bun', content: 'bun add @joint-ops/hitlimit h3' },
+    ]}
+  />
+
+  <h2 id="basic-usage">Basic Usage</h2>
+
+  <p>Register the handler with <code>app.use()</code> to limit every route:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">app.ts</span></div>
+    <pre><code><span class="kw">import</span> {"{"} H3, serve {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
+<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+
+<span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">H3</span>()
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>
+{"}"}))
+
+app.<span class="fn">get</span>(<span class="str">'/'</span>, () =&gt; <span class="str">'Hello'</span>)
+
+<span class="fn">serve</span>(app, {"{"} port: <span class="num">3000</span> {"}"})</code></pre>
+  </div>
+
+  <p>When a request is allowed, the handler sets the <code>RateLimit-*</code> and <code>X-RateLimit-*</code> headers on <code>event.res.headers</code> and returns <code>undefined</code>, so h3 continues with the next middleware or the route handler. h3 merges those headers into whatever the route returns, including a raw <code>Response</code>. When a request is blocked, it sets status 429 and <code>Retry-After</code> and returns the JSON body, which ends the request.</p>
+
+  <h2 id="route-specific">Route-Specific Rate Limiting</h2>
+
+  <p>Pass the handler in a route's <code>middleware</code> array to limit only that route:</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} H3, defineHandler {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
+<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+
+<span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">H3</span>()
+
+app.<span class="fn">post</span>(<span class="str">'/login'</span>, <span class="fn">defineHandler</span>({"{"}
+  middleware: [<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})],
+  handler: () =&gt; ({"{"} ok: <span class="kw">true</span> {"}"})
+{"}"}))
+
+app.<span class="fn">get</span>(<span class="str">'/public'</span>, () =&gt; <span class="str">'not limited'</span>)</code></pre>
+  </div>
+
+  <p>The source also describes use as the default export of a Nitro v3 <code>server/middleware/*.ts</code> file (<code>defineHandler(hitlimit(...))</code>). That has not been tested inside Nitro.</p>
+
+  <h2 id="default-key">Default Key and Proxies</h2>
+
+  <p>The default key is <code>getRequestIP(event)</code>: the address the server runtime resolved for the connection. <code>X-Forwarded-For</code> is not read, because clients can set it. When no address is known, the key is <code>'unknown'</code>, shared by every such request.</p>
+
+  <p>Behind a reverse proxy, every request arrives from the proxy's address. If your proxy overwrites <code>X-Forwarded-For</code>, key on it explicitly:</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} getRequestIP {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  <span class="cm">// Only when a proxy you trust overwrites X-Forwarded-For</span>
+  key: (event) =&gt; <span class="fn">getRequestIP</span>(event, {"{"} xForwardedFor: <span class="kw">true</span> {"}"}) ?? <span class="str">'unknown'</span>
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="custom-key">Custom Key Extraction</h2>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  key: (event) =&gt; event.req.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) || <span class="str">'anonymous'</span>
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="skip-requests">Skipping Requests</h2>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  skip: (event) =&gt; event.url.pathname === <span class="str">'/health'</span>
+{"}"}))</code></pre>
+  </div>
+
+  <p>Errors thrown by <code>skip</code> propagate to h3; they are not passed to <code>onStoreError</code>.</p>
+
+  <h2 id="tiered-limits">Tiered Limits, Bans and Groups</h2>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  tiers: {"{"}
+    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
+    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}
+  {"}"},
+  tier: (event) =&gt; event.req.headers.<span class="fn">get</span>(<span class="str">'x-plan'</span>) || <span class="str">'free'</span>,
+  ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"}
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="error-handling">Error Handling</h2>
+
+  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to let the request through, or <code>'deny'</code> to answer 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Errors thrown by later middleware or the route handler are not sent to <code>onStoreError</code>.</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  onStoreError: (error, event) =&gt; {"{"}
+    console.<span class="fn">error</span>(<span class="str">'rate limiter error'</span>, error)
+    <span class="kw">return</span> <span class="str">'allow'</span>
+  {"}"}
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="with-stores">Using with Stores</h2>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})
+{"}"}))</code></pre>
+  </div>
+
+  <p>With no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the handler returns synchronously. Anything that returns a promise, such as a network store, is awaited.</p>
+
+  <h2 id="next-steps">Next Steps</h2>
+
+  <ul>
+    <li><a href="/docs/configuration/options">Configuration Options</a> - All available options</li>
+    <li><a href="/docs/stores/overview">Stores</a> - Memory, SQLite, Redis and more</li>
+    <li><a href="/docs/adapters/web">Web Request/Response Adapter</a> - Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+</style>

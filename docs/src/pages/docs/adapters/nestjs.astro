@@ -127,7 +127,7 @@ import Tabs from '../../../components/Tabs.astro';
 {"}"})</code></pre>
   </div>
 
-  <p><strong>Known limitation:</strong> with the default memory store (or another synchronous store such as SQLite), a module-level <code>key</code> is currently ignored, and the guard keys on <code>req.ip</code> (falling back to the socket address). A custom key is honoured only when an async store (e.g. Redis), <code>skip</code>, <code>tiers</code>/<code>tier</code>, <code>ban</code> or <code>group</code> is configured. Otherwise a route must set its own <code>key</code> via <code>@HitLimit</code>, and the route-level <code>key</code> is then used for that route.</p>
+  <p>A module-level <code>key</code> applies to every route, with any store. A route's <code>@HitLimit</code> options are merged over the module options, so a route without its own <code>key</code> uses the module <code>key</code>, and a route-level <code>key</code> replaces it for that route.</p>
 
   <h2 id="with-stores">Using with Stores</h2>
 

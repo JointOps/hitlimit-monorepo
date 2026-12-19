@@ -147,7 +147,7 @@ interface HitLimitLogger {
 
 ## Related Packages
 
-- [@joint-ops/hitlimit](https://www.npmjs.com/package/@joint-ops/hitlimit) — Rate limiting for Node.js (Express, Fastify, Hono, NestJS)
+- [@joint-ops/hitlimit](https://www.npmjs.com/package/@joint-ops/hitlimit) — Rate limiting for Node.js (Express, Fastify, Hono, NestJS, Koa, h3, Node.js HTTP, Web Request/Response)
 - [@joint-ops/hitlimit-bun](https://www.npmjs.com/package/@joint-ops/hitlimit-bun) — Rate limiting for Bun (Bun.serve, Elysia, Hono)
 
 ## License

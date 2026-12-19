@@ -74,27 +74,84 @@ export default app
 ### NestJS (Node.js)
 ```typescript
 import { Module } from '@nestjs/common'
-import { HitlimitModule } from '@joint-ops/hitlimit/nestjs'
+import { APP_GUARD } from '@nestjs/core'
+import { HitLimitModule, HitLimitGuard } from '@joint-ops/hitlimit/nest'
 
 @Module({
-  imports: [HitlimitModule.forRoot({ limit: 100, window: '1m' })]
+  imports: [HitLimitModule.register({ limit: 100, window: '1m' })],
+  providers: [{ provide: APP_GUARD, useClass: HitLimitGuard }]
 })
 export class AppModule {}
 ```
+A module-level `key` applies to every route; `@HitLimit({...})` route options are merged over the module options.
+
+### Koa (Node.js)
+```typescript
+import Koa from 'koa'
+import { hitlimit } from '@joint-ops/hitlimit/koa'
+
+const app = new Koa()
+app.use(hitlimit({ limit: 100, window: '1m' }))
+app.use((ctx) => { ctx.body = 'Hello' })
+app.listen(3000)
+```
+Default key: `ctx.ip` (honours Koa's `app.proxy`). Tested on Koa 3; peer range `koa >=2`.
+
+### h3 v2 (Node.js)
+```typescript
+import { H3, serve } from 'h3'
+import { hitlimit } from '@joint-ops/hitlimit/h3'
+
+const app = new H3()
+app.use(hitlimit({ limit: 100, window: '1m' }))
+app.get('/', () => 'Hello')
+serve(app, { port: 3000 })
+```
+h3 v2 only. h3 v1 is not supported, so neither are Nuxt 3 and Nuxt 4 (they ship h3 v1). Default key: `getRequestIP(event)`; `X-Forwarded-For` is not read.
+
+### Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers)
+```typescript
+import { createHitLimit, withHitLimit } from '@joint-ops/hitlimit/web'
+
+// createHitLimit(options) -> { check, limit, reset }
+const limiter = createHitLimit({ limit: 10, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
+
+export async function GET(request: Request) {      // Next.js route handler
+  const { response, headers } = await limiter.limit(request)
+  if (response) return response                    // the 429 Response
+  return Response.json({ hello: 'world' }, { headers })
+}
+
+// withHitLimit(options, handler) wraps a (request, ...rest) => Response handler
+export default {
+  fetch: withHitLimit(
+    { limit: 100, window: '1m', key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown' },
+    (req, env, ctx) => new Response('Hello')
+  )
+}
+```
+- `check(request, context?)` returns `null` or the 429 `Response`; `limit(request, context?)` returns `{ response, headers, info }`; `reset(key)` clears a key.
+- The optional `context` (with `withHitLimit`, the handler's second argument) is passed to `key`, `skip`, `tier`, `group` and `onStoreError`.
+- Default key: first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`. Clients can forge these headers; supply a `key` unless a trusted proxy overwrites them.
+- Tested on Node.js with the standard Request/Response classes; not run inside Next.js, Deno or Cloudflare Workers.
 
 ### Bun.serve (Bun)
 ```typescript
-import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { hitlimit, createHitLimit } from '@joint-ops/hitlimit-bun'
 
-const limiter = hitlimit({ limit: 100, window: '1m' })
-
+// Wrap the fetch handler
 Bun.serve({
   port: 3000,
-  async fetch(req) {
-    const result = await limiter.check(req)
-    if (!result.allowed) {
-      return new Response('Rate limited', { status: 429 })
-    }
+  fetch: hitlimit({ limit: 100, window: '1m' }, (req) => new Response('Hello from Bun!'))
+})
+
+// Or check manually: check() returns null, or the 429 Response
+const limiter = createHitLimit({ limit: 100, window: '1m' })
+Bun.serve({
+  port: 3001,
+  async fetch(req, server) {
+    const blocked = await limiter.check(req, server)
+    if (blocked) return blocked
     return new Response('Hello from Bun!')
   }
 })
@@ -110,6 +167,7 @@ new Elysia()
   .get('/', () => 'Hello!')
   .listen(3000)
 ```
+Default key: the client IP from `server.requestIP(request)`, or `'unknown'` when there is no server (`app.handle()` without `listen()`). `key`, `skip`, `tier`, `group` and `onStoreError` receive `{ request, server }`.
 
 ## Tiered Rate Limiting (SaaS)
 ```typescript
@@ -130,14 +188,17 @@ hitlimit({
 | limit | number | 100 | Maximum requests per window |
 | window | string | '1m' | Time window ('30s', '1m', '15m', '1h', '1d') |
 | store | Store | memoryStore() | Storage backend |
-| key | (req) => string | req.ip | Function to identify the client |
-| skip | (req) => boolean | undefined | Skip rate limiting for certain requests |
+| key | (req) => string \| Promise<string> | client IP (adapter-specific, see below) | Function to identify the client |
+| skip | (req) => boolean \| Promise<boolean> | undefined | Skip rate limiting for certain requests |
 | tiers | object | undefined | Tier definitions for SaaS apps |
 | tier | (req) => string | undefined | Function to determine user's tier |
-| ban | object | undefined | Auto-ban configuration for abuse |
-| headers | boolean | true | Send rate limit headers |
-| onLimited | function | undefined | Custom handler when rate limited |
-| onError | function | undefined | Error handler ('allow' or 'deny') |
+| ban | { threshold, duration } | undefined | Auto-ban configuration for abuse |
+| group | string \| (req) => string | undefined | Namespaces the key as group:<id>:<key> |
+| response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
+| headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send |
+| onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
+
+Default keys: Express, NestJS, Node.js HTTP use `req.ip`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`. Hono (Node.js and Bun) and the Web adapter read the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`; clients can forge these headers.
 
 ## Storage Backends
 
@@ -154,6 +215,9 @@ hitlimit({
 
 ### Redis Store
 - Atomic Lua scripts via ioredis defineCommand()
+- Options: url, keyPrefix, redisOptions (passed to the ioredis constructor; ignored with client), client (an existing ioredis client; the store does not close a client it did not create)
+- ioredis auto-pipelining is off by default; enable it with redisOptions: { enableAutoPipelining: true }
+- Valkey, DragonflyDB and KiviDB stores take the same options
 - Distributed across multiple instances
 - Requires: ioredis peer dependency
 - Best for: horizontal scaling, multi-instance
@@ -174,7 +238,7 @@ hitlimit({
 
 ### KiviDB Store
 - KiviDB is a Redis-compatible in-memory database written in Rust (AGPL-3.0, commercial licence available)
-- Thin wrapper over RedisStore — same ioredis client, same Lua scripts, same options (url, keyPrefix)
+- Thin wrapper over RedisStore — same ioredis client, same Lua scripts, same options (url, keyPrefix, redisOptions, client)
 - Requires a Lua-enabled KiviDB build (the -lua or -full Docker image, e.g. kividb/kividb:v1.3.0-lua); the default image rejects EVAL
 - KiviDB listens on port 6380 by default; the store's url default is redis://localhost:6379, so set it explicitly
 - Single node only (no cluster), like the Redis store
@@ -183,7 +247,8 @@ hitlimit({
 - Requires: ioredis peer dependency
 
 ### Postgres Store
-- Named prepared statements for query plan caching
+- Named prepared statements for query plan caching (Node.js)
+- With ban enabled, ban check, hit, violation count and ban run as one SQL statement (one round trip)
 - Distributed across multiple instances
 - Requires: pg peer dependency
 - Best for: teams already using Postgres
@@ -212,8 +277,11 @@ hitlimit({
 | Express | Yes | — | @joint-ops/hitlimit |
 | Fastify | Yes | — | @joint-ops/hitlimit/fastify |
 | Hono | Yes | Yes | @joint-ops/hitlimit/hono or hitlimit-bun/hono |
-| NestJS | Yes | — | @joint-ops/hitlimit/nestjs |
+| NestJS | Yes | — | @joint-ops/hitlimit/nest |
 | Node.js HTTP | Yes | — | @joint-ops/hitlimit/node |
+| Koa | Yes | — | @joint-ops/hitlimit/koa |
+| h3 (v2 only) | Yes | — | @joint-ops/hitlimit/h3 |
+| Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers) | Yes | — | @joint-ops/hitlimit/web |
 | Bun.serve | — | Yes | @joint-ops/hitlimit-bun |
 | Elysia | — | Yes | @joint-ops/hitlimit-bun/elysia |
 
@@ -282,7 +350,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 ### vs express-rate-limit
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
-- hitlimit has 8 framework adapters (express-rate-limit has 1)
+- hitlimit has 11 framework adapters (express-rate-limit has 1)
 - hitlimit has built-in tiered limits (express-rate-limit requires manual code)
 - hitlimit uses human-readable time ('1m' vs 60000)
 - Both have zero runtime dependencies
@@ -311,7 +379,8 @@ hitlimit accepts human-readable durations:
 When a request is rate limited, hitlimit sends standard headers:
 - RateLimit-Limit: maximum requests allowed
 - RateLimit-Remaining: requests remaining in window
-- RateLimit-Reset: seconds until window resets
+- RateLimit-Reset: Unix timestamp (seconds) when the window resets
+- X-RateLimit-Limit / X-RateLimit-Remaining / X-RateLimit-Reset: legacy equivalents
 - Retry-After: seconds to wait (on 429 responses)
 
 ## Error Handling
@@ -319,10 +388,11 @@ When a request is rate limited, hitlimit sends standard headers:
 hitlimit({
   limit: 100,
   window: '1m',
-  onError: (err) => 'allow' // fail-open: allow requests if store fails
-  // onError: (err) => 'deny' // fail-closed: deny requests if store fails
+  onStoreError: (err, req) => 'allow' // fail-open (default): allow requests if the store fails
+  // onStoreError: (err, req) => 'deny' // fail-closed: 429 { hitlimit: true, message: 'Rate limit error' }
 })
 ```
+`onStoreError` is called when the store (sync stores such as memory and SQLite included), the `key` function or the `response` formatter throws, on every adapter. Errors thrown by `skip` propagate to the framework instead.
 
 ## Auto-Ban
 ```typescript

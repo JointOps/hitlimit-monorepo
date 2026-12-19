@@ -108,7 +108,7 @@ Bun.<span class="fn">serve</span>({"{"}
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Function to resolve which tier a request belongs to</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban clients after repeated violations (<code>threshold</code> + <code>duration</code>)</td></tr>
       <tr><td><code>group</code></td><td>string | (req) =&gt; string</td><td>-</td><td>Group identifier; namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code></td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code></td><td>Handler called when the store (or key function) throws. <code>'deny'</code> sends a 429</td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code></td><td>Handler called when the store, the key function or the <code>response</code> formatter throws, for sync stores (memory, SQLite) as well as async ones. <code>'deny'</code> sends a 429. Errors thrown by <code>skip</code> propagate</td></tr>
     </tbody>
   </table>
 
@@ -116,7 +116,7 @@ Bun.<span class="fn">serve</span>({"{"}
 
   <p>
     For Elysia and Hono, use the built-in adapters. They set rate limit headers and send the 429 response automatically.
-    Default keys differ. The Hono adapter keys on <code>X-Forwarded-For</code>, then <code>X-Real-IP</code>, then <code>'unknown'</code>. The Elysia plugin does not extract a client IP: its default key is the constant <code>'unknown'</code> (one counter shared by all clients), so always pass a <code>key</code> with Elysia.
+    Default keys differ. The Hono adapter keys on <code>X-Forwarded-For</code>, then <code>X-Real-IP</code>, then <code>'unknown'</code>. The Elysia plugin keys on the client IP from <code>server.requestIP(request)</code>, falling back to <code>'unknown'</code> when there is no server (for example <code>app.handle()</code> without <code>listen()</code>). Its <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and <code>onStoreError</code> functions receive <code>{"{"} request, server {"}"}</code>.
   </p>
 
   <h3>Elysia Plugin</h3>
@@ -136,9 +136,8 @@ Bun.<span class="fn">serve</span>({"{"}
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
-    window: <span class="str">'1m'</span>,
-    <span class="cm">// Required for per-client limits (default key is the constant 'unknown')</span>
-    <span class="fn">key</span>: ({"{"} request {"}"}) => request.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>]?.<span class="fn">trim</span>() || <span class="str">'anonymous'</span>
+    window: <span class="str">'1m'</span>
+    <span class="cm">// key defaults to the client IP from server.requestIP(request)</span>
   {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello!'</span>)
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>

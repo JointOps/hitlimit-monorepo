@@ -81,6 +81,35 @@ import { hitlimit } from '@joint-ops/hitlimit-bun/hono'
 app.use(hitlimit({ limit: 100, window: '1m' }))
 ```
 
+### Koa
+
+```typescript
+import { hitlimit } from '@joint-ops/hitlimit/koa'
+app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on ctx.ip
+```
+
+### h3 (v2)
+
+```typescript
+import { hitlimit } from '@joint-ops/hitlimit/h3'
+app.use(hitlimit({ limit: 100, window: '1m' })) // h3 v2 only; Nuxt 3/4 ship h3 v1 and are not supported
+```
+
+### Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers)
+
+```typescript
+import { createHitLimit } from '@joint-ops/hitlimit/web'
+
+// The default key reads X-Forwarded-For / X-Real-IP, which clients can forge:
+// pass your own key unless a proxy you trust overwrites those headers.
+const limiter = createHitLimit({ limit: 100, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
+
+export async function GET(request: Request) {
+  const blocked = await limiter.check(request) // null, or the 429 Response
+  return blocked ?? Response.json({ ok: true })
+}
+```
+
 ## Why hitlimit
 
 <!-- BENCH:ROOT_SUMMARY -->
@@ -93,7 +122,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 - **No third-party runtime dependencies** — one internal package (`@joint-ops/hitlimit-types`); store drivers are optional peer dependencies
 - **Tiered limits** — Free, Pro, Enterprise in one config
 - **Auto-ban** — Block repeat offenders without custom code
-- **Every framework** — Express, Fastify, Hono, NestJS, Bun.serve, Elysia
+- **Every framework** — Express, Fastify, Hono, NestJS, Koa, h3, raw Node.js HTTP and Web `Request`/`Response` handlers on Node.js; Bun.serve, Elysia and Hono on Bun
 - **TypeScript-first** — Full type safety across both packages
 
 <!-- BENCH:NOTE -->
@@ -155,8 +184,8 @@ hitlimit({
     retryAfter: true  // Retry-After
   },
 
-  // Store error handling (per-request). Called when an async store (Redis, Postgres, ...) throws;
-  // sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
+  // Store error handling (per-request). Called when the store (sync or async), the key function
+  // or the response formatter throws. Errors thrown by skip propagate instead.
   onStoreError: (err, req) => {
     if (req.path.startsWith('/admin')) return 'deny'
     return 'allow'

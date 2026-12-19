@@ -10,6 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **KiviDB store** (`@joint-ops/hitlimit/stores/kividb`, `@joint-ops/hitlimit-bun/stores/kividb`): thin wrapper over the Redis store for KiviDB, a Redis-compatible database. Requires a Lua-enabled KiviDB build (the `-lua` or `-full` image); tested against KiviDB 1.3.0.
+- **Web Request/Response adapter** (`@joint-ops/hitlimit/web`) — `createHitLimit()` returns `{ check, limit, reset }` and `withHitLimit(options, handler)` wraps a `(request, ...rest) => Response` handler, for Next.js route handlers and middleware, Remix, SvelteKit, Astro endpoints, Deno and Cloudflare Workers. The default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`; clients can forge those headers, so pass a `key` unless a trusted proxy overwrites them. Tested on Node.js with the standard `Request`/`Response` classes, not inside those platforms.
+- **Koa adapter** (`@joint-ops/hitlimit/koa`) — middleware keyed on `ctx.ip` by default. Tested on Koa 3; peer range `koa >=2`.
+- **h3 adapter** (`@joint-ops/hitlimit/h3`) — event handler for h3 v2, usable with `app.use()` or a route's `middleware` array, keyed on `getRequestIP(event)` by default. h3 v1, and so Nuxt 3 and 4, is not supported.
+- **Redis-family store options** (Redis, Valkey, DragonflyDB, KiviDB; Node.js and Bun) — `redisOptions` is passed to the ioredis constructor, and `client` uses an existing ioredis client, which the store does not close on `shutdown()`. ioredis auto-pipelining stays off by default; turn it on with `redisOptions: { enableAutoPipelining: true }`.
 
 ### Fixed
 - **Valkey and Dragonfly stores** (`@joint-ops/hitlimit`) — could not be imported in Node (`ERR_MODULE_NOT_FOUND`) because of an extensionless relative import in the built ESM output
@@ -17,9 +21,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`Bun.serve` adapter** — a `response` formatter function produced an empty 429 body on the fast paths; plain-object responses now also include `limit`, `remaining` and `resetIn` like every other path
 - **`Bun.serve` adapter** — rate limit headers on a response could describe a different, overlapping request when the handler was async
 - **SQLite store** — cleanup timer no longer keeps the process alive
+- **`onStoreError` with synchronous stores** — errors from the memory and SQLite stores bypassed `onStoreError` on the fast paths; every adapter (Express, Fastify, Hono, NestJS, Node.js HTTP on Node.js; Bun.serve, Elysia, Hono on Bun) now routes them through it. Errors thrown by a `key` function or `response` formatter also go to `onStoreError`; errors thrown by `skip` propagate to the framework
+- **NestJS** — a `key` set in `HitLimitModule.register()` was ignored with synchronous stores unless `skip`, tiers, ban or group was set; it is now honoured for every route without its own `key`
+- **Elysia plugin** — the default key was the constant `'unknown'`, so every client shared one counter; it is now the client IP from `server.requestIP(request)`, falling back to `'unknown'` when there is no server (e.g. `app.handle()` without `listen()`). `key`, `skip`, `tier`, `group` and `onStoreError` receive `{ request, server }`
 
 ### Changed
 - **`RateLimit-Reset` header** — the fast paths (default options) sent seconds remaining while the documented behaviour and every other path send a Unix timestamp; all paths and adapters now send the Unix timestamp. Clients that read this header as a delta on the default configuration need to switch to `Retry-After` or subtract the current time.
+- **Synchronous fast path** — with no tiers, ban or group, adapters no longer create a promise or wait a microtask when the `key` function, `skip` function and store all return plain values; only values that are promises are awaited. Applies to a custom `key` or `skip`, not just the defaults. The Hono middleware skips the awaits but remains an async function, as Hono requires
+- **Postgres store** — with `ban` configured, ban check, hit, violation count and ban run as one SQL statement (one round trip) instead of two to four queries
+- **MySQL store** — with `ban` configured, the ban check is folded into the hit's two statements, one round trip fewer per request
 
 ---
 

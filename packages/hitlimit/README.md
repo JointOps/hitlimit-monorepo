@@ -16,7 +16,7 @@ import { hitlimit } from '@joint-ops/hitlimit'
 app.use(hitlimit()) // 100 req/min per IP. Done.
 ```
 
-Works with **Express**, **Fastify**, **Hono**, **NestJS**, and raw **Node.js HTTP** — no separate adapter packages (the Fastify adapter needs `fastify-plugin`), no wrappers, no boilerplate.
+Works with **Express**, **Fastify**, **Hono**, **NestJS**, **Koa**, **h3** (v2), raw **Node.js HTTP**, and any Web `Request`/`Response` handler (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers) — no separate adapter packages (the Fastify adapter needs `fastify-plugin`), no wrappers, no boilerplate.
 
 **[Full Docs](https://hitlimit.jointops.dev)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
@@ -92,6 +92,57 @@ const server = http.createServer(async (req, res) => {
 })
 ```
 
+### Koa
+
+```typescript
+import Koa from 'koa'
+import { hitlimit } from '@joint-ops/hitlimit/koa'
+
+const app = new Koa()
+app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on ctx.ip (set app.proxy = true behind a trusted proxy)
+```
+
+Tested on Koa 3; the peer range is `koa >=2`.
+
+### h3 (v2)
+
+```typescript
+import { H3, serve } from 'h3'
+import { hitlimit } from '@joint-ops/hitlimit/h3'
+
+const app = new H3()
+app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on getRequestIP(event)
+app.get('/', () => 'Hello')
+serve(app, { port: 3000 })
+```
+
+h3 v2 only. Nuxt 3 and 4 ship h3 v1 and are not supported.
+
+### Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers)
+
+```typescript
+import { createHitLimit, withHitLimit } from '@joint-ops/hitlimit/web'
+
+// Next.js route handler
+const limiter = createHitLimit({ limit: 10, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
+
+export async function GET(request: Request) {
+  const { response, headers } = await limiter.limit(request)
+  if (response) return response // the 429
+  return Response.json({ hello: 'world' }, { headers })
+}
+
+// Or wrap a whole handler (Cloudflare Worker)
+export default {
+  fetch: withHitLimit(
+    { limit: 100, window: '1m', key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown' },
+    (req, env, ctx) => new Response('Hello')
+  )
+}
+```
+
+A `Request` has no socket address, so the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`. Clients can set those headers themselves: pass a `key` unless a proxy you trust overwrites them. The adapter is tested on Node.js with the standard `Request`/`Response` classes, not inside Next.js, Deno or Workers.
+
 ---
 
 ## 9 Storage Backends
@@ -165,9 +216,15 @@ Peer dep: `better-sqlite3`
 import { redisStore } from '@joint-ops/hitlimit/stores/redis'
 
 app.use(hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) }))
+
+// ioredis options for the connection the store creates (TLS, timeouts, retries, ...)
+redisStore({ url: 'rediss://cache:6380', redisOptions: { commandTimeout: 500 } })
+
+// Or reuse your own ioredis client (the store does not close it on shutdown())
+redisStore({ client: existingRedis })
 ```
 
-Peer dep: `ioredis`
+Peer dep: `ioredis`. Valkey, DragonflyDB and KiviDB take the same options.
 
 ### Valkey — open-source Redis fork (BSD-3), drop-in replacement
 
@@ -179,7 +236,7 @@ app.use(hitlimit({ store: valkeyStore({ url: 'redis://localhost:6379' }) }))
 
 Peer dep: `ioredis`
 
-### DragonflyDB — Redis-compatible, handles more throughput
+### DragonflyDB — Redis-compatible, multi-threaded
 
 ```javascript
 import { dragonflyStore } from '@joint-ops/hitlimit/stores/dragonfly'
@@ -327,8 +384,8 @@ hitlimit({
 ```javascript
 hitlimit({
   onStoreError: (err, req) => {
-    // Called when an async store (Redis, Postgres, ...) throws — decide per-request what to do.
-    // Sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
+    // Called when the store (sync or async), the key function or the response formatter throws.
+    // Decide per request what to do. Errors thrown by skip propagate instead.
     if (req.path.startsWith('/admin')) return 'deny'
     return 'allow' // fail open for everything else
   }
@@ -369,7 +426,7 @@ hitlimit({ logger: pinoLogger(pino) })
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.ip,    // what to rate limit by (default: client IP on Express/NestJS/Node HTTP; Hono reads X-Forwarded-For/X-Real-IP)
+  key: (req) => req.ip,    // what to rate limit by (default: client IP on Express/NestJS/Fastify/Koa/h3/Node HTTP; Hono and Web read X-Forwarded-For/X-Real-IP)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.user?.plan || 'free',
