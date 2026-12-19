@@ -64,7 +64,7 @@ Bun.serve({ port: 3000, fetch: app.fetch })
 
 ---
 
-## 8 Storage Backends
+## 9 Storage Backends
 
 One line to swap. Your rate limiting logic stays exactly the same.
 
@@ -74,6 +74,7 @@ One line to swap. Your rate limiting logic stays exactly the same.
           │  Memory  │  SQLite   │          │  Redis   │  Postgres    │
           │ (default) (bun:sqlite)          │  Valkey  │  MongoDB     │
           │                      │          │ Dragonfly│  MySQL       │
+          │                      │          │  KiviDB  │              │
           └──────────────────────┘          └──────────────────────────┘
 ```
 
@@ -132,6 +133,16 @@ Bun.serve({ fetch: hitlimit({ store: dragonflyStore({ url: 'redis://localhost:63
 ```
 
 Peer dep: `ioredis`
+
+### KiviDB — Redis-compatible, written in Rust, needs a Lua-enabled build
+
+```typescript
+import { kividbStore } from '@joint-ops/hitlimit-bun/stores/kividb'
+
+Bun.serve({ fetch: hitlimit({ store: kividbStore({ url: 'redis://localhost:6380' }) }, handler) })
+```
+
+Peer dep: `ioredis`. Use a Lua-enabled KiviDB image (`-lua` or `-full`, e.g. `kividb/kividb:v1.3.0-lua`); the default image rejects `EVAL`. KiviDB listens on port 6380 by default.
 
 ### PostgreSQL — Bun native SQL, no extra driver needed
 

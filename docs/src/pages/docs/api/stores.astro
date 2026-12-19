@@ -4,9 +4,9 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
-  title="Store API Reference - hitlimit | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL Store Interfaces"
-  description="API reference for hitlimit storage backends. Store interface methods (hit, reset, shutdown, plus optional ban methods), built-in stores (Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL), and how to create custom stores."
-  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, postgres store api, custom rate limit store, store methods, rate limit storage"
+  title="Store API Reference - hitlimit | Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL Store Interfaces"
+  description="API reference for hitlimit storage backends. Store interface methods (hit, reset, shutdown, plus optional ban methods), built-in stores (Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL), and how to create custom stores."
+  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, custom rate limit store, store methods, rate limit storage"
 >
   <h1>Store API</h1>
   <RuntimeBanner
@@ -124,6 +124,18 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
 <span class="kw">const</span> store = <span class="fn">dragonflyStore</span>({"{"}
   url: <span class="str">'redis://localhost:6379'</span>,
+  keyPrefix: <span class="str">'rl:'</span>
+{"}"})</code></pre>
+  </div>
+
+  <h3>kividbStore()</h3>
+  <p>KiviDB storage for distributed deployments. Thin wrapper over <code>RedisStore</code> — uses the same ioredis client and Lua scripts. Needs a Lua-enabled KiviDB build (the <code>-lua</code> or <code>-full</code> image); KiviDB listens on port 6380 by default.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} kividbStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/kividb'</span>
+
+<span class="kw">const</span> store = <span class="fn">kividbStore</span>({"{"}
+  url: <span class="str">'redis://localhost:6380'</span>,
   keyPrefix: <span class="str">'rl:'</span>
 {"}"})</code></pre>
   </div>

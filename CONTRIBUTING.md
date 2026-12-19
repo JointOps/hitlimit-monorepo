@@ -173,14 +173,14 @@ bun test test/stores/memory.test.ts
 ```
 packages/hitlimit/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql
 ├── adapters/       # express, fastify, hono, node, nest
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 
 packages/hitlimit-bun/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql
 ├── adapters/       # bun-serve, elysia, hono
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
@@ -189,8 +189,9 @@ packages/hitlimit-bun/test/
 ### Notes on store tests
 
 - **Memory and SQLite** tests need no services
-- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey and DragonflyDB** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
-- **CI** provides Redis, Postgres (Node job only), MongoDB and MySQL. Valkey and DragonflyDB are not exercised in CI
+- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB and KiviDB** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
+- **CI** provides Redis, Postgres (Node job only), MongoDB and MySQL. Valkey, DragonflyDB and KiviDB are not exercised in CI
+- **KiviDB** tests connect to `KIVIDB_URL` (default `redis://localhost:6383`, the `kividb` docker-compose service). The service uses the Lua-enabled image (`kividb/kividb:v1.3.0-lua`); the default KiviDB image has no Lua and rejects `EVAL`
 
 ## Benchmarks
 
@@ -250,7 +251,7 @@ benchmarks/
 └── results/                # Saved benchmark results
 ```
 
-Each benchmark tests across stores: memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql.
+Each benchmark tests across stores: memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql.
 
 ## Releasing
 

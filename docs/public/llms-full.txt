@@ -176,6 +176,16 @@ hitlimit({
 - Requires: ioredis peer dependency
 - Best for: high-throughput distributed rate limiting
 
+### KiviDB Store
+- KiviDB is a Redis-compatible in-memory database written in Rust (AGPL-3.0, commercial licence available)
+- Thin wrapper over RedisStore — same ioredis client, same Lua scripts, same options (url, keyPrefix)
+- Requires a Lua-enabled KiviDB build (the -lua or -full Docker image, e.g. kividb/kividb:v1.3.0-lua); the default image rejects EVAL
+- KiviDB listens on port 6380 by default; the store's url default is redis://localhost:6379, so set it explicitly
+- Single node only (no cluster), like the Redis store
+- Tested against KiviDB 1.3.0 on Node.js and Bun
+- Import: kividbStore from @joint-ops/hitlimit/stores/kividb (Node.js) or @joint-ops/hitlimit-bun/stores/kividb (Bun)
+- Requires: ioredis peer dependency
+
 ### Postgres Store
 - 3.0K ops/sec (Node.js), 3.7K ops/sec (Bun)
 - Named prepared statements for query plan caching
@@ -265,7 +275,7 @@ Tested on Apple M1, 10K unique IPs scenario:
 - hitlimit is ~2.8x faster in memory (3.16M vs 1.14M ops/sec)
 - hitlimit wins Redis benchmarks (6.7K vs 6.4K ops/sec at 10K IPs)
 - hitlimit wins Postgres benchmarks (3.0K vs 2.7K ops/sec at 10K IPs)
-- rate-limiter-flexible has more stores (14 vs 8)
+- rate-limiter-flexible has more stores (14 vs 9)
 - rate-limiter-flexible has weighted requests (hitlimit doesn't)
 - hitlimit has simpler API, built-in tier support, framework adapters
 

@@ -151,6 +151,26 @@ const { node, bun, nodeFile, bunFile, id = `rtabs-${Math.random().toString(36).s
   .runtime-tab-panel :global(.fn) { color: #66d9ef; }
   .runtime-tab-panel :global(.cm) { color: #71717a; }
 
+  /* Phones: two tabs + filename don't fit at 320–390px. Tighten the tab
+     padding and let the filename truncate instead of making the header scroll. */
+  @media (max-width: 480px) {
+    .runtime-tab-btn {
+      padding: 0.75rem 0.875rem;
+    }
+
+    .runtime-tab-filename {
+      flex-shrink: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      padding: 0 0.75rem;
+    }
+
+    .runtime-tab-panel {
+      padding: 0.875rem 1rem;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .runtime-tab-btn {
       transition: none !important;

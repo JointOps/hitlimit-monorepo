@@ -94,7 +94,7 @@ const server = http.createServer(async (req, res) => {
 
 ---
 
-## 8 Storage Backends
+## 9 Storage Backends
 
 One line to swap. Your rate limiting logic stays exactly the same.
 
@@ -104,6 +104,7 @@ One line to swap. Your rate limiting logic stays exactly the same.
     │  Memory  │  SQLite   │        │  Redis   │  Postgres    │
     │ (default)            │        │  Valkey  │  MongoDB     │
     │                      │        │ Dragonfly│  MySQL       │
+    │                      │        │  KiviDB  │              │
     └──────────────────────┘        └──────────────────────────┘
 ```
 
@@ -162,6 +163,16 @@ app.use(hitlimit({ store: dragonflyStore({ url: 'redis://localhost:6379' }) }))
 ```
 
 Peer dep: `ioredis`
+
+### KiviDB — Redis-compatible, written in Rust, needs a Lua-enabled build
+
+```javascript
+import { kividbStore } from '@joint-ops/hitlimit/stores/kividb'
+
+app.use(hitlimit({ store: kividbStore({ url: 'redis://localhost:6380' }) }))
+```
+
+Peer dep: `ioredis`. Use a Lua-enabled KiviDB image (`-lua` or `-full`, e.g. `kividb/kividb:v1.3.0-lua`); the default image rejects `EVAL`. KiviDB listens on port 6380 by default.
 
 ### PostgreSQL — use the database you already run
 

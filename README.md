@@ -84,16 +84,16 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 ## Why hitlimit
 
 - **4M+ ops/sec** on Node.js, **5.5M+ on Bun** — memory store, 10K unique IPs
-- **8 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL
+- **9 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL
 - **No third-party runtime dependencies** — one internal package (`@joint-ops/hitlimit-types`); store drivers are optional peer dependencies
 - **Tiered limits** — Free, Pro, Enterprise in one config
 - **Auto-ban** — Block repeat offenders without custom code
 - **Every framework** — Express, Fastify, Hono, NestJS, Bun.serve, Elysia
 - **TypeScript-first** — Full type safety across both packages
 
-## 8 Storage Backends
+## 9 Storage Backends
 
-Pick the right backend for your deployment. All 8 stores ship in the package. Install the matching driver (`better-sqlite3`, `ioredis`, `pg`, `mongodb` or `mysql2`) as needed.
+Pick the right backend for your deployment. All 9 stores ship in the package. Install the matching driver (`better-sqlite3`, `ioredis`, `pg`, `mongodb` or `mysql2`) as needed.
 
 ```
             Single Server                          Multi-Server
@@ -101,13 +101,14 @@ Pick the right backend for your deployment. All 8 stores ship in the package. In
        │  Memory  │  SQLite   │          │  Redis   │  Postgres    │
        │  (default)           │          │  Valkey  │  MongoDB     │
        │                      │          │  Dragonfly  MySQL       │
+       │                      │          │  KiviDB  │              │
        └──────────────────────┘          └──────────────────────────┘
 ```
 
 ```javascript
 app.use(hitlimit())                                            // Memory (default)
 app.use(hitlimit({ store: sqliteStore({ path: './rl.db' }) })) // SQLite
-app.use(hitlimit({ store: redisStore({ url: '...' }) }))       // Redis / Valkey / Dragonfly
+app.use(hitlimit({ store: redisStore({ url: '...' }) }))       // Redis / Valkey / Dragonfly / KiviDB
 app.use(hitlimit({ store: postgresStore({ pool }) }))           // PostgreSQL (pg.Pool)
 app.use(hitlimit({ store: mongoStore({ db }) }))               // MongoDB
 app.use(hitlimit({ store: mysqlStore({ pool }) }))             // MySQL
