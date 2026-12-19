@@ -2,6 +2,7 @@ import { getRequestIP } from 'h3'
 import type { H3Event } from 'h3'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -93,6 +94,8 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -114,7 +117,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
   // function that returns a plain value and a store that returns a plain result are
   // never awaited, so the handler returns synchronously. Only values that are actually
   // promises (async key, async skip, network store) are awaited.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -166,7 +169,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
 
     const withKey = (event: H3Event, key: string): H3HitLimitResult | Promise<H3HitLimitResult> => {
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (typeof (result as Promise<StoreResult>).then === 'function') {
           return (result as Promise<StoreResult>)
             .then(resolved => apply(event, key, resolved))

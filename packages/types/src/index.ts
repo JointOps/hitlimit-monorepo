@@ -36,6 +36,65 @@ export interface HitLimitOptions<TRequest = any> {
    * or `'unknown'` where the runtime has none.
    */
   trustProxy?: TrustProxy
+  /**
+   * How much one request counts. Default `1`.
+   *
+   * - A whole number ≥ 1: every request counts that much (`cost: 5` with `limit: 100` allows 20 requests).
+   * - A function `(req) => number | Promise<number>`: decided per request. Fractions are rounded
+   *   down; `0`, negative numbers, `NaN` and non-numbers count as `0` (the request is checked
+   *   but never blocked and never counted).
+   *
+   * A request that costs more than what is left is blocked and counts nothing, so a cheaper
+   * request can still get through. Needs a store with `supportsCost` (every built-in store).
+   */
+  cost?: number | CostFunction<TRequest>
+  /**
+   * Several limits on the same route, all of which must allow the request, for example
+   * a burst limit plus a sustained one:
+   * `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m', name: 'minute' }]`.
+   *
+   * Use instead of `limit` / `window` / `tiers`. A request blocked by one rule counts
+   * against none of them. The headers describe the rule with the least left, and
+   * `info.policy` names it (the rule's `name`, or its window as written, e.g. `'1s'`).
+   * Needs a store with `peek` and `supportsCost` (every built-in store).
+   */
+  limits?: LimitRule[]
+  /**
+   * How requests are counted. Default `'fixed-window'`.
+   *
+   * - `'fixed-window'`: `limit` requests per `window`; the count starts over when the window ends.
+   * - `'sliding-window'`: `limit` requests in any `window`-long stretch (weighted estimate of the
+   *   previous and current window), so a burst at a window boundary cannot double the limit.
+   * - `'token-bucket'`: a bucket of `limit` tokens (or `burst`) that refills continuously,
+   *   `limit` tokens per `window`. Allows short bursts while holding the average rate.
+   */
+  algorithm?: Algorithm
+  /**
+   * `algorithm: 'token-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
+   * Default: `limit`. The refill rate stays `limit` per `window`.
+   */
+  burst?: number
+}
+
+/** See {@link HitLimitOptions.algorithm}. */
+export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket'
+
+/** See {@link HitLimitOptions.cost}. */
+export type CostFunction<TRequest = any> = (req: TRequest) => number | Promise<number>
+
+/** One rule of {@link HitLimitOptions.limits}. */
+export interface LimitRule {
+  limit: number
+  window: string | number
+  /** Names the rule in `info.policy` and the `'draft-8'` headers. Default: the window as written (`'1s'`). */
+  name?: string
+}
+
+/** A {@link LimitRule} with its window in milliseconds and its name filled in. */
+export interface ResolvedLimitRule {
+  limit: number
+  windowMs: number
+  name: string
 }
 
 /** See {@link HitLimitOptions.trustProxy}. */
@@ -61,6 +120,10 @@ export interface HitLimitInfo {
   violations?: number
   /** Group ID if using grouped limits */
   group?: string
+  /** What this request cost, when the `cost` option is set */
+  cost?: number
+  /** With `limits`: the name of the rule these numbers describe (the one with the least left, or the one that blocked) */
+  policy?: string
 }
 
 export interface HitLimitResult {
@@ -216,7 +279,7 @@ export interface HeadersConfig {
    * - `'draft-6'`: the same three headers, `RateLimit-Reset` in seconds from now.
    * - `'draft-7'`: `RateLimit: limit=L, remaining=R, reset=S` and `RateLimit-Policy: L;w=W`.
    * - `'draft-8'`: `RateLimit: "default";r=R;t=S` and `RateLimit-Policy: "default";q=L;w=W`
-   *   (the policy is named after the tier when `tiers` is used).
+   *   (the policy is named after the tier with `tiers`, or after the rule with `limits`).
    * - `false`: none.
    */
   standard?: StandardHeadersMode
@@ -238,6 +301,12 @@ export interface ResolvedConfig<TRequest = any> {
   logger?: HitLimitLogger
   ban: { threshold: number; durationMs: number } | null
   group: string | GroupIdResolver<TRequest> | null
+  /** Request cost: a whole number ≥ 1 or a function. Missing means `1`. */
+  cost?: number | CostFunction<TRequest>
+  /** Missing means `'fixed-window'`. */
+  algorithm?: Algorithm
+  /** The `limits` rules, or null/missing when `limit` and `window` (or `tiers`) are used. */
+  limits?: ResolvedLimitRule[] | null
 }
 
 export type KeyGenerator<TRequest = any> = (req: TRequest) => string | Promise<string>

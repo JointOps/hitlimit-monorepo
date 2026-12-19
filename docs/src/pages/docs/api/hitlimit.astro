@@ -45,6 +45,10 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window duration</td></tr>
       <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Key extraction function</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
+      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
+      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> only: the bucket size</td></tr>
+      <tr><td><code>limits</code></td><td>Array&lt;{"{"} limit, window, name? {"}"}&gt;</td><td>-</td><td>Several limits on one route; use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
+      <tr><td><code>cost</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
       <tr><td><code>skip</code></td><td>(req) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Skip rate limiting</td></tr>
       <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. Ignored when <code>key</code> is set. See <a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>

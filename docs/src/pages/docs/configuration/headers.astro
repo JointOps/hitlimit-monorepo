@@ -77,6 +77,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <ul>
     <li><code>w</code> is the window in seconds (rounded up, at least 1); <code>reset</code> and <code>t</code> are the seconds until the window resets, never negative.</li>
     <li>With <a href="/docs/configuration/tiered">tiers</a>, the limit and window are the tier's, and <code>'draft-8'</code> names the policy after the tier: <code>RateLimit-Policy: "pro";q=1000;w=3600</code>.</li>
+    <li>With <a href="/docs/configuration/limits">limits</a>, the headers describe the rule with the least left, and <code>'draft-8'</code> names the policy after that rule: <code>RateLimit-Policy: "minute";q=100;w=60</code>.</li>
+    <li>With <a href="/docs/configuration/algorithm#token-bucket"><code>algorithm: 'token-bucket'</code></a>, the limit is the bucket size, the reset is the time until the bucket is full again, and <code>w</code> is the time a full refill takes.</li>
     <li>While a client is banned, the reset is the end of the ban and the remaining count is 0, in every mode.</li>
     <li>Any other value of <code>standard</code> throws a <code>ConfigError</code> when the limiter is created.</li>
   </ul>

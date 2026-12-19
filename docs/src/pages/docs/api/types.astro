@@ -58,15 +58,38 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** Where the default key reads the client address from. Ignored when key is set */</span>
   trustProxy?: TrustProxy
+
+  <span class="cm">/** How much one request counts (default 1): a whole number, or a function of the request */</span>
+  cost?: <span class="kw">number</span> | ((req: TRequest) => <span class="kw">number</span> | Promise&lt;<span class="kw">number</span>&gt;)
+
+  <span class="cm">/** Several limits on one route; use instead of limit / window / tiers */</span>
+  limits?: LimitRule[]
+
+  <span class="cm">/** How requests are counted (default 'fixed-window') */</span>
+  algorithm?: <span class="str">'fixed-window'</span> | <span class="str">'sliding-window'</span> | <span class="str">'token-bucket'</span>
+
+  <span class="cm">/** algorithm: 'token-bucket' only: the bucket size (default: limit) */</span>
+  burst?: <span class="kw">number</span>
 {"}"}
 
-<span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span></code></pre>
+<span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span>
+
+<span class="kw">interface</span> LimitRule {"{"}
+  limit: <span class="kw">number</span>
+  window: <span class="kw">string</span> | <span class="kw">number</span>
+  name?: <span class="kw">string</span>  <span class="cm">// default: the window as written, e.g. '1s'</span>
+{"}"}</code></pre>
   </div>
 
   <p>
     <code>trustProxy</code>: unset or <code>false</code> uses the connection address; a number <em>n</em> uses the <em>n</em>-th
     <code>X-Forwarded-For</code> entry from the right (<code>true</code> is <code>1</code>); a platform name uses that platform's header.
     A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a proxy</a>.
+  </p>
+  <p>
+    <code>cost</code>, <code>limits</code>, <code>algorithm</code> and <code>burst</code>: see <a href="/docs/configuration/cost">Request Cost</a>,
+    <a href="/docs/configuration/limits">Several Limits</a> and <a href="/docs/configuration/algorithm">Algorithms</a>. Invalid values and
+    combinations throw a <code>ConfigError</code> when the limiter is created.
   </p>
 
   <h2 id="logger">HitLimitLogger</h2>
@@ -127,6 +150,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   banExpiresAt?: <span class="kw">number</span>
   violations?: <span class="kw">number</span>
   group?: <span class="kw">string</span>
+  cost?: <span class="kw">number</span>    <span class="cm">// what this request cost, when the cost option is set</span>
+  policy?: <span class="kw">string</span>  <span class="cm">// with limits: the rule these numbers describe</span>
 {"}"}</code></pre>
   </div>
 

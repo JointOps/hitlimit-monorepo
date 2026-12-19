@@ -1,13 +1,14 @@
 import type { Request, Response, NextFunction } from 'express'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
@@ -42,6 +43,8 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   // Pre-compute flags
   const hasSkip = !!config.skip
@@ -60,7 +63,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
   // a key or skip function that returns a plain value and a store that returns a
   // plain result cost no promise and no microtask. Anything that returns a promise
   // (async key, async skip, network store) is awaited from that point on.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -120,7 +123,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
     const withKey = (req: Request, res: Response, next: NextFunction, key: string): void | Promise<void> => {
       let ok: boolean
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (typeof (result as Promise<StoreResult>).then === 'function') {
           return (result as Promise<StoreResult>)
             .then(resolved => apply(res, key, resolved))

@@ -2,6 +2,7 @@ import fp from 'fastify-plugin'
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -42,6 +43,8 @@ async function hitlimitPlugin(
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -60,7 +63,7 @@ async function hitlimitPlugin(
   // promise (async key, async skip, network store) is awaited from that point on.
   // This is a callback-style hook, so it must never return a promise: Fastify would
   // then continue the chain a second time when that promise resolved.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -127,7 +130,7 @@ async function hitlimitPlugin(
     const withKey = (request: FastifyRequest, reply: FastifyReply, done: HookDone, key: string): void => {
       let ok: boolean
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (typeof (result as Promise<StoreResult>).then === 'function') {
           (result as Promise<StoreResult>)
             .then(resolved => apply(reply, key, resolved))

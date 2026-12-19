@@ -1,5 +1,6 @@
 import type { HitLimitOptions, HitLimitResult, StoreResult, TrustProxy } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { resetKey, simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
@@ -7,7 +8,7 @@ import { createBlockedResponder, storeErrorResponse } from './blocked-response.j
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
@@ -70,6 +71,8 @@ export function hitlimit(
 
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, options.key ?? defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   // Pre-compute flags
   const hasSkip = !!config.skip
@@ -87,7 +90,7 @@ export function hitlimit(
   // result cost no promise and no microtask, and the fetch handler returns whatever the
   // user's handler returned (a Response or a Promise). Anything that returns a promise
   // (async key, async skip, network store) is awaited from that point on.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -154,7 +157,7 @@ export function hitlimit(
     const withKey = (req: Request, server: BunServer, key: string): Response | Promise<Response> => {
       let result: StoreResult | Promise<StoreResult>
       try {
-        result = store.hit(key, windowMs, limit)
+        result = counter.hit(key, windowMs, limit)
         if (isThenable<StoreResult>(result)) {
           return Promise.resolve(result).then(
             resolved => finish(req, server, key, resolved),
@@ -270,17 +273,19 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, options.key ?? defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
   const logger = config.logger
-  const reset = (key: string) => store.reset(key)
+  const reset = (key: string) => resetKey(config, key)
 
   // Simple path: no tiers, ban or group. Same rules as hitlimit(): check() returns
   // `Response | null` directly when the key function, skip function and store all return
   // plain values, and a Promise once one of them returns a promise.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -312,7 +317,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
     const withKey = (req: Request, key: string): Response | null | Promise<Response | null> => {
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (isThenable<StoreResult>(result)) {
           return Promise.resolve(result).then(
             resolved => finish(req, key, resolved),

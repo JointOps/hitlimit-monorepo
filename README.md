@@ -164,6 +164,10 @@ hitlimit({
   window: '15m',           // time window (s, m, h, d)
   key: (req) => req.ip,    // rate limit key
 
+  algorithm: 'sliding-window', // or 'token-bucket' (burst: 20), default 'fixed-window'
+  cost: (req) => req.path === '/export' ? 50 : 1,  // weighted requests (default 1)
+  // limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }],  // several limits instead of limit/window/tiers
+
   // Tiered limits
   tiers: {
     free: { limit: 100, window: '1h' },

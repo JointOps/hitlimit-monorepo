@@ -1,5 +1,6 @@
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { resetKey, simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -18,7 +19,7 @@ export { memoryStore } from './stores/memory.js'
  * a Cloudflare Worker's `env` or a Next.js route's `{ params }`).
  */
 export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request>
-  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError'> {
+  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost'> {
   /**
    * Returns the key to count requests by. Without it the key is the client address
    * as described by `trustProxy`. With neither, it is the first `X-Forwarded-For`
@@ -34,6 +35,11 @@ export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request
   group?: string | ((request: TRequest, context: TContext) => string | Promise<string>)
   /** Called when the key function, the store or the response formatter fails. Default: allow. */
   onStoreError?: (error: Error, request: TRequest, context: TContext) => 'allow' | 'deny' | Promise<'allow' | 'deny'>
+  /**
+   * How much one request counts: a whole number ≥ 1 (default `1`) or a function. A function's
+   * result is rounded down; 0, negative or not a number counts 0 (checked, never blocked or counted).
+   */
+  cost?: number | ((request: TRequest, context: TContext) => number | Promise<number>)
 }
 
 /** The outcome of {@link WebHitLimiter.limit}. */
@@ -196,6 +202,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   const skipFn = options.skip
   const tierFn = options.tier
   const groupOpt = options.group
+  const costOpt = options.cost
   const onStoreError = options.onStoreError ?? (() => 'allow' as const)
 
   // Core works on a single request value; the full path passes { request, context }.
@@ -204,10 +211,13 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     key: keyFn ? (e: Event) => keyFn(e.request, e.context) : undefined,
     tier: tierFn ? (e: Event) => tierFn(e.request, e.context) : undefined,
     group: typeof groupOpt === 'function' ? (e: Event) => groupOpt(e.request, e.context) : groupOpt,
+    cost: typeof costOpt === 'function' ? (e: Event) => costOpt(e.request, e.context) : costOpt,
     skip: undefined,
     onStoreError: undefined
   }
   const config = resolveConfig(coreOptions, store, (e: Event) => getDefaultKey(e.request))
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -235,7 +245,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
 
   let decide: (request: TRequest, context: TContext) => WebHitLimitDecision | Promise<WebHitLimitDecision>
 
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
     // function, skip function and store all return plain values, the decision is
     // returned synchronously. Anything that returns a promise (async key, async skip,
@@ -278,7 +288,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
 
     const withKey = (request: TRequest, context: TContext, key: string): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (isThenable(result)) {
           return result
             .then(resolved => build(key, resolved))
@@ -348,7 +358,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
       return decide(request, context as TContext)
     },
     reset(key: string) {
-      return store.reset(key)
+      return resetKey(config, key)
     }
   } as WebHitLimiter<TContext, TRequest>
 }

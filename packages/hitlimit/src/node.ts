@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'http'
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { resetKey, simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
@@ -32,6 +33,8 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -65,7 +68,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   // function, skip function and store all return plain values, check() returns a plain
   // result. Anything that returns a promise (async key, async skip, network store) is
   // awaited from that point on and check() returns a promise.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -105,7 +108,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
 
     const withKey = (req: IncomingMessage, key: string): HitLimitResult | Promise<HitLimitResult> => {
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (typeof (result as Promise<StoreResult>).then === 'function') {
           return (result as Promise<StoreResult>)
             .then(resolved => build(key, resolved))
@@ -134,7 +137,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       )
     }
 
-    const reset = (key: string) => store.reset(key)
+    const reset = (key: string) => resetKey(config, key)
 
     if (!skipFn) return { check: afterSkip, reset }
 
@@ -170,7 +173,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
     },
 
     reset(key: string) {
-      return store.reset(key)
+      return resetKey(config, key)
     }
   }
 }

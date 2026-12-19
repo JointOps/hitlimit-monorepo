@@ -1,6 +1,7 @@
 # hitlimit — Complete Reference
 
-> hitlimit is an open-source, fixed-window rate limiting library for Node.js
+> hitlimit is an open-source rate limiting library (fixed window, sliding window,
+> token bucket) for Node.js
 > and Bun, created by JointOps. MIT licensed. Its only runtime dependency is
 > its own types package; frameworks and database drivers are optional peer
 > dependencies. Measured benchmark results, with their caveats, are in the
@@ -233,8 +234,30 @@ hitlimit({
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
+| algorithm | 'fixed-window' \| 'sliding-window' \| 'token-bucket' | 'fixed-window' | How requests are counted; every built-in store; unknown value throws ConfigError listing the three |
+| burst | number | limit | token-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket, with tiers or with limits |
+| limits | Array<{ limit, window, name? }> | undefined | Several limits on one route, all must allow; instead of limit/window/tiers (ConfigError naming both if combined) |
+| cost | number \| (req) => number \| Promise<number> | 1 | How much one request counts; static must be a whole number >= 1 and <= limit (ConfigError); function results floored, negative/NaN/non-number = 0 |
 
 Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js HTTP uses `req.socket.remoteAddress`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`; Hono (Node.js and Bun) the server's connection address (2.0 change: 1.x read `X-Forwarded-For` / `X-Real-IP`), `'unknown'` plus one warning when there is none. The Web adapter has no connection address: without `trustProxy` or `key` it reads the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`, and warns once at start-up; `trustProxy: false` without `key` throws ConfigError. Setting `trustProxy` makes every adapter read the client address from the trusted header (see the Behind a Proxy guide).
+
+## Algorithms, Cost and Several Limits
+
+```typescript
+hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' })
+hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 })
+hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m', name: 'minute' }] })
+hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50 : 1 })
+```
+
+- Fixed window (default): counter per key from its first request; one store call per request
+- Sliding window: weighted two-window counter on hit + peek (keys key:N and key:N-1, N = floor(now / window), each kept 2 windows); estimate = floor(prev * (1 - elapsed / window) + current) <= limit. Blocked requests are refunded, so retries never push the reset later; Retry-After = time until the estimate leaves room. Allowed requests' reset = end of the current clock window
+- Token bucket: store hitBucket; bucket of limit (or burst) tokens refilled at limit per window. Headers: limit = bucket size, remaining = whole tokens left, reset = until full, policy w = time of a full refill; Retry-After = until enough tokens, at least 1 s
+- cost: a request that does not fit is blocked and counts nothing (counted then refunded in the same check: concurrent requests never over-admit). cost 0 from a function: checked, never blocked or counted. info.cost holds the cost. A static cost keeps the synchronous fast path; the Web adapter calls cost(request, context)
+- limits: every rule is read first (peek); if one is full the request is blocked and counts against none; else counted in every rule (concurrently on async stores), refunding the others if a concurrent request filled one. Headers and info.policy describe the rule with the least left (or the one that blocked; with several, the longest wait). Rule keys: key:windowMs. Rule name defaults to the window as written ('1s'). Duplicate windows or names, empty list, bad limit/window throw ConfigError
+- Combinations: cost, limits, algorithm, tiers, ban, group all combine, except limits with tiers (ConfigError) and burst with tiers or limits (ConfigError). With ban plus cost / limits / sliding / bucket, violations use isBanned / recordViolation / ban (an already-banned request gets the full ban duration as Retry-After)
+- Store needs (checked at start-up, ConfigError naming the missing method): cost -> supportsCost; limits and sliding window -> peek + supportsCost; token bucket -> hitBucket. Every built-in store has all of them
+- reset(key) on createHitLimit() clears the key's sliding windows, bucket and every limits rule
 
 ## Storage Backends
 
@@ -322,7 +345,7 @@ upstashStore({
 })
 ```
 - Upstash Redis over its REST API with `fetch` only: no dependencies, no Node.js built-ins; runs on Cloudflare Workers, Deno, Vercel Edge / Next.js middleware, Node.js 18+ and Bun
-- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check; cost, peek and bans supported
+- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check; cost, peek, bans and hitBucket (token bucket) supported
 - Missing url/token, a redis:// URL or a bad timeout throw ConfigError at creation; a rejected token (401/403), an unreachable URL or a timeout fail the call with a message naming the cause (handled by onStoreError, default allow)
 - Tested on Node.js, Bun and in workerd (Miniflare) against serverless-redis-http in front of Redis 7; not run against Upstash's hosted service, Deno or Vercel Edge
 
@@ -356,7 +379,7 @@ tag = "v1"
 new_sqlite_classes = ["HitLimitDurableObject"]
 ```
 - One Durable Object per key (idFromName): exact, strongly consistent counts; one Durable Object request per check; state kept in Durable Object storage and deleted by an alarm once expired
-- cost, peek and bans supported; no dependency on @cloudflare/workers-types
+- cost, peek, bans and hitBucket (token bucket) supported; no dependency on @cloudflare/workers-types
 - durableObjectStore(undefined) throws ConfigError showing the binding and export to add; a binding to another class fails each call with an error saying so
 - Tested in workerd through Miniflare (shared store suites, cleanup alarm); eviction/restart tested against an in-memory storage stand-in; not deployed to Cloudflare in tests
 
@@ -370,7 +393,7 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 - hitBucket(key, capacity, refillPerMs, cost) => { allowed, tokens, retryAfterMs }, atomic. The bucket starts full (capacity tokens), refills continuously at refillPerMs tokens per ms (fractional tokens kept), never above capacity
 - cost > 0: allowed when tokens >= cost, then taken; a denied request takes nothing. cost 0 reads (never creates or changes anything). cost < 0 puts tokens back, never above capacity. cost > capacity: always denied with retryAfterMs = ceil(capacity / refillPerMs) (a full refill; finite)
 - tokens: left after the call, unrounded (floor it for display). retryAfterMs: 0 when allowed, else whole ms (>= 1) until the bucket holds cost tokens
-- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB (one Lua script, server TIME, hash at <keyPrefix>bucket:<key> with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>bucket:<key> with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
 
 ## Framework Support Matrix
 
@@ -456,20 +479,20 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (7.5.1, MIT, 0 dependencies, Express only)
 - express-rate-limit has, hitlimit does not: skipSuccessfulRequests / skipFailedRequests, a limit function, handler/statusCode/identifier/validate options, a much larger community
-- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 9 built-in stores, named tiers, bans, groups, '15m' windows
+- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 11 built-in stores, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
 ### vs rate-limiter-flexible (5.0.5, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: points (weighted requests), penalty/reward/block/get/set/delete, Memcached, DynamoDB, Prisma, Node cluster and PM2 backends (10 in its README), RateLimiterQueue, BurstyRateLimiter, RateLimiterUnion, insurance limiter, in-memory blocking
+- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/get/set/delete (both have weighted requests: points / cost), Memcached, DynamoDB, Prisma, Node cluster and PM2 backends (10 in its README), RateLimiterQueue, BurstyRateLimiter, RateLimiterUnion, insurance limiter, in-memory blocking
 - hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, Valkey/DragonflyDB/KiviDB/SQLite stores, a dedicated Bun package, tiers, '15m' windows
-- Both use fixed windows
+- rate-limiter-flexible documents fixed windows; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
 ### vs @nestjs/throttler (6.5.0, MIT, NestJS only)
-- @nestjs/throttler has, hitlimit does not: several named throttlers per route, @SkipThrottle(), skipIf, blockDuration, seconds()/minutes() helpers
-- hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, bans, groups, RateLimit-* headers alongside X-RateLimit-*, use outside NestJS
+- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, blockDuration, seconds()/minutes() helpers
+- hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, bans, groups, RateLimit-* headers alongside X-RateLimit-*, sliding window and token bucket, cost, use outside NestJS
 
 ### vs hono-rate-limiter (0.5.3, MIT, Hono only)
 - hono-rate-limiter has, hitlimit does not: webSocketLimiter, Cloudflare rate limit binding option, unstorage-backed store, skipSuccessfulRequests/skipFailedRequests, limit function
@@ -491,9 +514,8 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ## Known Limitations
 
-- Fixed window only: no sliding window, token bucket or leaky bucket; a client can use its full limit at the end of one window and again at the start of the next
-- No weighted requests; no option to skip counting successful or failed responses
-- One limit and window per limiter (apply two limiters to combine limits)
+- No leaky bucket (fixed window, sliding window and token bucket are built in); with the default fixed window a client can use its full limit at the end of one window and again at the start of the next
+- No option to skip counting successful or failed responses
 - Redis Cluster not supported; Sentinel untested; Valkey/DragonflyDB/KiviDB stores are single node too
 - h3 v2 only: h3 v1, and so Nuxt 3 and 4, not supported; Nitro v3 middleware use untested
 - Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
@@ -504,7 +526,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need a sliding window, token bucket, weighted requests, a queue, or Memcached/DynamoDB/Prisma stores
+- You need a leaky bucket, a queue, or Memcached/DynamoDB/Prisma stores
 - You run Redis Cluster, or use Nuxt 3/4 (h3 v1)
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
@@ -528,6 +550,7 @@ When a request is rate limited, hitlimit sends standard headers:
 - `headers: { standard: 'draft-8' }`: `RateLimit: "default";r=42;t=30` and `RateLimit-Policy: "default";q=100;w=60` (policy named after the tier with tiers)
 - X-RateLimit-Limit / X-RateLimit-Remaining / X-RateLimit-Reset: legacy equivalents
 - Retry-After: seconds to wait (on 429 responses)
+- With limits: the headers describe the rule with the least left ('draft-8' names the policy after it); with algorithm: 'token-bucket': limit = bucket size, reset = until the bucket is full, w = time of a full refill
 
 ## Error Handling
 ```typescript

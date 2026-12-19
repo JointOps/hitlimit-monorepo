@@ -235,6 +235,17 @@ Peer dep: `mysql2`
 
 ## Features
 
+### Sliding window, token bucket, request cost, several limits
+
+```typescript
+hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' }, handler)          // no double bursts at window edges
+hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 }, handler)  // bursts of 20, 100/min on average
+hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }] }, handler)
+hitlimit({ limit: 1000, window: '1h', cost: (req) => new URL(req.url).pathname === '/export' ? 50 : 1 }, handler)
+```
+
+Every algorithm works on every built-in store. A request that does not fit (its cost, or one of the `limits`) is blocked without being counted. Wrong combinations throw a `ConfigError` at start-up.
+
 ### Tiered limits — Free, Pro, Enterprise in one config
 
 ```typescript
@@ -381,6 +392,10 @@ hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
   key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: the client IP; behind a proxy set trustProxy instead)
+
+  algorithm: 'sliding-window',  // or 'token-bucket' (with burst: 20) or 'fixed-window' (default)
+  cost: (req) => 1,        // how much a request counts (default: 1)
+  // limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }],  // instead of limit/window/tiers
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.headers.get('x-tier') || 'free',

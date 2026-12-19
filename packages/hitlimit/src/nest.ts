@@ -13,6 +13,7 @@ import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import type { HitLimitOptions, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -67,7 +68,11 @@ function denyOnError(response: Response): false {
 // `keyPrefix` (per-route counters) is prepended to every store key. `defaultKey` is
 // the key used when no `key` option is set (it depends on `trustProxy`).
 function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request) => string, keyPrefix = ''): GuardCheck {
-  if (keyPrefix && ((config.tier && config.tiers) || config.ban || config.group)) {
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more.
+  // null: `limits` or a cost function, which take the full path.
+  const counter = simpleCounter(config)
+  const fullPath = !!(config.tier && config.tiers) || !!config.ban || !!config.group || counter === null
+  if (keyPrefix && fullPath) {
     const baseKey = config.key
     config = {
       ...config,
@@ -77,11 +82,10 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
       }
     }
   }
-  const store = config.store
   const logger = config.logger
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
-  if ((config.tier && config.tiers) || config.ban || config.group) {
+  // Full path: tiers, ban, group, limits or a cost function — delegates to core checkLimit
+  if (fullPath || counter === null) { // (counter === null is implied; repeated so TypeScript narrows it)
     return async (request, response) => {
       if (config.skip) {
         const shouldSkip = await config.skip(request)
@@ -176,7 +180,7 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
 
   const withKey = (request: Request, response: Response, key: string): boolean | Promise<boolean> => {
     try {
-      const result = store.hit(key, windowMs, limit)
+      const result = counter.hit(key, windowMs, limit)
       if (typeof (result as Promise<StoreResult>).then === 'function') {
         return (result as Promise<StoreResult>)
           .then(resolved => apply(response, key, resolved))
@@ -273,7 +277,21 @@ export class HitLimitGuard implements CanActivate {
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
-    const merged = { ...this.options, ...options }
+    const merged: HitLimitModuleOptions = { ...this.options, ...options }
+    // The route's own way of setting the limit replaces the module's, so module-level
+    // `limit` and route-level `limits` (or the other way round) never clash.
+    if (options.limits !== undefined) {
+      delete merged.limit
+      delete merged.window
+      delete merged.tiers
+      delete merged.tier
+    } else if (options.limit !== undefined || options.window !== undefined || options.tiers !== undefined) {
+      delete merged.limits
+    }
+    // The module's burst was sized for the module's limit
+    if (options.burst === undefined && (options.limit !== undefined || options.limits !== undefined || options.algorithm !== undefined)) {
+      delete merged.burst
+    }
     const defaultKey = defaultKeyFor(merged)
     return createCheck(resolveConfig(
       merged,

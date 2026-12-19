@@ -1,12 +1,94 @@
 import type {
+  Algorithm,
   HitLimitOptions,
   HitLimitStore,
   KeyGenerator,
-  ResolvedConfig
+  ResolvedConfig,
+  ResolvedLimitRule,
+  ResponseFormatter
 } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import { checkStandardHeaders } from './headers.js'
 import { parseTrustProxy } from './client-ip.js'
+import { requireCapabilities } from './capabilities.js'
+
+const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
+
+const show = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value)
+const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
+
+function windowOf(window: string | number, where: string): number {
+  let ms: number
+  try {
+    ms = parseWindow(window)
+  } catch {
+    ms = NaN
+  }
+  if (!(ms > 0) || ms === Infinity) {
+    throw new ConfigError(`${where}: ${show(window)} is not a window. Use a number of milliseconds or a string like '30s', '1m', '1h', '1d'.`)
+  }
+  return ms
+}
+
+function resolveLimits(options: HitLimitOptions<any>): ResolvedLimitRule[] | null {
+  const limits = options.limits
+  if (limits === undefined) return null
+  for (const other of ['limit', 'window', 'tiers'] as const) {
+    if (options[other] !== undefined) {
+      throw new ConfigError(
+        `Use either limits or ${other}, not both. ` +
+        (other === 'tiers'
+          ? 'limits sets the same rules for every request; tiers sets one limit per tier.'
+          : `Move it into a rule: limits: [{ limit: 100, window: '1m' }, ...].`)
+      )
+    }
+  }
+  if (!Array.isArray(limits) || limits.length === 0) {
+    throw new ConfigError("limits must be a non-empty array of rules, e.g. limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]")
+  }
+  const rules: ResolvedLimitRule[] = []
+  const windows = new Set<number>()
+  const names = new Set<string>()
+  limits.forEach((rule, i) => {
+    if (rule === null || typeof rule !== 'object') {
+      throw new ConfigError(`limits[${i}] must be an object like { limit: 100, window: '1m' }`)
+    }
+    if (!isCount(rule.limit)) {
+      throw new ConfigError(`limits[${i}].limit must be a whole number of at least 1 (got ${show(rule.limit)})`)
+    }
+    const windowMs = windowOf(rule.window, `limits[${i}].window`)
+    if (windows.has(windowMs)) {
+      throw new ConfigError(`limits has two rules with the same window (${show(rule.window)}). Keep one, with the lower limit.`)
+    }
+    windows.add(windowMs)
+    if (rule.name !== undefined && typeof rule.name !== 'string') {
+      throw new ConfigError(`limits[${i}].name must be a string`)
+    }
+    const name = rule.name ?? (typeof rule.window === 'string' ? rule.window : `${rule.window}ms`)
+    if (names.has(name)) {
+      throw new ConfigError(`limits has two rules named '${name}'. Give each rule its own name.`)
+    }
+    names.add(name)
+    rules.push({ limit: rule.limit, windowMs, name })
+  })
+  return rules
+}
+
+function checkCost(cost: unknown, limits: Array<[number, string]>): void {
+  if (cost === undefined || typeof cost === 'function') return
+  if (!isCount(cost)) {
+    throw new ConfigError(
+      `cost must be a whole number of at least 1, or a function (req) => number (got ${show(cost)}). ` +
+      'To let some requests through without counting them, return 0 from a cost function, or use skip.'
+    )
+  }
+  for (const [limit, where] of limits) {
+    if (cost > limit) {
+      throw new ConfigError(`cost: ${cost} is more than limit: ${limit}${where}, so every request would be blocked. Lower the cost or raise the limit.`)
+    }
+  }
+}
 
 export function resolveConfig<TRequest>(
   options: HitLimitOptions<TRequest>,
@@ -17,25 +99,94 @@ export function resolveConfig<TRequest>(
   checkStandardHeaders(options.headers?.standard)
   parseTrustProxy(options.trustProxy)
 
+  const store = options.store ?? defaultStore
+  const algorithm = options.algorithm ?? 'fixed-window'
+  if (!ALGORITHMS.includes(algorithm)) {
+    throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket' (got ${show(algorithm)})`)
+  }
+  const limits = resolveLimits(options)
+
+  let limit = options.limit ?? 100
+  let windowMs = parseWindow(options.window ?? '1m')
+
+  // Every limit a request can be checked against, for the static cost check
+  const applicable: Array<[number, string]> = limits
+    ? limits.map(rule => [rule.limit, ` (rule '${rule.name}')`])
+    : [[limit, '']]
+  if (!limits && options.tiers) {
+    for (const name in options.tiers) applicable.push([options.tiers[name].limit, ` (tier '${name}')`])
+  }
+
+  if (algorithm === 'token-bucket' && !limits && !options.tiers && !isCount(limit)) {
+    throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
+  }
+
+  if (options.burst !== undefined) {
+    if (algorithm !== 'token-bucket') {
+      throw new ConfigError("burst only applies to algorithm: 'token-bucket'. Add algorithm: 'token-bucket', or remove burst.")
+    }
+    if (!isCount(options.burst)) {
+      throw new ConfigError(`burst must be a whole number of at least 1 (got ${show(options.burst)})`)
+    }
+    if (options.tiers) {
+      throw new ConfigError('burst cannot be used with tiers: each tier\'s limit is its bucket size. Remove burst.')
+    }
+    if (limits) {
+      throw new ConfigError("burst cannot be used with limits: each rule's limit is its bucket size. Remove burst.")
+    }
+    // The bucket holds `burst` tokens and still refills at limit per window, so it takes
+    // burst * window / limit to refill completely. Headers report that bucket.
+    windowMs = options.burst * windowMs / limit
+    limit = options.burst
+    applicable[0] = [limit, ' (burst)']
+  }
+
+  checkCost(options.cost, applicable)
+  const usesCost = options.cost !== undefined && options.cost !== 1
+
+  if (usesCost) requireCapabilities(store, { cost: true }, 'cost')
+  if (limits) requireCapabilities(store, { peek: true, cost: true }, 'limits')
+  if (algorithm === 'sliding-window') requireCapabilities(store, { peek: true, cost: true }, "algorithm: 'sliding-window'")
+  if (algorithm === 'token-bucket') requireCapabilities(store, { bucket: true }, "algorithm: 'token-bucket'")
+
+  // Bans with any of these features count violations with the store's own ban methods
+  if (options.ban && (usesCost || limits || algorithm !== 'fixed-window') &&
+      !(typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function')) {
+    const feature = usesCost ? 'cost' : limits ? 'limits' : `algorithm: '${algorithm}'`
+    throw new ConfigError(`ban with ${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
+  }
+
+  // A static cost is applied on the adapters' fast path, whose 429 body is built from a
+  // short info object; a formatter still gets `info.cost` there.
+  let response = options.response ?? { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' }
+  if (typeof response === 'function' && typeof options.cost === 'number' && usesCost) {
+    const format = response as ResponseFormatter
+    const cost = options.cost
+    response = (info) => format(info.cost === undefined ? { ...info, cost } : info)
+  }
+
   return {
-    limit: options.limit ?? 100,
-    windowMs: parseWindow(options.window ?? '1m'),
+    limit,
+    windowMs,
     key: options.key ?? defaultKey,
     tiers: options.tiers,
     tier: options.tier,
-    response: options.response ?? { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' },
+    response,
     headers: {
       standard: options.headers?.standard ?? true,
       legacy: options.headers?.legacy ?? true,
       retryAfter: options.headers?.retryAfter ?? true
     },
-    store: options.store ?? defaultStore,
+    store,
     onStoreError: options.onStoreError ?? (() => 'allow'),
     skip: options.skip,
     logger: options.logger,
     ban: options.ban
       ? { threshold: options.ban.threshold, durationMs: parseWindow(options.ban.duration) }
       : null,
-    group: options.group ?? null
+    group: options.group ?? null,
+    cost: options.cost ?? 1,
+    algorithm,
+    limits
   }
 }

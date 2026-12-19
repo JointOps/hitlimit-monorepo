@@ -1,6 +1,6 @@
 # hitlimit
 
-> Fixed-window rate limiting for Node.js and Bun, by JointOps. MIT licensed.
+> Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
 > Adapters for Express, Fastify, Hono, NestJS, Koa, h3 v2, the Node.js http module,
 > Web Request/Response handlers, Bun.serve and Elysia; 11 stores (memory, SQLite,
 > Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash REST for edge
@@ -23,7 +23,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - npm: `@joint-ops/hitlimit` (Node.js), `@joint-ops/hitlimit-bun` (Bun), version 1.5.0
 - Install: `npm install @joint-ops/hitlimit` or `bun add @joint-ops/hitlimit-bun`
 - Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws')
-- Algorithm: fixed window only (no sliding window, token bucket or weighted requests)
+- Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
 - Not supported: Redis Cluster, h3 v1 (so Nuxt 3/4)
 - Young project with a small community; see Evaluating hitlimit for what to check
 
@@ -61,6 +61,9 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [All Options](https://hitlimit.jointops.dev/docs/configuration/options.md): Every option with its default
 - [Time Windows](https://hitlimit.jointops.dev/docs/configuration/window.md): '30s', '15m', '1h', '1d' or milliseconds; fixed-window behaviour
 - [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans
+- [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst); which one to pick
+- [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
+- [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
 - [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
 - [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
 - [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy

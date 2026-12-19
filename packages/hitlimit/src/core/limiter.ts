@@ -3,6 +3,7 @@ import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
+import { checkWithStrategy, usesDefaultCounting } from './strategy.js'
 
 // Fast result for optimized path - minimal object creation
 export interface FastResult {
@@ -53,6 +54,10 @@ export async function checkLimitFast<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest
 ): Promise<FastResult> {
+  if (!usesDefaultCounting(config)) {
+    const { allowed, info } = await checkLimit(config, req)
+    return { allowed, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn, resetAt: info.resetAt }
+  }
   const { key } = await resolveKey(config, req)
 
   let tierName: string | undefined
@@ -137,13 +142,18 @@ export async function checkLimit<TRequest>(
   const { limit, windowMs } = resolveTier(config, tierName)
 
   // Infinity limit skips store entirely (no violations possible)
-  if (limit === Infinity) {
+  if (limit === Infinity && !config.limits) {
     return {
       allowed: true,
       info: { limit, remaining: Infinity, resetIn: 0, resetAt: 0, key, tier: tierName, group: groupId },
       headers: {},
       body: {}
     }
+  }
+
+  // cost, limits, sliding window, token bucket
+  if (!usesDefaultCounting(config)) {
+    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs)
   }
 
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip

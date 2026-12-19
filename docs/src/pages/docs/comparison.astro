@@ -152,8 +152,9 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </table>
 
   <p>
-    All of these count requests per key over a time window. hitlimit and rate-limiter-flexible both document a
-    fixed window; hitlimit has no sliding window or token bucket (<a href="/docs/why-hitlimit#limitations">known limitations</a>).
+    All of these count requests per key over a time window. rate-limiter-flexible documents a fixed window; hitlimit
+    uses a fixed window by default and also offers a sliding window and a token bucket with one option
+    (<a href="/docs/configuration/algorithm">Algorithms</a>).
   </p>
 
   <h2 id="express-rate-limit">hitlimit vs express-rate-limit</h2>
@@ -182,7 +183,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
   <p><strong>What rate-limiter-flexible has that hitlimit does not:</strong></p>
   <ul>
-    <li>Points: a request can consume more than one point (<code>consume(key, 2)</code>), plus <code>penalty</code>, <code>reward</code>, <code>get</code>, <code>set</code>, <code>block</code> and <code>delete</code> methods.</li>
+    <li><code>penalty</code>, <code>reward</code>, <code>get</code>, <code>set</code>, <code>block</code> and <code>delete</code> methods. (Both have weighted requests: rate-limiter-flexible's points, hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>.)</li>
     <li>More backends: Memcached, DynamoDB, Prisma, and Node.js cluster or PM2 without an external store.</li>
     <li><code>RateLimiterQueue</code>, <code>BurstyRateLimiter</code>, <code>RateLimiterUnion</code> and an allow/deny-list wrapper.</li>
     <li>An insurance strategy (a fallback limiter while the store is down) and in-memory blocking to avoid store round-trips for blocked keys.</li>
@@ -199,7 +200,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
   <p><strong>What @nestjs/throttler has that hitlimit does not:</strong></p>
   <ul>
-    <li>Several named throttlers at once (for example 3 per second, 20 per 10 seconds and 100 per minute) on the same routes.</li>
+    <li>Named throttlers that can be skipped or overridden one by one (hitlimit's <a href="/docs/configuration/limits"><code>limits</code></a> also puts several limits on one route, but as one list).</li>
     <li><code>@SkipThrottle()</code> per controller or route, <code>skipIf</code>, and <code>blockDuration</code>.</li>
     <li>It is the NestJS project's own package, with WebSocket support through guard extension.</li>
   </ul>
@@ -207,6 +208,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li>Built-in Redis, Postgres, MongoDB, MySQL and other stores; for @nestjs/throttler, Redis and MongoDB storage come from community packages.</li>
     <li>Named tiers, bans after repeated violations, groups, and the IETF-style <code>RateLimit-*</code> headers alongside <code>X-RateLimit-*</code>.</li>
+    <li>Sliding window and token bucket algorithms, and weighted requests (<code>cost</code>).</li>
     <li>The same limiter configuration outside NestJS.</li>
   </ul>
   <p>Setup: <a href="/docs/adapters/nestjs">NestJS adapter</a> (<code>HitLimitModule</code>, <code>HitLimitGuard</code>, <code>@HitLimit()</code>).</p>

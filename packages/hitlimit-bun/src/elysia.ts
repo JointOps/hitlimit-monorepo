@@ -1,6 +1,7 @@
 import { Elysia } from 'elysia'
 import type { HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
@@ -88,6 +89,8 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     ? getDefaultKey
     : (ctx: ElysiaHitLimitContext) => addressKey(ctx.request, ctx.server)
   const config = resolveConfig(options, store, defaultKey)
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -100,7 +103,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const logger = config.logger
 
   // Simple path: no tiers, ban or group.
-  if (!hasTiers && !hasBan && !hasGroup) {
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
@@ -169,13 +172,13 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     // case gets a hook written to be compiled as synchronous. Everything else uses a hook
     // Elysia awaits, which itself still returns plain values whenever the key, skip and
     // store do, and only waits on what actually returns a promise.
-    if (!keyFn && !skipFn && store.isSync === true && !options.onStoreError) {
+    if (!keyFn && !skipFn && counter.isSync === true && !options.onStoreError) {
       return new Elysia({ name: pluginName })
         .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => {
           const key = addressKey(request, server)
           let blocked: Response | undefined
           try {
-            blocked = apply(set as SetContext, key, store.hit(key, windowMs, limit) as StoreResult)
+            blocked = apply(set as SetContext, key, counter.hit(key, windowMs, limit) as StoreResult)
           } catch (error) {
             // A store or formatter error: the default onStoreError allows the request
             logStoreError(logger, error, 'allow')
@@ -186,7 +189,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
 
     const withKey = (ctx: ElysiaHitLimitContext, set: SetContext, key: string): Response | undefined | Promise<Response | undefined> => {
       try {
-        const result = store.hit(key, windowMs, limit)
+        const result = counter.hit(key, windowMs, limit)
         if (isThenable<StoreResult>(result)) {
           return Promise.resolve(result)
             .then(resolved => apply(set, key, resolved))

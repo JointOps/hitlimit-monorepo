@@ -89,7 +89,7 @@ const faq = [
   },
   {
     q: 'Does hitlimit support sliding window or token bucket rate limiting?',
-    a: 'No. hitlimit only counts requests in fixed windows. It has no sliding window, token bucket or leaky bucket algorithm.',
+    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' or algorithm: 'token-bucket' (with an optional burst). Both work on every built-in store. There is no leaky bucket.",
   },
   {
     q: 'Does hitlimit work with Redis Cluster or Nuxt?',
@@ -154,8 +154,8 @@ const faq = [
       </tr>
       <tr>
         <td>Algorithm</td>
-        <td>Fixed window only</td>
-        <td><a href="/docs/configuration/window">Time Windows</a></td>
+        <td>Fixed window (default), sliding window, token bucket</td>
+        <td><a href="/docs/configuration/algorithm">Algorithms</a></td>
       </tr>
     </tbody>
   </table>
@@ -290,12 +290,11 @@ const faq = [
 
   <ul>
     <li>
-      <strong>Fixed window only.</strong> No sliding window, token bucket or leaky bucket. A window starts on a key's
-      first request and resets when it expires, so a client can use its full limit at the end of one window and again
-      at the start of the next: up to twice the limit in a short span. (<a href="/docs/configuration/window">Time Windows</a>)
+      <strong>No leaky bucket.</strong> The fixed window (the default), sliding window and token bucket are built in. With the
+      fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
+      <code>algorithm: 'sliding-window'</code> if that matters. (<a href="/docs/configuration/algorithm">Algorithms</a>)
     </li>
-    <li><strong>No per-request cost.</strong> Every request counts as one; there are no weighted requests or points, and no option to stop counting successful or failed responses.</li>
-    <li><strong>One limit and window per limiter.</strong> To combine, say, a per-second and a per-hour limit, apply two limiters.</li>
+    <li><strong>No option to stop counting successful or failed responses.</strong> Weighted requests are supported with <a href="/docs/configuration/cost"><code>cost</code></a>.</li>
     <li><strong>No Redis Cluster.</strong> The Redis store takes a single-node ioredis client; Sentinel setups have not been tested. The Valkey, DragonflyDB and KiviDB stores are single-node too. (<a href="/docs/stores/redis">Redis Store</a>)</li>
     <li><strong>h3 v2 only.</strong> h3 v1 is not supported, so neither are Nuxt 3 and Nuxt 4. Use inside Nitro v3 middleware has not been tested. (<a href="/docs/adapters/h3">h3</a>)</li>
     <li>
@@ -315,12 +314,12 @@ const faq = [
   <h2 id="when-not">When not to choose hitlimit</h2>
 
   <ul>
-    <li>You need a sliding window, token bucket, weighted requests, a request queue or a store hitlimit does not have (Memcached, DynamoDB, Prisma). rate-limiter-flexible offers points-based limits, a queue, a bursty limiter and those stores; see the <a href="/docs/comparison">comparison</a>.</li>
+    <li>You need a leaky bucket, a request queue or a store hitlimit does not have (Memcached, DynamoDB, Prisma). rate-limiter-flexible offers a queue and those stores; see the <a href="/docs/comparison">comparison</a>.</li>
     <li>You run Redis Cluster.</li>
     <li>You use Nuxt 3 or 4, or h3 v1.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>
-    <li>You rely on express-rate-limit's <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, or on <code>@nestjs/throttler</code>'s multiple named throttlers per route.</li>
+    <li>You rely on express-rate-limit's <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, or on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
   </ul>
 
   <h2 id="verify">Verify it yourself</h2>
