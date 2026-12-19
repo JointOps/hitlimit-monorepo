@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Valkey and Dragonfly stores** (`@joint-ops/hitlimit`) — could not be imported in Node (`ERR_MODULE_NOT_FOUND`) because of an extensionless relative import in the built ESM output
+- **`Bun.serve` adapter** — a handler that threw was treated as a store error and run a second time; handler errors now propagate and the handler runs once
+- **`Bun.serve` adapter** — a `response` formatter function produced an empty 429 body on the fast paths; plain-object responses now also include `limit`, `remaining` and `resetIn` like every other path
+- **`Bun.serve` adapter** — rate limit headers on a response could describe a different, overlapping request when the handler was async
+- **SQLite store** — cleanup timer no longer keeps the process alive
+
+### Changed
+- **`RateLimit-Reset` header** — the fast paths (default options) sent seconds remaining while the documented behaviour and every other path send a Unix timestamp; all paths and adapters now send the Unix timestamp. Clients that read this header as a delta on the default configuration need to switch to `Retry-After` or subtract the current time.
+
+---
+
 ## [1.5.0] - 2026-05-18
 
 ### Changed

@@ -78,7 +78,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         if (standardHeaders) {
           set.headers['RateLimit-Limit'] = String(limit)
           set.headers['RateLimit-Remaining'] = String(remaining)
-          set.headers['RateLimit-Reset'] = String(resetIn)
+          set.headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
         }
         if (legacyHeaders) {
           set.headers['X-RateLimit-Limit'] = String(limit)

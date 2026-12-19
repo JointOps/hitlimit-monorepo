@@ -90,7 +90,7 @@ export class HitLimitGuard implements CanActivate {
     if (config.headers.standard) {
       response.setHeader('RateLimit-Limit', config.limit)
       response.setHeader('RateLimit-Remaining', remaining)
-      response.setHeader('RateLimit-Reset', resetIn)
+      response.setHeader('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
     }
     if (config.headers.legacy) {
       response.setHeader('X-RateLimit-Limit', config.limit)

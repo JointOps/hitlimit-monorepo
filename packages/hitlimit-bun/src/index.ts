@@ -1,4 +1,4 @@
-import type { HitLimitOptions } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { memoryStore } from './stores/memory.js'
@@ -26,6 +26,17 @@ export interface BunHitLimitOptions extends HitLimitOptions<Request> {
 type BunServer = { requestIP(req: Request): { address: string } | null }
 
 type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Response>
+
+// Same body shape as the full path (core buildBody) and the other adapters
+function buildResponseBody(
+  response: ResponseConfig | ResponseFormatter,
+  info: HitLimitInfo
+): Record<string, any> {
+  if (typeof response === 'function') {
+    return response(info)
+  }
+  return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
+}
 
 function getDefaultKey(req: Request, server: BunServer): string {
   return server.requestIP(req)?.address || 'unknown'
@@ -68,9 +79,6 @@ export function hitlimit(
   const response = config.response
   const customKey = options.key
 
-  // Pre-create blocked response JSON
-  const blockedBody = JSON.stringify(response)
-
   const isSyncStore = store.isSync === true
   const isSyncKey = !customKey
 
@@ -89,7 +97,7 @@ export function hitlimit(
         if (standardHeaders) {
           headers['RateLimit-Limit'] = String(limit)
           headers['RateLimit-Remaining'] = '0'
-          headers['RateLimit-Reset'] = String(resetIn)
+          headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
         }
         if (legacyHeaders) {
           headers['X-RateLimit-Limit'] = String(limit)
@@ -100,8 +108,16 @@ export function hitlimit(
           headers['Retry-After'] = String(resetIn)
         }
 
-        return new Response(blockedBody, { status: 429, headers })
+        const body = buildResponseBody(response, {
+          limit, remaining: 0, resetIn, resetAt: result.resetAt, key: ip
+        })
+        return new Response(JSON.stringify(body), { status: 429, headers })
       }
+
+      // Snapshot now: sync stores may reuse one result object across calls,
+      // so `result` can describe another request by the time an async handler resolves.
+      const remaining = Math.max(0, limit - result.count)
+      const resetAtSec = String(Math.ceil(result.resetAt / 1000))
 
       const res = handler(req, server)
 
@@ -109,19 +125,17 @@ export function hitlimit(
       if (res instanceof Promise) {
         return res.then(response => {
           if (standardHeaders || legacyHeaders) {
-            const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-            const remaining = Math.max(0, limit - result.count)
             const newHeaders = new Headers(response.headers)
 
             if (standardHeaders) {
               newHeaders.set('RateLimit-Limit', String(limit))
               newHeaders.set('RateLimit-Remaining', String(remaining))
-              newHeaders.set('RateLimit-Reset', String(resetIn))
+              newHeaders.set('RateLimit-Reset', resetAtSec)
             }
             if (legacyHeaders) {
               newHeaders.set('X-RateLimit-Limit', String(limit))
               newHeaders.set('X-RateLimit-Remaining', String(remaining))
-              newHeaders.set('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
+              newHeaders.set('X-RateLimit-Reset', resetAtSec)
             }
 
             return new Response(response.body, {
@@ -136,19 +150,17 @@ export function hitlimit(
 
       // Handler returned synchronously — add headers inline
       if (standardHeaders || legacyHeaders) {
-        const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-        const remaining = Math.max(0, limit - result.count)
         const newHeaders = new Headers(res.headers)
 
         if (standardHeaders) {
           newHeaders.set('RateLimit-Limit', String(limit))
           newHeaders.set('RateLimit-Remaining', String(remaining))
-          newHeaders.set('RateLimit-Reset', String(resetIn))
+          newHeaders.set('RateLimit-Reset', resetAtSec)
         }
         if (legacyHeaders) {
           newHeaders.set('X-RateLimit-Limit', String(limit))
           newHeaders.set('X-RateLimit-Remaining', String(remaining))
-          newHeaders.set('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
+          newHeaders.set('X-RateLimit-Reset', resetAtSec)
         }
 
         return new Response(res.body, {
@@ -165,9 +177,12 @@ export function hitlimit(
   // Async fast path: no skip, no tiers, no ban, no group (async store or custom key)
   if (!hasSkip && !hasTiers && !hasBan && !hasGroup) {
     return async (req: Request, server: BunServer) => {
+      // Only key resolution and the store call are guarded by onStoreError.
+      // The handler runs outside the try so its own errors propagate and it is never re-run.
+      let result: import('@joint-ops/hitlimit-types').StoreResult
       try {
         const key = customKey ? await customKey(req) : getDefaultKey(req, server)
-        const result = await store.hit(key, windowMs, limit)
+        result = await store.hit(key, windowMs, limit)
         const allowed = result.count <= limit
 
         if (!allowed) {
@@ -177,7 +192,7 @@ export function hitlimit(
           if (standardHeaders) {
             headers['RateLimit-Limit'] = String(limit)
             headers['RateLimit-Remaining'] = '0'
-            headers['RateLimit-Reset'] = String(resetIn)
+            headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
           }
           if (legacyHeaders) {
             headers['X-RateLimit-Limit'] = String(limit)
@@ -188,36 +203,11 @@ export function hitlimit(
             headers['Retry-After'] = String(resetIn)
           }
 
-          return new Response(blockedBody, { status: 429, headers })
-        }
-
-        const res = await handler(req, server)
-
-        // Add headers to allowed response
-        if (standardHeaders || legacyHeaders) {
-          const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-          const remaining = Math.max(0, limit - result.count)
-          const newHeaders = new Headers(res.headers)
-
-          if (standardHeaders) {
-            newHeaders.set('RateLimit-Limit', String(limit))
-            newHeaders.set('RateLimit-Remaining', String(remaining))
-            newHeaders.set('RateLimit-Reset', String(resetIn))
-          }
-          if (legacyHeaders) {
-            newHeaders.set('X-RateLimit-Limit', String(limit))
-            newHeaders.set('X-RateLimit-Remaining', String(remaining))
-            newHeaders.set('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
-          }
-
-          return new Response(res.body, {
-            status: res.status,
-            statusText: res.statusText,
-            headers: newHeaders
+          const body = buildResponseBody(response, {
+            limit, remaining: 0, resetIn, resetAt: result.resetAt, key
           })
+          return new Response(JSON.stringify(body), { status: 429, headers })
         }
-
-        return res
       } catch (error) {
         const action = await config.onStoreError(error as Error, req)
         if (action === 'deny') {
@@ -228,6 +218,36 @@ export function hitlimit(
         }
         return handler(req, server)
       }
+
+      // Snapshot before awaiting the handler: sync stores may reuse one result object.
+      const remaining = Math.max(0, limit - result.count)
+      const resetAtSec = String(Math.ceil(result.resetAt / 1000))
+
+      const res = await handler(req, server)
+
+      // Add headers to allowed response
+      if (standardHeaders || legacyHeaders) {
+        const newHeaders = new Headers(res.headers)
+
+        if (standardHeaders) {
+          newHeaders.set('RateLimit-Limit', String(limit))
+          newHeaders.set('RateLimit-Remaining', String(remaining))
+          newHeaders.set('RateLimit-Reset', resetAtSec)
+        }
+        if (legacyHeaders) {
+          newHeaders.set('X-RateLimit-Limit', String(limit))
+          newHeaders.set('X-RateLimit-Remaining', String(remaining))
+          newHeaders.set('X-RateLimit-Reset', resetAtSec)
+        }
+
+        return new Response(res.body, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: newHeaders
+        })
+      }
+
+      return res
     }
   }
 
@@ -242,8 +262,10 @@ export function hitlimit(
       }
     }
 
+    // The handler runs outside the try so its own errors propagate and it is never re-run.
+    let result: import('@joint-ops/hitlimit-types').HitLimitResult
     try {
-      const result = await checkLimit(config, req)
+      result = await checkLimit(config, req)
 
       if (!result.allowed) {
         return new Response(JSON.stringify(result.body), {
@@ -251,24 +273,6 @@ export function hitlimit(
           headers: { 'Content-Type': 'application/json', ...result.headers }
         })
       }
-
-      const res = await handler(req, server)
-
-      // Add rate limit headers to allowed response
-      const headerEntries = Object.entries(result.headers)
-      if (headerEntries.length > 0) {
-        const newHeaders = new Headers(res.headers)
-        for (const [key, value] of headerEntries) {
-          newHeaders.set(key, value)
-        }
-        return new Response(res.body, {
-          status: res.status,
-          statusText: res.statusText,
-          headers: newHeaders
-        })
-      }
-
-      return res
     } catch (error) {
       const action = await config.onStoreError(error as Error, req)
       if (action === 'deny') {
@@ -279,6 +283,24 @@ export function hitlimit(
       }
       return handler(req, server)
     }
+
+    const res = await handler(req, server)
+
+    // Add rate limit headers to allowed response
+    const headerEntries = Object.entries(result.headers)
+    if (headerEntries.length > 0) {
+      const newHeaders = new Headers(res.headers)
+      for (const [key, value] of headerEntries) {
+        newHeaders.set(key, value)
+      }
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers: newHeaders
+      })
+    }
+
+    return res
   }
 }
 

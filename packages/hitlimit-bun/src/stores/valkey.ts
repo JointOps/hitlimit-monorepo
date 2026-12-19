@@ -1,5 +1,5 @@
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
-import { RedisStore } from './redis'
+import { RedisStore } from './redis.js'
 
 export interface ValkeyStoreOptions {
   /** Valkey connection URL. Default: 'redis://localhost:6379' */

@@ -56,7 +56,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       if (standardHeaders) {
         res.setHeader('RateLimit-Limit', limit)
         res.setHeader('RateLimit-Remaining', remaining)
-        res.setHeader('RateLimit-Reset', resetIn)
+        res.setHeader('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
       }
       if (legacyHeaders) {
         res.setHeader('X-RateLimit-Limit', limit)
@@ -92,7 +92,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
         if (standardHeaders) {
           res.setHeader('RateLimit-Limit', limit)
           res.setHeader('RateLimit-Remaining', remaining)
-          res.setHeader('RateLimit-Reset', resetIn)
+          res.setHeader('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
         }
         if (legacyHeaders) {
           res.setHeader('X-RateLimit-Limit', limit)
@@ -136,7 +136,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
         if (standardHeaders) {
           res.setHeader('RateLimit-Limit', limit)
           res.setHeader('RateLimit-Remaining', remaining)
-          res.setHeader('RateLimit-Reset', resetIn)
+          res.setHeader('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
         }
         if (legacyHeaders) {
           res.setHeader('X-RateLimit-Limit', limit)

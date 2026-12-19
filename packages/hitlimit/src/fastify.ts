@@ -51,7 +51,7 @@ async function hitlimitPlugin(
       if (standardHeaders) {
         reply.header('RateLimit-Limit', limit)
         reply.header('RateLimit-Remaining', remaining)
-        reply.header('RateLimit-Reset', resetIn)
+        reply.header('RateLimit-Reset', Math.ceil(result.resetAt / 1000))
       }
       if (legacyHeaders) {
         reply.header('X-RateLimit-Limit', limit)

@@ -52,7 +52,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       if (standardHeaders) {
         c.header('RateLimit-Limit', String(limit))
         c.header('RateLimit-Remaining', String(remaining))
-        c.header('RateLimit-Reset', String(resetIn))
+        c.header('RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
       }
       if (legacyHeaders) {
         c.header('X-RateLimit-Limit', String(limit))

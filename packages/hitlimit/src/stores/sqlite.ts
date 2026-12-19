@@ -76,6 +76,9 @@ class SqliteStore implements HitLimitStore {
       this.db.prepare('DELETE FROM hitlimit_bans WHERE expires_at <= ?').run(now)
       this.db.prepare('DELETE FROM hitlimit_violations WHERE reset_at <= ?').run(now)
     }, 60000)
+    if (typeof this.cleanupTimer.unref === 'function') {
+      this.cleanupTimer.unref()
+    }
   }
 
   hit(key: string, windowMs: number, _limit: number): StoreResult {
