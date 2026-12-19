@@ -73,12 +73,14 @@ export async function checkLimitFast<TRequest>(
     }
     const allowed = r.count <= limit
     const now = Date.now()
+    // A ban applied by this request: the client can retry when the ban ends, not the window
+    const resetAt = r.banned ? r.banExpiresAt : r.resetAt
     return {
       allowed,
       limit,
       remaining: Math.max(0, limit - r.count),
-      resetIn: Math.max(0, Math.ceil((r.resetAt - now) / 1000)),
-      resetAt: r.resetAt
+      resetIn: Math.max(0, Math.ceil((resetAt - now) / 1000)),
+      resetAt
     }
   }
 
@@ -100,11 +102,14 @@ export async function checkLimitFast<TRequest>(
   const now = Date.now()
   const allowed = result.count <= limit
 
+  let resetAt = result.resetAt
+
   // Track violations for ban
   if (!allowed && config.ban && config.store.recordViolation) {
     const violations = await config.store.recordViolation(key, config.ban.durationMs)
     if (violations >= config.ban.threshold && config.store.ban) {
       await config.store.ban(key, config.ban.durationMs)
+      resetAt = now + config.ban.durationMs
     }
   }
 
@@ -112,8 +117,8 @@ export async function checkLimitFast<TRequest>(
     allowed,
     limit,
     remaining: Math.max(0, limit - result.count),
-    resetIn: Math.max(0, Math.ceil((result.resetAt - now) / 1000)),
-    resetAt: result.resetAt
+    resetIn: Math.max(0, Math.ceil((resetAt - now) / 1000)),
+    resetAt
   }
 }
 
@@ -165,12 +170,20 @@ export async function checkLimit<TRequest>(
       key, tier: tierName, group: groupId
     }
     if (r.violations > 0) info.violations = r.violations
-    if (r.banned) { info.banned = true; info.banExpiresAt = r.banExpiresAt }
+    if (r.banned) {
+      // A ban applied by this request: the client can retry when the ban ends, not the window
+      info.banned = true
+      info.banExpiresAt = r.banExpiresAt
+      info.resetAt = r.banExpiresAt
+      info.resetIn = Math.max(0, Math.ceil((r.banExpiresAt - now) / 1000))
+    }
 
     return { allowed, info, headers: buildHeaders(info, config.headers, allowed), body: allowed ? {} : buildBody(config.response, info) }
   }
 
-  // Fallback: separate calls for stores without hitWithBan
+  // Fallback: separate calls for stores without hitWithBan. isBanned() does not say
+  // when the ban ends, so the full ban duration is the best Retry-After available;
+  // built-in stores all implement hitWithBan and report the real remaining time.
   if (config.ban && config.store.isBanned) {
     const banned = await config.store.isBanned(key)
     if (banned) {
@@ -219,6 +232,8 @@ export async function checkLimit<TRequest>(
       await config.store.ban(key, config.ban.durationMs)
       info.banned = true
       info.banExpiresAt = now + config.ban.durationMs
+      info.resetAt = info.banExpiresAt
+      info.resetIn = Math.ceil(config.ban.durationMs / 1000)
     }
   }
 

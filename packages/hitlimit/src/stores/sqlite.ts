@@ -1,4 +1,4 @@
-import type { HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import Database from 'better-sqlite3'
 
 export interface SqliteStoreOptions {
@@ -17,6 +17,8 @@ class SqliteStore implements HitLimitStore {
   private getViolationStmt: Database.Statement
   private resetBanStmt: Database.Statement
   private resetViolationStmt: Database.Statement
+  private banExpiresStmt: Database.Statement
+  private hitWithBanTx: (key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number) => HitWithBanResult
   private cleanupTimer: ReturnType<typeof setInterval>
 
   constructor(options: SqliteStoreOptions = {}) {
@@ -70,6 +72,30 @@ class SqliteStore implements HitLimitStore {
     this.resetBanStmt = this.db.prepare('DELETE FROM hitlimit_bans WHERE key = ?')
     this.resetViolationStmt = this.db.prepare('DELETE FROM hitlimit_violations WHERE key = ?')
 
+    // Ban check, hit, violation and ban in one transaction, with the same result as
+    // the Redis script: an already-banned key gets `count: 0` and the ban's real
+    // expiry, and neither the hit nor a violation is counted.
+    this.banExpiresStmt = this.db.prepare('SELECT expires_at FROM hitlimit_bans WHERE key = ? AND expires_at > ?')
+    this.hitWithBanTx = this.db.transaction((key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult => {
+      const ban = this.banExpiresStmt.get(key, Date.now()) as { expires_at: number } | null | undefined
+      if (ban) {
+        return { count: 0, resetAt: ban.expires_at, banned: true, violations: 0, banExpiresAt: ban.expires_at }
+      }
+
+      const { count, resetAt } = this.hit(key, windowMs, limit)
+      if (count <= limit) {
+        return { count, resetAt, banned: false, violations: 0, banExpiresAt: 0 }
+      }
+
+      const violations = this.recordViolation(key, banDurationMs)
+      if (violations >= banThreshold) {
+        const banExpiresAt = Date.now() + banDurationMs
+        this.banStmt.run(key, banExpiresAt)
+        return { count, resetAt, banned: true, violations, banExpiresAt }
+      }
+      return { count, resetAt, banned: false, violations, banExpiresAt: 0 }
+    })
+
     // Prepared once; the timer used to re-prepare all three on every tick.
     const cleanupHits = this.db.prepare('DELETE FROM hitlimit WHERE reset_at <= ?')
     const cleanupBans = this.db.prepare('DELETE FROM hitlimit_bans WHERE expires_at <= ?')
@@ -95,6 +121,10 @@ class SqliteStore implements HitLimitStore {
     const row = this.getStmt.get(key) as { count: number; reset_at: number }
 
     return { count: row.count, resetAt: row.reset_at }
+  }
+
+  hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult {
+    return this.hitWithBanTx(key, windowMs, limit, banThreshold, banDurationMs)
   }
 
   isBanned(key: string): boolean {

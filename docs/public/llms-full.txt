@@ -97,7 +97,7 @@ import { HitLimitModule, HitLimitGuard } from '@joint-ops/hitlimit/nest'
 })
 export class AppModule {}
 ```
-A module-level `key` applies to every route; `@HitLimit({...})` route options are merged over the module options.
+A module-level `key` applies to every route; `@HitLimit({...})` route options are merged over the module options. Each handler with `@HitLimit` counts on its own (keys prefixed `ControllerName.handlerName:`, bans and groups included); handlers without it share the module-level counter. `@HitLimit({ shared: true, ... })` counts on the module-level counter instead (1.x behaviour).
 
 ### Node.js http module
 ```typescript
@@ -239,6 +239,7 @@ Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js
 ### Memory Store (default)
 - In-process, no I/O; see Performance Benchmarks below
 - No setup; expired entries are swept on a timer
+- Option: maxKeys (default 100_000; Infinity disables). When full, a new key drops the oldest key, which starts over at its next request; hits, bans and violations are capped separately. maxKeys of 0, negative, NaN or a non-number throws ConfigError
 - Best for: single-instance deployments; counts are per process
 - Data lost on restart
 
@@ -246,11 +247,13 @@ Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js
 - Persistent across restarts
 - Best for: single-server with persistence
 - Node.js uses better-sqlite3, Bun uses native bun:sqlite
+- With ban enabled, ban check, hit and violation run in one transaction
 
 ### Redis Store
 - Atomic Lua scripts via ioredis defineCommand()
 - Single node: Redis Cluster is not supported (client must be an ioredis Redis instance, not a Cluster); Sentinel untested
-- Options: url, keyPrefix, redisOptions (passed to the ioredis constructor; ignored with client), client (an existing ioredis client; the store does not close a client it did not create)
+- Options: url, keyPrefix, redisOptions (passed to the ioredis constructor; ignored with client), timeout, client (an existing ioredis client; the store does not close a client it did not create)
+- timeout (ms, default 2000, 0 disables): sets ioredis commandTimeout and connectTimeout on the connection the store creates unless redisOptions sets them; never applied to a client passed in. Covers a server that is down and one that accepts but never answers, so with the default onStoreError a request is allowed after about `timeout` instead of hanging. shutdown() closes the connection even when Redis does not answer
 - ioredis auto-pipelining is off by default; enable it with redisOptions: { enableAutoPipelining: true }
 - Valkey, DragonflyDB and KiviDB stores take the same options
 - Distributed across multiple instances
@@ -273,7 +276,7 @@ Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js
 
 ### KiviDB Store
 - KiviDB is a Redis-compatible in-memory database written in Rust (AGPL-3.0, commercial licence available)
-- Thin wrapper over RedisStore — same ioredis client, same Lua scripts, same options (url, keyPrefix, redisOptions, client)
+- Thin wrapper over RedisStore — same ioredis client, same Lua scripts, same options (url, keyPrefix, redisOptions, timeout, client)
 - Requires a Lua-enabled KiviDB build (the -lua or -full Docker image, e.g. kividb/kividb:v1.3.0-lua); the default image rejects EVAL
 - KiviDB listens on port 6380 by default; the store's url default is redis://localhost:6379, so set it explicitly
 - Single node only (no cluster), like the Redis store
@@ -481,6 +484,7 @@ hitlimit({
   }
 })
 ```
+While banned, requests are rejected without counting hits or violations. Retry-After, RateLimit-Reset and X-RateLimit-Ban-Expires report when the ban actually ends, on every built-in store and from the request that triggers the ban. A custom store with isBanned() but no hitWithBan() cannot report the end, so those headers show the full ban duration from the current request.
 
 ## Source Code & Contributing
 - Monorepo: https://github.com/JointOps/hitlimit-monorepo

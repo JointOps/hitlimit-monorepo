@@ -101,19 +101,20 @@ import Tabs from '../../../components/Tabs.astro';
   {"}"}
 
   @<span class="fn">Post</span>(<span class="str">'login'</span>)
-  @<span class="fn">HitLimit</span>({"{"}
-    limit: <span class="num">5</span>,
-    window: <span class="str">'15m'</span>,
-    <span class="cm">// Own, namespaced key: this route gets a separate counter</span>
-    key: (req) => <span class="str">`login:${"{"}req.ip{"}"}`</span>
-  {"}"})
+  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
   <span class="fn">login</span>() {"{"}
     <span class="kw">return</span> <span class="kw">this</span>.authService.<span class="fn">login</span>()
   {"}"}
 {"}"}</code></pre>
   </div>
 
-  <p><strong>Routes share one counter per client.</strong> Route options reuse the module's store, and the default key is the client IP. So the global limit, every undecorated route and every <code>@HitLimit</code> route without its own <code>key</code> increment the same counter. Each route only applies its own <code>limit</code> to that shared count. In the example above without the <code>key</code>, five <code>GET /users</code> calls would already make <code>POST /users/login</code> return 429. To separate a route, give it its own namespaced <code>key</code> (or its own <code>store</code>) in <code>@HitLimit</code>, as shown on <code>login</code>.</p>
+  <p><strong>Each decorated route counts on its own.</strong> A handler with <code>@HitLimit</code> gets its own counter per client: its keys are prefixed with <code>ControllerName.handlerName:</code> (here <code>UsersController.login:</code>), in whatever store it uses. In the example above, a hundred <code>GET /users</code> calls do not use up any of the five logins. The prefix applies to bans and groups too, so a ban earned on one decorated route does not block the others, and two routes with the same <code>group</code> keep separate counts. A handler inherited by two controllers gets one counter per controller. Routes without <code>@HitLimit</code> share the module-level counter.</p>
+
+  <p>To count a decorated route on the module-level counter instead, as 1.x did, pass <code>shared: true</code>. The route still applies its own <code>limit</code> and other options to that shared count:</p>
+
+  <div class="code-block">
+    <pre><code>@<span class="fn">HitLimit</span>({"{"} limit: <span class="num">20</span>, shared: <span class="kw">true</span> {"}"})</code></pre>
+  </div>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
 
@@ -127,7 +128,7 @@ import Tabs from '../../../components/Tabs.astro';
 {"}"})</code></pre>
   </div>
 
-  <p>A module-level <code>key</code> applies to every route, with any store. A route's <code>@HitLimit</code> options are merged over the module options, so a route without its own <code>key</code> uses the module <code>key</code>, and a route-level <code>key</code> replaces it for that route.</p>
+  <p>A module-level <code>key</code> applies to every route, with any store. A route's <code>@HitLimit</code> options are merged over the module options, so a route without its own <code>key</code> uses the module <code>key</code>, and a route-level <code>key</code> replaces it for that route. On a decorated route the key, whichever it is, still gets the route's <code>ControllerName.handlerName:</code> prefix unless the route sets <code>shared: true</code>.</p>
 
   <h2 id="with-stores">Using with Stores</h2>
 

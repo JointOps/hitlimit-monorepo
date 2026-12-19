@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { redisStore } from '../../src/stores/redis.js'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
@@ -331,4 +331,144 @@ describe('RedisStore Lua Scripts', () => {
       await piped.shutdown?.()
     })
   })
+})
+
+// Redis outages: a server that accepts connections and never replies, and a port
+// where nothing listens. With the store's default `timeout`, a hit must settle within
+// roughly `timeout` ms so the default onStoreError ('allow') lets the request through.
+describe('RedisStore timeout', () => {
+  const net = require('node:net') as typeof import('node:net')
+  const sockets = new Set<import('node:net').Socket>()
+  let silent: import('node:net').Server
+  let silentUrl = ''
+  let closedUrl = ''
+  const stores: HitLimitStore[] = []
+
+  beforeAll(async () => {
+    silent = net.createServer(socket => { sockets.add(socket); socket.on('error', () => {}) })
+    await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve))
+    silentUrl = `redis://127.0.0.1:${(silent.address() as import('node:net').AddressInfo).port}`
+
+    const probe = net.createServer()
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))
+    const port = (probe.address() as import('node:net').AddressInfo).port
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+    closedUrl = `redis://127.0.0.1:${port}`
+  })
+
+  afterEach(() => {
+    for (const s of stores.splice(0)) (s as any).redis.disconnect()
+  })
+
+  afterAll(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>(resolve => silent.close(() => resolve()))
+  })
+
+  const make = (options: Parameters<typeof redisStore>[0]) => {
+    const s = redisStore(options)
+    ;(s as any).redis.on('error', () => {})
+    stores.push(s)
+    return s
+  }
+
+  // Resolves with how long the hit took to settle, or 'pending' after `waitMs`
+  const settle = async (s: HitLimitStore, waitMs: number): Promise<number | 'pending'> => {
+    const start = Date.now()
+    const hit = Promise.resolve(s.hit('k', 60000, 10)).then(() => Date.now() - start, () => Date.now() - start)
+    hit.catch(() => {})
+    return Promise.race([hit, new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), waitMs))])
+  }
+
+  it('rejects within timeout when the server accepts but never replies', async () => {
+    const s = make({ url: silentUrl, timeout: 300 })
+    const start = Date.now()
+    await expect(s.hit('k', 60000, 10)).rejects.toThrow()
+    expect(Date.now() - start).toBeLessThan(800)
+  })
+
+  it('rejects within timeout when nothing is listening', async () => {
+    const s = make({ url: closedUrl, timeout: 300 })
+    const start = Date.now()
+    await expect(s.hit('k', 60000, 10)).rejects.toThrow()
+    expect(Date.now() - start).toBeLessThan(800)
+  })
+
+  it('defaults to a 2000 ms timeout', async () => {
+    const s = make({ url: silentUrl })
+    const took = await settle(s, 2500)
+    expect(took).not.toBe('pending')
+    expect(took).toBeGreaterThanOrEqual(1900)
+    const redis = (s as any).redis
+    expect(redis.options.commandTimeout).toBe(2000)
+    expect(redis.options.connectTimeout).toBe(2000)
+  })
+
+  it('timeout: 0 leaves ioredis defaults alone', () => {
+    const s = make({ url: closedUrl, timeout: 0, redisOptions: { lazyConnect: true } })
+    const redis = (s as any).redis
+    expect(redis.options.commandTimeout).toBeUndefined()
+    expect(redis.options.connectTimeout).toBe(10000)
+  })
+
+  it('redisOptions.commandTimeout and connectTimeout win over timeout', async () => {
+    const shorter = make({ url: silentUrl, timeout: 5000, redisOptions: { commandTimeout: 200 } })
+    const took = await settle(shorter, 700)
+    expect(took).not.toBe('pending')
+
+    const longer = make({ url: silentUrl, timeout: 200, redisOptions: { commandTimeout: 3000, connectTimeout: 4000 } })
+    expect(await settle(longer, 700)).toBe('pending')
+    expect((longer as any).redis.options.commandTimeout).toBe(3000)
+    expect((longer as any).redis.options.connectTimeout).toBe(4000)
+  })
+
+  it('does not modify a client passed in', async () => {
+    const { default: Redis } = await import('ioredis')
+    const client = new Redis(closedUrl, { lazyConnect: true })
+    const before = { commandTimeout: client.options.commandTimeout, connectTimeout: client.options.connectTimeout }
+    const s = redisStore({ client, timeout: 100 })
+    expect((s as any).redis).toBe(client)
+    expect(client.options.commandTimeout).toBe(before.commandTimeout)
+    expect(client.options.connectTimeout).toBe(before.connectTimeout)
+    client.disconnect()
+  })
+
+  it('rejects a negative, NaN or infinite timeout at start-up', () => {
+    for (const timeout of [-1, NaN, Infinity]) {
+      expect(() => redisStore({ url: closedUrl, timeout, redisOptions: { lazyConnect: true } }))
+        .toThrow('redisStore: timeout must be a non-negative finite number of milliseconds (0 disables)')
+    }
+  })
+
+  it('shutdown() resolves and closes the connection when Redis is unreachable', async () => {
+    for (const url of [silentUrl, closedUrl]) {
+      const s = make({ url, timeout: 200 })
+      await s.hit('k', 60000, 10).catch(() => {})
+      const start = Date.now()
+      await expect(s.shutdown!()).resolves.toBeUndefined()
+      expect(Date.now() - start).toBeLessThan(700)
+      // no socket left open and no reconnect scheduled
+      const redis = (s as any).redis
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(!redis.stream || redis.stream.destroyed || redis.stream.writableEnded).toBe(true)
+      expect(redis.reconnectTimeout ?? null).toBeNull()
+    }
+  })
+
+  for (const outage of ['never replies', 'is not listening'] as const) {
+    it(`Express with the default onStoreError allows the request within the default timeout when Redis ${outage}`, async () => {
+      const { default: express } = await import('express')
+      const { default: request } = await import('supertest')
+      const { hitlimit } = await import('../../src/index.js')
+      const s = make({ url: outage === 'never replies' ? silentUrl : closedUrl })
+      const app = express()
+      app.use(hitlimit({ limit: 5, window: '1m', store: s }))
+      app.get('/', (_req, res) => res.send('OK'))
+
+      const start = Date.now()
+      const res = await request(app).get('/')
+      expect(res.status).toBe(200)
+      expect(Date.now() - start).toBeLessThan(2500)
+    }, 15000)
+  }
 })

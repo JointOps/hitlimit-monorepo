@@ -21,6 +21,16 @@ export const HITLIMIT_ROUTE_OPTIONS = 'HITLIMIT_ROUTE_OPTIONS'
 
 export interface HitLimitModuleOptions extends HitLimitOptions<Request> {}
 
+/** Options for the `@HitLimit()` route decorator. */
+export interface HitLimitRouteOptions extends HitLimitOptions<Request> {
+  /**
+   * A handler with its own `@HitLimit()` options counts on its own: its keys are
+   * prefixed with `ControllerName.handlerName:`. Set `shared: true` to count on the
+   * module-level counter instead (the 1.x behaviour). Default: false.
+   */
+  shared?: boolean
+}
+
 export interface HitLimitModuleAsyncOptions {
   imports?: Type<any>[]
   inject?: any[]
@@ -40,7 +50,18 @@ function denyOnError(response: Response): false {
 
 // Builds the per-request check for one resolved config. Built once per config
 // (the module config, and once per route handler with @HitLimit options).
-function createCheck(config: ResolvedConfig<Request>): GuardCheck {
+// `keyPrefix` (per-route counters) is prepended to every store key.
+function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardCheck {
+  if (keyPrefix && ((config.tier && config.tiers) || config.ban || config.group)) {
+    const baseKey = config.key
+    config = {
+      ...config,
+      key: (request: Request) => {
+        const key = baseKey(request)
+        return typeof key === 'string' ? keyPrefix + key : Promise.resolve(key).then(k => keyPrefix + k)
+      }
+    }
+  }
   const store = config.store
 
   // Full path: tiers, ban or group — delegates to core checkLimit
@@ -141,7 +162,7 @@ function createCheck(config: ResolvedConfig<Request>): GuardCheck {
 
   const afterSkip: GuardCheck = (request, response) => {
     if (!keyFn) {
-      return withKey(request, response, request.ip || request.socket?.remoteAddress || 'unknown')
+      return withKey(request, response, keyPrefix + (request.ip || request.socket?.remoteAddress || 'unknown'))
     }
     let key: string | Promise<string>
     try {
@@ -149,9 +170,9 @@ function createCheck(config: ResolvedConfig<Request>): GuardCheck {
     } catch (error) {
       return fail(error, request, response)
     }
-    if (typeof key === 'string') return withKey(request, response, key)
+    if (typeof key === 'string') return withKey(request, response, keyPrefix + key)
     return Promise.resolve(key).then(
-      resolved => withKey(request, response, resolved),
+      resolved => withKey(request, response, keyPrefix + resolved),
       error => fail(error, request, response)
     )
   }
@@ -167,14 +188,22 @@ function createCheck(config: ResolvedConfig<Request>): GuardCheck {
   }
 }
 
+interface PerControllerChecks {
+  routeOptions: HitLimitRouteOptions
+  byController: WeakMap<Function, GuardCheck>
+}
+
 @Injectable()
 export class HitLimitGuard implements CanActivate {
   private config: ResolvedConfig<Request>
   private store: HitLimitStore
   private reflector: Reflector
   private readonly defaultCheck: GuardCheck
-  // Route options are static metadata, so each handler's merged config and check are built once
-  private readonly checks = new WeakMap<Function, GuardCheck>()
+  // Route options are static metadata, so each handler's merged config and check are built once.
+  // A handler without route options (or with `shared: true`) maps straight to its check. A
+  // decorated handler maps to its options plus one check per controller, because a handler
+  // inherited by two controllers gets one counter per controller.
+  private readonly checks = new WeakMap<Function, GuardCheck | PerControllerChecks>()
 
   constructor(
     @Inject(HITLIMIT_OPTIONS) private options: HitLimitModuleOptions,
@@ -188,27 +217,46 @@ export class HitLimitGuard implements CanActivate {
 
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
     const handler = context.getHandler()
-    let check = this.checks.get(handler)
-    if (check === undefined) {
-      check = this.resolveCheck(handler)
-      this.checks.set(handler, check)
+    let entry = this.checks.get(handler)
+    if (entry === undefined) {
+      const routeOptions = this.reflector.get<HitLimitRouteOptions>(HITLIMIT_ROUTE_OPTIONS, handler)
+      entry = routeOptions && !routeOptions.shared
+        ? { routeOptions, byController: new WeakMap() }
+        : this.resolveCheck(routeOptions, '')
+      this.checks.set(handler, entry)
+    }
+    let check: GuardCheck
+    if (typeof entry === 'function') {
+      check = entry
+    } else {
+      const controller = context.getClass()
+      let perController = entry.byController.get(controller)
+      if (perController === undefined) {
+        perController = this.resolveCheck(entry.routeOptions, `${controller?.name ?? ''}.${handler.name}:`)
+        entry.byController.set(controller, perController)
+      }
+      check = perController
     }
     const http = context.switchToHttp()
     return check(http.getRequest<Request>(), http.getResponse<Response>())
   }
 
-  private resolveCheck(handler: Function): GuardCheck {
-    const routeOptions = this.reflector.get<HitLimitOptions<Request>>(HITLIMIT_ROUTE_OPTIONS, handler)
+  private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
+    const { shared: _shared, ...options } = routeOptions
     return createCheck(resolveConfig(
-      { ...this.options, ...routeOptions },
-      routeOptions.store ?? this.store,
-      routeOptions.key ?? getDefaultKey
-    ))
+      { ...this.options, ...options },
+      options.store ?? this.store,
+      options.key ?? getDefaultKey
+    ), keyPrefix)
   }
 }
 
-export function HitLimit(options: HitLimitOptions<Request>): MethodDecorator {
+/**
+ * Per-route options. A decorated handler gets its own counter (keys prefixed with
+ * `ControllerName.handlerName:`); pass `shared: true` to use the module-level counter.
+ */
+export function HitLimit(options: HitLimitRouteOptions): MethodDecorator {
   return SetMetadata(HITLIMIT_ROUTE_OPTIONS, options)
 }
 

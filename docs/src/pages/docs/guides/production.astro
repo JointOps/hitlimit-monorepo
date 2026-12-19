@@ -140,11 +140,11 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
   </p>
 
   <p class="note">
-    <strong>When Redis is down:</strong> by default the Redis-compatible stores create an ioredis connection with ioredis's default
-    settings, so a command issued while Redis is unreachable waits in ioredis's offline queue and retry loop before it fails. Only then
-    does <code>onStoreError</code> run, so requests are delayed rather than answered immediately. To fail sooner, pass ioredis options
-    through <code>redisOptions</code> (for example <code>commandTimeout</code>, <code>maxRetriesPerRequest</code> or
-    <code>enableOfflineQueue: false</code>), or pass your own configured ioredis instance as <code>client</code>.
+    <strong>When Redis is down:</strong> the Redis-compatible stores give each command 2 seconds (the store's <code>timeout</code>
+    option) on the connection they create, whether the server is not running or accepts connections but never answers. After that
+    <code>onStoreError</code> runs, so with the default <code>'allow'</code> requests are delayed by at most about 2 seconds, never left
+    hanging. Set <code>timeout</code> lower to fail faster, or <code>0</code> for ioredis's defaults. A client you pass as
+    <code>client</code> keeps its own settings, so give it a <code>commandTimeout</code> yourself.
     See the <a href="/docs/stores/redis#options">Redis store options</a>.
   </p>
 
@@ -245,6 +245,7 @@ Bun.<span class="fn">serve</span>({"{"}
     <li><strong>Set appropriate limits per endpoint</strong> — authentication routes need stricter limits than read-only APIs</li>
     <li><strong>Never expose internal error details</strong> — return generic 429 responses to clients, log details server-side</li>
     <li><strong>Monitor for bypass attempts</strong> — log rate limit events and watch for patterns like rotating IPs</li>
+    <li><strong>Decide what a Redis outage means</strong> — requests are allowed after the store's <code>timeout</code> (2 s by default); set <code>onStoreError: () =&gt; 'deny'</code> on routes that must stay closed</li>
     <li><strong>Keep Redis credentials secure</strong> — store <code>REDIS_URL</code> in environment variables, never hardcode</li>
     <li><strong>Enable rate limit headers</strong> — send <code>RateLimit-Remaining</code> and <code>Retry-After</code> so clients can back off gracefully</li>
     <li><strong>Skip internal health checks</strong> — exclude <code>/health</code> and monitoring endpoints from rate limiting</li>

@@ -1,4 +1,5 @@
 import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import Redis from 'ioredis'
 import type { RedisOptions } from 'ioredis'
 
@@ -12,6 +13,15 @@ export interface RedisStoreOptions {
    * retry strategy, ...). Ignored when `client` is given.
    */
   redisOptions?: RedisOptions
+  /**
+   * How long, in ms, a Redis command or connection attempt may take before it fails.
+   * A failed command goes to `onStoreError` (default: allow the request), so a Redis
+   * outage delays requests by at most about this long instead of hanging them.
+   * Sets ioredis `commandTimeout` and `connectTimeout` on the connection the store
+   * creates, unless `redisOptions` sets them. Ignored when `client` is given.
+   * Default: 2000. `0` disables (ioredis defaults: no command timeout, 10 s connect).
+   */
+  timeout?: number
   /**
    * An existing ioredis client to use instead of creating one. The store does
    * not close a client it did not create: `shutdown()` leaves it connected.
@@ -88,8 +98,17 @@ export class RedisStore implements HitLimitStore {
       // ioredis auto-pipelining is deliberately left off: measured against a local
       // Redis it was slower at every concurrency level (1, 16, 64 and 256 in flight).
       // Callers who want it can pass redisOptions: { enableAutoPipelining: true }.
-      this.redis = options.redisOptions
-        ? new Redis(options.url ?? 'redis://localhost:6379', options.redisOptions)
+      // The timeout also covers commands queued while ioredis is (re)connecting: ioredis
+      // starts a command's timer before putting it in the offline queue.
+      const timeout = options.timeout ?? 2000
+      if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0) {
+        throw new ConfigError('redisStore: timeout must be a non-negative finite number of milliseconds (0 disables)')
+      }
+      const redisOptions: RedisOptions | undefined = timeout > 0
+        ? { commandTimeout: timeout, connectTimeout: timeout, ...options.redisOptions }
+        : options.redisOptions
+      this.redis = redisOptions
+        ? new Redis(options.url ?? 'redis://localhost:6379', redisOptions)
         : new Redis(options.url ?? 'redis://localhost:6379')
       this.ownsClient = true
     }
@@ -172,7 +191,13 @@ export class RedisStore implements HitLimitStore {
   }
 
   async shutdown(): Promise<void> {
-    if (this.ownsClient) await this.redis.quit()
+    if (!this.ownsClient) return
+    try {
+      await this.redis.quit()
+    } catch {
+      // Redis unreachable (QUIT timed out): close the socket instead of failing shutdown
+      this.redis.disconnect()
+    }
   }
 }
 

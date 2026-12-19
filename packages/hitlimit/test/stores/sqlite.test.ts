@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { sqliteStore } from '../../src/stores/sqlite.js'
-import type { HitLimitStore } from '@joint-ops/hitlimit-types'
+import type { HitLimitStore, HitWithBanResult } from '@joint-ops/hitlimit-types'
 
 describe('SqliteStore', () => {
   let store: HitLimitStore
@@ -119,6 +119,100 @@ describe('SqliteStore', () => {
       store.recordViolation!('key1', 60000)
       store.reset('key1')
       expect(store.recordViolation!('key1', 60000)).toBe(1)
+    })
+  })
+
+  describe('hitWithBan', () => {
+    it('is synchronous', () => {
+      const r = store.hitWithBan!('k1', 60000, 10, 3, 60000)
+      expect(r).not.toBeInstanceOf(Promise)
+    })
+
+    it('counts hits atomically', () => {
+      const r1 = store.hitWithBan!('k1', 60000, 10, 3, 60000) as HitWithBanResult
+      expect(r1.count).toBe(1)
+      expect(r1.banned).toBe(false)
+      expect(r1.violations).toBe(0)
+
+      const r2 = store.hitWithBan!('k1', 60000, 10, 3, 60000) as HitWithBanResult
+      expect(r2.count).toBe(2)
+      expect(r2.banned).toBe(false)
+    })
+
+    it('tracks violations when over limit', () => {
+      for (let i = 0; i < 5; i++) store.hitWithBan!('k1', 60000, 5, 3, 60000)
+
+      const r = store.hitWithBan!('k1', 60000, 5, 3, 60000) as HitWithBanResult
+      expect(r.count).toBe(6)
+      expect(r.violations).toBe(1)
+      expect(r.banned).toBe(false)
+    })
+
+    it('bans after reaching threshold', () => {
+      store.hitWithBan!('k1', 60000, 2, 3, 60000)
+      store.hitWithBan!('k1', 60000, 2, 3, 60000)
+
+      store.hitWithBan!('k1', 60000, 2, 3, 60000) // violation 1
+      store.hitWithBan!('k1', 60000, 2, 3, 60000) // violation 2
+      const before = Date.now()
+      const r = store.hitWithBan!('k1', 60000, 2, 3, 60000) as HitWithBanResult // violation 3 → banned
+
+      expect(r.violations).toBe(3)
+      expect(r.banned).toBe(true)
+      expect(r.banExpiresAt).toBeGreaterThanOrEqual(before + 60000)
+      expect(store.isBanned!('k1')).toBe(true)
+    })
+
+    it('returns banned status for already-banned keys with the original expiry', () => {
+      store.hitWithBan!('k1', 60000, 1, 1, 60000)
+      const banning = store.hitWithBan!('k1', 60000, 1, 1, 60000) as HitWithBanResult
+      const banExpiresAt = banning.banExpiresAt
+
+      const r = store.hitWithBan!('k1', 60000, 1, 1, 60000) as HitWithBanResult
+      expect(r.count).toBe(0) // count=0 signals "already banned"
+      expect(r.banned).toBe(true)
+      expect(r.violations).toBe(0)
+      expect(r.banExpiresAt).toBe(banExpiresAt)
+      expect(r.resetAt).toBe(banExpiresAt)
+    })
+
+    it('does not count hits while banned', async () => {
+      store.hitWithBan!('k1', 60000, 1, 2, 100) // count 1
+      store.hitWithBan!('k1', 60000, 1, 2, 100) // count 2, violation 1
+      store.hitWithBan!('k1', 60000, 1, 2, 100) // count 3, violation 2 → banned for 100ms
+      for (let i = 0; i < 5; i++) {
+        expect((store.hitWithBan!('k1', 60000, 1, 2, 100) as HitWithBanResult).count).toBe(0)
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 150))
+
+      const r = store.hitWithBan!('k1', 60000, 1, 2, 100) as HitWithBanResult
+      expect(r.count).toBe(4) // the five banned requests were not counted
+      expect(r.banned).toBe(false)
+    })
+
+    it('independent keys do not share ban state', () => {
+      store.hitWithBan!('k1', 60000, 1, 1, 60000)
+      store.hitWithBan!('k1', 60000, 1, 1, 60000)
+
+      const r = store.hitWithBan!('k2', 60000, 1, 1, 60000) as HitWithBanResult
+      expect(r.count).toBe(1)
+      expect(r.banned).toBe(false)
+    })
+
+    it('returns correct resetAt', () => {
+      const before = Date.now()
+      const r = store.hitWithBan!('k1', 10000, 10, 3, 60000) as HitWithBanResult
+      const after = Date.now()
+
+      expect(r.resetAt).toBeGreaterThanOrEqual(before + 10000)
+      expect(r.resetAt).toBeLessThanOrEqual(after + 10000)
+    })
+
+    it('shares counters with hit()', () => {
+      store.hit('k1', 60000, 10)
+      const r = store.hitWithBan!('k1', 60000, 10, 3, 60000) as HitWithBanResult
+      expect(r.count).toBe(2)
     })
   })
 })

@@ -1,4 +1,22 @@
-import type { HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+export interface MemoryStoreOptions {
+  /**
+   * Most keys the store keeps at once (counted separately for hits, bans and violations).
+   * When a new key arrives and the store is full, the oldest key is dropped to make room,
+   * so a flood of distinct keys cannot grow memory without limit.
+   * Default `100_000`. `Infinity` turns the cap off.
+   */
+  maxKeys?: number
+}
+
+const DEFAULT_MAX_KEYS = 100_000
+
+// Map iterates in insertion order, so the first key is the oldest one inserted.
+function evictOldest(map: Map<string, unknown>): void {
+  map.delete(map.keys().next().value as string)
+}
 
 interface Entry {
   count: number
@@ -21,8 +39,15 @@ class MemoryStore implements HitLimitStore {
   private readonly violations: Map<string, ViolationEntry> = new Map()
   private readonly _result: StoreResult = { count: 0, resetAt: 0 }
   private sweepInterval: ReturnType<typeof setInterval> | undefined
+  private readonly maxKeys: number
 
-  constructor() {
+  constructor(options: MemoryStoreOptions = {}) {
+    const maxKeys = options.maxKeys ?? DEFAULT_MAX_KEYS
+    if (typeof maxKeys !== 'number' || !(maxKeys > 0)) {
+      throw new ConfigError('memoryStore: maxKeys must be a positive number or Infinity')
+    }
+    this.maxKeys = maxKeys
+
     try {
       this.startSweep()
     } catch {
@@ -72,6 +97,7 @@ class MemoryStore implements HitLimitStore {
 
     const now = Date.now()
     const resetAt = now + windowMs
+    if (this.hits.size >= this.maxKeys) evictOldest(this.hits)
     this.hits.set(key, { count: 1, resetAt })
     this._result.count = 1
     this._result.resetAt = resetAt
@@ -90,6 +116,12 @@ class MemoryStore implements HitLimitStore {
 
   ban(key: string, durationMs: number): void {
     const expiresAt = Date.now() + durationMs
+    const ban = this.bans.get(key)
+    if (ban !== undefined) {
+      ban.expiresAt = expiresAt
+      return
+    }
+    if (this.bans.size >= this.maxKeys) evictOldest(this.bans)
     this.bans.set(key, { expiresAt })
   }
 
@@ -101,8 +133,40 @@ class MemoryStore implements HitLimitStore {
     }
 
     const resetAt = Date.now() + windowMs
+    if (entry !== undefined) {
+      entry.count = 1
+      entry.resetAt = resetAt
+      return 1
+    }
+    if (this.violations.size >= this.maxKeys) evictOldest(this.violations)
     this.violations.set(key, { count: 1, resetAt })
     return 1
+  }
+
+  // Same result as the Redis script: an already-banned key gets `count: 0` and the
+  // ban's real expiry, and neither the hit nor a violation is counted.
+  hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult {
+    const ban = this.bans.get(key)
+    if (ban !== undefined) {
+      if (Date.now() < ban.expiresAt) {
+        return { count: 0, resetAt: ban.expiresAt, banned: true, violations: 0, banExpiresAt: ban.expiresAt }
+      }
+      this.bans.delete(key)
+    }
+
+    const result = this.hit(key, windowMs, limit)
+    const count = result.count
+    const resetAt = result.resetAt
+    if (count <= limit) {
+      return { count, resetAt, banned: false, violations: 0, banExpiresAt: 0 }
+    }
+
+    const violations = this.recordViolation(key, banDurationMs)
+    if (violations >= banThreshold) {
+      this.ban(key, banDurationMs)
+      return { count, resetAt, banned: true, violations, banExpiresAt: this.bans.get(key)!.expiresAt }
+    }
+    return { count, resetAt, banned: false, violations, banExpiresAt: 0 }
   }
 
   reset(key: string): void {
@@ -119,6 +183,6 @@ class MemoryStore implements HitLimitStore {
   }
 }
 
-export function memoryStore(): HitLimitStore {
-  return new MemoryStore()
+export function memoryStore(options?: MemoryStoreOptions): HitLimitStore {
+  return new MemoryStore(options)
 }

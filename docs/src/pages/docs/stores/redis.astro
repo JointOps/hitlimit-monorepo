@@ -40,7 +40,8 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
       <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>Redis connection URL</td></tr>
       <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
       <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
-      <tr><td><code>client</code></td><td>Redis (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code> and <code>redisOptions</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>commandTimeout</code> and <code>connectTimeout</code> unless <code>redisOptions</code> sets them. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>client</code></td><td>Redis (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
 
@@ -54,17 +55,30 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 {"}"})</code></pre>
   </div>
 
-  <p>To configure that connection, pass ioredis options as <code>redisOptions</code>. They go to the ioredis constructor together with <code>url</code>. For example, to fail faster while Redis is unreachable instead of waiting in ioredis's offline queue and retry loop:</p>
+  <p>To configure that connection, pass ioredis options as <code>redisOptions</code>. They go to the ioredis constructor together with <code>url</code>:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">redisStore</span>({"{"}
   url: <span class="str">'rediss://hostname:6380'</span>,
   redisOptions: {"{"}
-    commandTimeout: <span class="num">500</span>,       <span class="cm">// ms before a command fails</span>
-    maxRetriesPerRequest: <span class="num">1</span>
+    connectionName: <span class="str">'api-rate-limit'</span>
   {"}"}
 {"}"})</code></pre>
   </div>
+
+  <h3 id="timeout">When the server is down</h3>
+
+  <p>The connection the store creates gives every command <code>timeout</code> milliseconds (default <code>2000</code>). That covers a server that accepts connections but never answers as well as one that is not running at all: commands issued while ioredis is reconnecting wait in its offline queue, and the timeout applies there too. A command that times out goes to <code>onStoreError</code>, which by default lets the request through, so an outage delays requests by about <code>timeout</code> instead of leaving them hanging. <code>shutdown()</code> closes the connection even when Redis does not answer.</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL, timeout: <span class="num">500</span> {"}"})   <span class="cm">// fail faster</span>
+<span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL, timeout: <span class="num">0</span> {"}"})     <span class="cm">// no timeout: ioredis defaults</span>
+
+<span class="cm">// redisOptions wins where it sets the same thing</span>
+<span class="fn">redisStore</span>({"{"} timeout: <span class="num">500</span>, redisOptions: {"{"} connectTimeout: <span class="num">5000</span> {"}"} {"}"})</code></pre>
+  </div>
+
+  <p><code>timeout</code> sets ioredis <code>commandTimeout</code> and <code>connectTimeout</code>; values for those in <code>redisOptions</code> take precedence. A client passed as <code>client</code> is never changed: configure its timeouts yourself. ioredis keeps commands that timed out while it was disconnected in its offline queue and sends them once it reconnects, so requests let through during a short outage are still counted when Redis comes back.</p>
 
   <p>To reuse a client your application already has, pass it as <code>client</code>. <code>url</code> and <code>redisOptions</code> are then ignored, and the store's <code>shutdown()</code> does not close the client; you close it yourself. The store registers its Lua scripts on that client with <code>defineCommand()</code>.</p>
 
