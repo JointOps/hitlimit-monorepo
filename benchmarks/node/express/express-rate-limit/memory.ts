@@ -42,6 +42,23 @@ function getReq(ip: string) {
   return r
 }
 
+const keyLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 1_000_000,
+  keyGenerator: (req) => req.headers['x-api-key'] as string,
+  standardHeaders: false,
+  legacyHeaders: false
+})
+const keyReqCache = new Map<string, any>()
+function getKeyReq(apiKey: string) {
+  let r = keyReqCache.get(apiKey)
+  if (!r) {
+    r = { ...getReq('10.0.0.1'), headers: { 'x-api-key': apiKey } }
+    keyReqCache.set(apiKey, r)
+  }
+  return r
+}
+
 const blockedLimiter = rateLimit({
   windowMs: 60_000,
   max: 1,
@@ -65,6 +82,10 @@ await run({
       await blockedLimiter(getReq(key), blockedRes, next)
       return blockedRes.statusCode === 429
     },
+    isSync: false
+  },
+  customKey: {
+    fn: (key) => keyLimiter(getKeyReq(key), res, next),
     isSync: false
   },
   cleanup: () => {}

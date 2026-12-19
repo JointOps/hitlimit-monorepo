@@ -34,3 +34,11 @@ export const blockedScenario: ScenarioConfig = {
   description: '1,000 IPs, every request over the limit',
   keys: generateIPs(1000)
 }
+
+// Run only by benchmarks that provide `customKey`: the limiter is keyed by a
+// user-supplied function reading an API key header, not the default client IP.
+export const customKeyScenario: ScenarioConfig = {
+  name: 'custom-key-10k',
+  description: '10,000 clients keyed by an API-key header',
+  keys: generateIPs(10000)
+}

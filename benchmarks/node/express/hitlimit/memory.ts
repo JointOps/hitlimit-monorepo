@@ -43,6 +43,24 @@ function getReq(ip: string) {
   return r
 }
 
+const keyStore = memoryStore()
+const keyMw = hitlimit({
+  limit: 1_000_000,
+  window: '1m',
+  store: keyStore,
+  key: (req) => req.headers['x-api-key'] as string,
+  headers: { standard: false, legacy: false }
+})
+const keyReqCache = new Map<string, any>()
+function getKeyReq(apiKey: string) {
+  let r = keyReqCache.get(apiKey)
+  if (!r) {
+    r = { ...getReq('10.0.0.1'), headers: { 'x-api-key': apiKey } }
+    keyReqCache.set(apiKey, r)
+  }
+  return r
+}
+
 const blockedMw = hitlimit({
   limit: 1,
   window: '1m',
@@ -68,5 +86,9 @@ await run({
     },
     isSync: true
   },
-  cleanup: () => store.shutdown?.()
+  customKey: {
+    fn: (key) => keyMw(getKeyReq(key), res, next),
+    isSync: true
+  },
+  cleanup: () => { store.shutdown?.(); keyStore.shutdown?.() }
 })

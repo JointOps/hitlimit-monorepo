@@ -74,7 +74,7 @@ interface RawResult {
 // Output shape (docs/src/data/benchmarks.json, typed in docs/src/data/benchmarks.ts)
 // ---------------------------------------------------------------------------
 
-type ScenarioKey = 'singleIp' | 'multi1k' | 'multi10k' | 'blocked1k'
+type ScenarioKey = 'singleIp' | 'multi1k' | 'multi10k' | 'blocked1k' | 'customKey10k'
 type Runtime = 'node' | 'bun'
 
 interface Measure {
@@ -205,12 +205,14 @@ const SCENARIO_MAP: Record<string, ScenarioKey> = {
   'multi-ip-1k': 'multi1k',
   'multi-ip-10k': 'multi10k',
   'blocked-1k': 'blocked1k',
+  'custom-key-10k': 'customKey10k',
 }
 
 const SCENARIO_INFO: OutputJson['scenarios'] = {
   singleIp: { id: 'single-ip', label: 'Single IP', description: 'Same key on every call', keys: 1 },
   multi1k: { id: 'multi-ip-1k', label: '1,000 IPs', description: '1,000 unique keys, a typical API', keys: 1000 },
   multi10k: { id: 'multi-ip-10k', label: '10,000 IPs', description: '10,000 unique keys, a busy API', keys: 10000 },
+  customKey10k: { id: 'custom-key-10k', label: 'Custom key (10,000 clients)', description: '10,000 clients keyed by a function that reads an API-key header', keys: 10000 },
   blocked1k: { id: 'blocked-1k', label: 'Blocked (1,000 IPs)', description: '1,000 keys, every call over the limit (the rejection path)', keys: 1000 },
 }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execSync } from 'node:child_process'
-import { scenarios, blockedScenario } from './scenarios.js'
+import { scenarios, blockedScenario, customKeyScenario } from './scenarios.js'
 import type { BenchmarkConfig, BenchmarkOutput, ConcurrentResult, ScenarioResult } from './types.js'
 
 export interface RunOptions {
@@ -22,6 +22,14 @@ export interface RunOptions {
    */
   blocked?: {
     fn: (key: string) => boolean | Promise<boolean>
+    isSync: boolean
+  }
+  /**
+   * The same limiter keyed by a function the application supplies (an API key
+   * read from a request header) instead of the library's default key.
+   */
+  customKey?: {
+    fn: (key: string) => any
     isSync: boolean
   }
   cleanup?: () => void | Promise<void>
@@ -294,6 +302,13 @@ export async function run(opts: RunOptions): Promise<void> {
     }
     scenarioResults[scenario.name] = { description: scenario.description, ...result }
     report(scenario.name, result)
+  }
+
+  if (opts.customKey) {
+    await sleep(500)
+    const result = await measureSerial(opts.customKey.fn, opts.customKey.isSync, customKeyScenario.keys)
+    scenarioResults[customKeyScenario.name] = { description: customKeyScenario.description, ...result }
+    report(customKeyScenario.name, result)
   }
 
   if (opts.blocked) {
