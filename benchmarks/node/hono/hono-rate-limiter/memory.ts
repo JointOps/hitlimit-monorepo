@@ -11,6 +11,7 @@ const app = new Hono()
 app.use(rateLimiter({
   windowMs: 60_000,
   limit: 1_000_000,
+  standardHeaders: false, // hitlimit runs with headers off too
   keyGenerator: (c) => c.req.header('x-forwarded-for') || 'unknown'
 }))
 app.get('/test', (c) => c.text('ok'))

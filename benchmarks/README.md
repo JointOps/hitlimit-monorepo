@@ -384,13 +384,26 @@ tsx check-regression.ts results/v1.1.0/node-express-hitlimit-memory.json results
 
 2. **Warmup:** 5,000 iterations run before timing starts. This lets the JavaScript engine's JIT compiler optimize the hot path. Without warmup, the first few thousand iterations would be artificially slow.
 
-3. **Measurement:** 5 runs × 50,000 iterations = 250,000 measured operations per benchmark. Each individual operation is timed with nanosecond precision.
+3. **Measurement:** 5 runs of at least 50,000 calls each. Calls are timed in **batches**, not one at a time: the runner uses the warmup to estimate the cost of a call, then sizes each batch to last at least 100µs (capped at 1,000 calls). A memory-store hit takes tens of nanoseconds, which is about one tick of the system clock and about what reading the clock costs, so timing single calls measures the timer rather than the limiter.
+
+   - `opsPerSec` is the **median of the 5 per-run throughputs**; `runOpsPerSec` lists all five and `spreadPct` is (fastest − slowest) / median. Treat a difference between two libraries that is smaller than their spread as noise.
+   - `batchSize` is recorded per scenario. Latency figures (`avgNs`, `p50Ns`, `p99Ns`, …) are per-batch means when `batchSize` is greater than 1, and true per-call latencies when it is 1 (slow, network-backed stores).
 
 4. **GC between runs:** Garbage collection is forced between runs so one run's leftover objects don't affect the next run's measurements.
 
 5. **Cooldowns:** 200ms pause between runs, 500ms between benchmarks. Prevents CPU thermal throttling from compounding (laptop CPUs slow down when hot).
 
 6. **Sync vs Async:** Memory and SQLite stores are synchronous — the benchmark uses a tight `for` loop with no `await`. Redis and Postgres are async — the benchmark uses `await` in the loop. This matters because `await` on a synchronous value still has ~100-500ns overhead from the microtask queue.
+
+### Keeping Comparisons Like-for-Like
+
+Two benchmarks that are compared with each other must do the same work around the limiter:
+
+- **Same key source.** If the competitor reads the client key from a header, hitlimit is configured to read the same header (see the Elysia benchmarks), and vice versa.
+- **Same header setting.** Rate limit headers are switched **off on both sides** everywhere, using each library's own option (`headers`, `standardHeaders`, `setHeaders`, `addHeaders`). Headers are on by default in most of these libraries, so real-world throughput is lower than these numbers for all of them.
+- **Same entry point.** Fastify, Hono and Elysia benchmarks register the real plugin on a real app instance and drive it with `app.inject()` / `app.request()` / `app.handle()` for both libraries. Express and NestJS benchmarks call the middleware or guard directly with mock request/response objects, again for both libraries.
+
+Note that the framework's own request handling is included wherever a real app instance is used, and it can be much larger than the limiter's cost. On Fastify, `app.inject()` costs far more than either limiter with a memory store, so the two libraries come out within noise of each other there.
 
 ### Why Some Libraries Are Faster (Sync vs Async)
 
@@ -417,7 +430,7 @@ We don't force `await` on synchronous libraries (that would add fake overhead) a
 
 | Store | hitlimit | express-rate-limit | @nestjs/throttler | rate-limiter-flexible | @fastify/rate-limit |
 |-------|----------|-------------------|-------------------|----------------------|-------------------|
-| Memory | Sync | Async (Promise) | Async (Promise) | Async (Promise) | Async (Promise) |
+| Memory | Sync | Async (Promise) | Async (Promise) | Async (Promise) | Async (callback) |
 | SQLite | Sync | — | — | — | — |
 | Redis | Async | — | — | Async | Async |
 | Postgres | Async | — | — | Async | — |

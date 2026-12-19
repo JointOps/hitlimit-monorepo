@@ -8,10 +8,13 @@ const pkg = JSON.parse(fs.readFileSync(new URL('../../../node_modules/@nestjs/th
 const nestPkg = JSON.parse(fs.readFileSync(new URL('../../../node_modules/@nestjs/core/package.json', import.meta.url), 'utf-8'))
 
 const moduleRef = await Test.createTestingModule({
-  imports: [ThrottlerModule.forRoot([{
-    ttl: 60000,
-    limit: 1_000_000
-  }])],
+  imports: [ThrottlerModule.forRoot({
+    setHeaders: false, // hitlimit runs with headers off too
+    throttlers: [{
+      ttl: 60000,
+      limit: 1_000_000
+    }]
+  })],
   providers: [ThrottlerGuard]
 }).compile()
 

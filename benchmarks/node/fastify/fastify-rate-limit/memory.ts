@@ -1,68 +1,38 @@
 import fs from 'node:fs'
-import { createRequire } from 'node:module'
+import Fastify from 'fastify'
+import rateLimit from '@fastify/rate-limit'
 import { run } from '../../../lib/runner.js'
 
-const require = createRequire(import.meta.url)
-const LocalStore = require('@fastify/rate-limit/store/LocalStore')
-
 const rateLimitPkg = JSON.parse(fs.readFileSync(new URL('../../../node_modules/@fastify/rate-limit/package.json', import.meta.url), 'utf-8'))
+const fastifyVersion = JSON.parse(fs.readFileSync(new URL('../../../node_modules/fastify/package.json', import.meta.url), 'utf-8')).version
 
-const store = new LocalStore(false, false, 5000)
-const timeWindow = 60_000
-const max = 1_000_000
-
-const reqCache = new Map<string, any>()
-function getReq(ip: string) {
-  let r = reqCache.get(ip)
-  if (!r) {
-    r = {
-      ip,
-      socket: { remoteAddress: ip },
-      headers: {},
-      path: '/api/test',
-      method: 'GET',
-      url: '/api/test',
-      app: { get: (s: string) => s === 'trust proxy' ? false : undefined }
-    }
-    reqCache.set(ip, r)
-  }
-  return r
+// The real plugin on a real Fastify instance, driven the same way as the
+// hitlimit Fastify benchmark. Headers are off on both sides; the default
+// keyGenerator is request.ip, same as hitlimit's.
+const noHeaders = {
+  'x-ratelimit-limit': false,
+  'x-ratelimit-remaining': false,
+  'x-ratelimit-reset': false,
+  'retry-after': false
 }
 
-const next = () => {}
-
-// Matches the overhead in hitlimit's middleware: key extraction, store call,
-// allowed check, remaining/resetIn math, and next() call
-function rateLimit(req: any, _res: any, done: any) {
-  const ip = req.ip
-  store.incr(ip, (_err: any, result: any) => {
-    const allowed = result.current <= max
-    const remaining = Math.max(0, max - result.current)
-    const resetIn = Math.ceil(result.ttl / 1000)
-    if (!allowed) return
-    done()
-  }, timeWindow, max)
-}
-
-const res: any = {
-  statusCode: 200,
-  headersSent: false,
-  setHeader: () => {},
-  getHeader: () => undefined,
-  status: function(c: number) { this.statusCode = c; return this },
-  json: function() { return this },
-  send: function() { return this },
-  set: () => {},
-  end: () => {}
-}
+const app = Fastify()
+await app.register(rateLimit, {
+  max: 1_000_000,
+  timeWindow: 60_000,
+  addHeaders: noHeaders,
+  addHeadersOnExceeding: noHeaders
+})
+app.get('/test', async () => 'ok')
+await app.ready()
 
 await run({
   framework: 'fastify',
   library: 'fastify-rate-limit',
   store: 'memory',
   runtime: 'node',
-  versions: { '@fastify/rate-limit': rateLimitPkg.version },
-  fn: (key) => rateLimit(getReq(key), res, next),
-  isSync: true,
-  cleanup: () => {}
+  versions: { '@fastify/rate-limit': rateLimitPkg.version, fastify: fastifyVersion },
+  fn: (key) => app.inject({ method: 'GET', url: '/test', remoteAddress: key }),
+  isSync: false, // app.inject returns a Promise
+  cleanup: () => app.close()
 })

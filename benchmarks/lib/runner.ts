@@ -24,6 +24,9 @@ const CONFIG: BenchmarkConfig = {
   runs: 5
 }
 
+const TARGET_BATCH_NS = 100_000
+const MAX_BATCH_SIZE = 1000
+
 function now(): number {
   if (typeof (globalThis as any).Bun !== 'undefined') {
     return (globalThis as any).Bun.nanoseconds()
@@ -70,8 +73,12 @@ function getRuntimeVersion(): string {
   return process.version
 }
 
-function calcStats(latencies: Float64Array, count: number): Omit<ScenarioResult, 'description' | 'keys' | 'memoryMB'> {
-  const sorted = Array.from(latencies.subarray(0, count)).sort((a, b) => a - b)
+// Each sample is the mean ns/op of one timed batch. With batchSize 1 the
+// percentiles are true per-call latencies; with larger batches they describe
+// batch means, which is the only honest thing to report for calls that are
+// shorter than a few clock ticks.
+function calcLatency(samples: Float64Array): Pick<ScenarioResult, 'latency' | 'stdDev' | 'marginOfError'> {
+  const sorted = Array.from(samples).sort((a, b) => a - b)
   const n = sorted.length
 
   let sum = 0
@@ -85,11 +92,7 @@ function calcStats(latencies: Float64Array, count: number): Omit<ScenarioResult,
   }
   const stdDev = Math.sqrt(varianceSum / n)
 
-  const totalNs = sum
-  const opsPerSec = Math.round(n / (totalNs / 1e9))
-
   return {
-    opsPerSec,
     latency: {
       avgNs: Math.round(avg),
       p50Ns: Math.round(sorted[Math.floor(n * 0.50)]),
@@ -101,6 +104,21 @@ function calcStats(latencies: Float64Array, count: number): Omit<ScenarioResult,
     stdDev: Math.round(stdDev * 100) / 100,
     marginOfError: Math.round((1.96 * stdDev / Math.sqrt(n)) * 100) / 100
   }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = sorted.length >> 1
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+// Pick how many calls go into one timed batch so a batch lasts at least
+// TARGET_BATCH_NS. Timing single calls is wrong for fast paths: the clock
+// ticks every ~42ns on Apple Silicon and reading it costs about as much as a
+// memory-store hit, so per-call numbers measure the timer, not the limiter.
+function pickBatchSize(nsPerOp: number): number {
+  const size = Math.ceil(TARGET_BATCH_NS / Math.max(1, nsPerOp))
+  return Math.min(MAX_BATCH_SIZE, Math.max(1, size))
 }
 
 export async function run(opts: RunOptions): Promise<void> {
@@ -132,7 +150,8 @@ export async function run(opts: RunOptions): Promise<void> {
 
     if (s > 0) await sleep(500)
 
-    // Warmup — NOT timed
+    // Warmup — not reported, but timed as a whole to size the batches
+    const warmupStart = now()
     if (isSync) {
       for (let i = 0; i < warmupIterations; i++) {
         fn(keys[i % keyCount])
@@ -142,56 +161,74 @@ export async function run(opts: RunOptions): Promise<void> {
         await fn(keys[i % keyCount])
       }
     }
+    const batchSize = pickBatchSize((now() - warmupStart) / warmupIterations)
+    const batchesPerRun = Math.ceil(iterations / batchSize)
+    const opsPerRun = batchesPerRun * batchSize
 
     forceGC()
     const memBefore = process.memoryUsage().heapUsed
 
-    const totalMeasured = iterations * runs
-    const latencies = new Float64Array(totalMeasured)
-    let latencyIndex = 0
+    const samples = new Float64Array(batchesPerRun * runs)
+    const runOpsPerSec: number[] = []
+    let sampleIndex = 0
 
     for (let r = 0; r < runs; r++) {
       forceGC()
       if (r > 0) await sleep(200)
 
+      let i = 0
+      let runNs = 0
       if (isSync) {
-        for (let i = 0; i < iterations; i++) {
-          const key = keys[i % keyCount]
+        for (let b = 0; b < batchesPerRun; b++) {
           const start = now()
-          fn(key)
-          const end = now()
-          latencies[latencyIndex++] = end - start
+          for (let j = 0; j < batchSize; j++) {
+            fn(keys[i++ % keyCount])
+          }
+          const elapsed = now() - start
+          runNs += elapsed
+          samples[sampleIndex++] = elapsed / batchSize
         }
       } else {
-        for (let i = 0; i < iterations; i++) {
-          const key = keys[i % keyCount]
+        for (let b = 0; b < batchesPerRun; b++) {
           const start = now()
-          await fn(key)
-          const end = now()
-          latencies[latencyIndex++] = end - start
+          for (let j = 0; j < batchSize; j++) {
+            await fn(keys[i++ % keyCount])
+          }
+          const elapsed = now() - start
+          runNs += elapsed
+          samples[sampleIndex++] = elapsed / batchSize
         }
       }
+      runOpsPerSec.push(Math.round(opsPerRun / (runNs / 1e9)))
     }
 
     const memAfter = process.memoryUsage().heapUsed
     const memoryMB = Math.round(((memAfter - memBefore) / 1024 / 1024) * 100) / 100
 
-    const stats = calcStats(latencies, totalMeasured)
+    // Headline number: median of the per-run throughputs, so one noisy run
+    // (GC pause, scheduler hiccup) cannot move it. spreadPct shows how far
+    // apart the runs were; treat differences smaller than that as noise.
+    const opsPerSec = Math.round(median(runOpsPerSec))
+    const spreadPct = Math.round(((Math.max(...runOpsPerSec) - Math.min(...runOpsPerSec)) / opsPerSec) * 1000) / 10
+    const stats = { opsPerSec, ...calcLatency(samples) }
     scenarioResults[scenario.name] = {
       description: scenario.description,
       keys: keyCount,
       memoryMB: Math.max(0, memoryMB),
+      batchSize,
+      runOpsPerSec,
+      spreadPct,
       ...stats
     }
 
-    console.log(`  ${scenario.name}: ${stats.opsPerSec.toLocaleString()} ops/sec (avg ${stats.latency.avgNs}ns, p99 ${stats.latency.p99Ns}ns)`)
+    console.log(`  ${scenario.name}: ${stats.opsPerSec.toLocaleString()} ops/sec ±${spreadPct}% across ${runs} runs (avg ${stats.latency.avgNs}ns, p99 ${stats.latency.p99Ns}ns, batch ${batchSize})`)
   }
 
   const output: BenchmarkOutput = {
     benchmark: { framework, library, store, runtime },
     environment,
     versions,
-    config: { ...CONFIG, totalMeasured: iterations * runs } as any,
+    config: { ...CONFIG, targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE },
     date: new Date().toISOString(),
     scenarios: scenarioResults
   }

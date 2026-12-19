@@ -6,14 +6,25 @@ export interface ScenarioConfig {
 
 export interface BenchmarkConfig {
   warmupIterations: number
+  /** Minimum measured calls per run (rounded up to a whole number of batches) */
   iterations: number
   runs: number
+  /** A timed batch is sized to last at least this long */
+  targetBatchNs?: number
+  maxBatchSize?: number
 }
 
 export interface ScenarioResult {
   description: string
   keys: number
+  /** Median of runOpsPerSec */
   opsPerSec: number
+  /** Throughput of each run */
+  runOpsPerSec?: number[]
+  /** (fastest run - slowest run) / median, in percent */
+  spreadPct?: number
+  /** Calls per timed batch. Latency figures are per-batch means when this is > 1 */
+  batchSize?: number
   latency: {
     avgNs: number
     p50Ns: number
