@@ -30,7 +30,7 @@ function catchError(fn: () => void): Error {
 describe('requireCapabilities', () => {
   it('accepts every built-in store for every capability', () => {
     for (const store of [memoryStore(), sqliteStore()]) {
-      expect(() => requireCapabilities(store, { cost: true, peek: true }, 'cost')).not.toThrow()
+      expect(() => requireCapabilities(store, { cost: true, peek: true, bucket: true }, 'cost')).not.toThrow()
       store.shutdown?.()
     }
   })
@@ -74,6 +74,29 @@ describe('requireCapabilities', () => {
     const store = { ...legacyStore(), supportsCost: false, peek: 'nope' } as unknown as HitLimitStore
     expect(() => requireCapabilities(store, { cost: true }, 'cost')).toThrow(ConfigError)
     expect(() => requireCapabilities(store, { peek: true }, 'peek')).toThrow(ConfigError)
+  })
+
+  it('throws ConfigError naming the feature when the store has no hitBucket', () => {
+    const err = catchError(() => requireCapabilities(legacyStore(), { bucket: true }, "algorithm: 'token-bucket'"))
+    expect(err).toBeInstanceOf(ConfigError)
+    expect(err.message).toContain("algorithm: 'token-bucket' needs a store that supports token buckets")
+    expect(err.message).toContain('hitBucket(key, capacity, refillPerMs, cost)')
+    expect(err.message).toContain('Built-in stores do')
+    expect(err.message).not.toContain('supportsCost')
+    expect(err.message).not.toContain('peek(key)')
+  })
+
+  it('treats a non-function hitBucket as missing and names it with the others', () => {
+    const store = { ...legacyStore(), hitBucket: true } as unknown as HitLimitStore
+    expect(() => requireCapabilities(store, { bucket: true }, 'bucket')).toThrow(ConfigError)
+    const err = catchError(() => requireCapabilities(legacyStore(), { peek: true, bucket: true }, 'x'))
+    expect(err.message).toContain('peek(key)')
+    expect(err.message).toContain('hitBucket(')
+  })
+
+  it('accepts a custom store with hitBucket', () => {
+    const store: HitLimitStore = { ...legacyStore(), hitBucket: () => ({ allowed: true, tokens: 1, retryAfterMs: 0 }) }
+    expect(() => requireCapabilities(store, { bucket: true }, "algorithm: 'token-bucket'")).not.toThrow()
   })
 
   it('accepts a custom store that declares both', () => {

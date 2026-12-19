@@ -84,7 +84,9 @@ const drivers: Record<string, Driver> = {
     const app = new Hono()
     app.use(honoLimit(options))
     app.get('/', (c) => c.text('OK'))
-    return sequential(count, async () => (await app.request('http://localhost/')).status)
+    // The env @hono/node-server passes, so the default key has a client address
+    const env = { incoming: { socket: { remoteAddress: '1.2.3.4' } } }
+    return sequential(count, async () => (await app.request('http://localhost/', {}, env)).status)
   },
   Nest: async (options, count) => {
     const guard = new HitLimitGuard(options, new Reflector())
@@ -111,9 +113,10 @@ const drivers: Record<string, Driver> = {
     return sequential(count, async () => (await limiter.check(req)).allowed ? 200 : 429)
   },
   Web: async (options, count) => {
-    const limiter = createWebLimit(options)
+    // trustProxy set, so the untrusted-default-key warning is not part of these counts
+    const limiter = createWebLimit({ trustProxy: 1, ...options })
     return sequential(count, async () => {
-      const response = await limiter.check(new Request('http://localhost/'))
+      const response = await limiter.check(new Request('http://localhost/', { headers: { 'x-forwarded-for': '1.2.3.4' } }))
       return response ? response.status : 200
     })
   },

@@ -32,11 +32,21 @@ import Tabs from '../../../components/Tabs.astro';
     ]}
   />
 
-  <h2 id="default-key">Default Key: Set Your Own</h2>
+  <h2 id="default-key">Default Key: Set trustProxy or key</h2>
 
-  <p>A <code>Request</code> carries no socket, so there is no peer address to key on. The default key is the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>. <strong>Clients can send those headers themselves</strong>, so the default can be forged unless a proxy you trust overwrites them, and every request without them shares the single <code>'unknown'</code> counter.</p>
+  <p>A <code>Request</code> carries no socket, so there is no connection address to key on. Tell hitlimit where the client address comes from with <code>trustProxy</code>:</p>
 
-  <p>Unless such a proxy is in front of your app, pass a <code>key</code>: the client address your platform gives you (for example <code>request.headers.get('cf-connecting-ip')</code> on Cloudflare, <code>info.remoteAddr.hostname</code> on Deno, <code>getClientAddress()</code> in SvelteKit, <code>clientAddress</code> in Astro), a user id or an API key.</p>
+  <div class="code-block">
+    <pre><code><span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> {"}"})     <span class="cm">// X-Vercel-Forwarded-For</span>
+<span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}) <span class="cm">// CF-Connecting-IP (Workers, Pages)</span>
+<span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})            <span class="cm">// right-most X-Forwarded-For entry</span></code></pre>
+  </div>
+
+  <p>Other values: <code>'fly'</code>, <code>'aws'</code>, or the number of proxies in front of you. A missing or malformed header gives the key <code>'unknown'</code>, never a value the client chose. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
+  <p>Or pass a <code>key</code>, which always wins: a user id, an API key, or the address your framework gives you (<code>info.remoteAddr.hostname</code> on Deno via the context argument, <code>getClientAddress()</code> in SvelteKit, <code>clientAddress</code> in Astro).</p>
+
+  <p><strong>With neither</strong>, the default key is the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then <code>'unknown'</code> (the 1.x behaviour). Clients can send those headers themselves, so hitlimit logs a warning once when the limiter is created (to your <code>logger</code>, or <code>console.warn</code>) telling you to set <code>trustProxy</code> or <code>key</code>. <code>trustProxy: false</code> without a <code>key</code> throws a <code>ConfigError</code>: with no connection address every request would share one limit.</p>
 
   <h2 id="create-hitlimit">createHitLimit()</h2>
 
@@ -128,7 +138,7 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
 
 <span class="kw">export</span> <span class="kw">default</span> {"{"}
   fetch: <span class="fn">withHitLimit</span>(
-    {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, key: (req) =&gt; req.headers.<span class="fn">get</span>(<span class="str">'cf-connecting-ip'</span>) ?? <span class="str">'unknown'</span> {"}"},
+    {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"},
     (req, env, ctx) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello'</span>)
   )
 {"}"}</code></pre>
@@ -163,6 +173,28 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
   <p>With no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), <code>check()</code> and <code>limit()</code> return their result directly instead of a promise. <code>withHitLimit</code> returns a plain <code>Response</code> when the limiter and your handler are both synchronous. <code>await</code> works on either, so awaiting is always safe.</p>
 
   <h2 id="stores">Stores on Serverless and Edge Runtimes</h2>
+
+  <p><strong>For production on an edge runtime, use the <a href="/docs/stores/upstash">Upstash store</a>.</strong> It talks to Upstash Redis with <code>fetch</code> only, has no dependencies, and shares counts across every instance and region. On Cloudflare Workers, the <a href="/docs/stores/cloudflare">Durable Objects store</a> does the same without an external database.</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Cloudflare Worker with Upstash</span></div>
+    <pre><code>{`import { createHitLimit } from '@joint-ops/hitlimit/web'
+import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+
+let limiter
+
+export default {
+  async fetch(request, env) {
+    limiter ??= createHitLimit({
+      limit: 100,
+      window: '1m',
+      key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown',
+      store: upstashStore({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
+    })
+    return (await limiter.check(request)) ?? new Response('Hello')
+  }
+}`}</code></pre>
+  </div>
 
   <p>The default memory store keeps counts in the memory of one process or isolate. Where your platform runs several instances, or starts fresh ones, each has its own counts. The memory store sweeps expired entries on a timer (<code>setInterval</code>). If the runtime refuses a timer when the store is created, as Cloudflare Workers can at module scope, the store starts it on the first request instead. That fallback is covered by a test that simulates the refusal; it has not been run on Workers itself.</p>
 

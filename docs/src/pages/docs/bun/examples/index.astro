@@ -72,9 +72,9 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
   </div>
 
   <p>
-    The Hono middleware's default key is the left-most <code>X-Forwarded-For</code> value, then <code>X-Real-IP</code>, then the
-    constant <code>'unknown'</code>. It does not check for a trusted proxy, so clients can forge the header, and requests
-    without either header all share one bucket. Pass your own <code>key: (c) =&gt; ...</code> if that doesn't fit your deployment.
+    The Hono middleware's default key is the connection address from the <code>Bun.serve</code> server Hono is given, then
+    <code>'unknown'</code>. Behind a proxy, set <code>trustProxy</code> (see <a href="/docs/guides/proxies">Behind a Proxy</a>),
+    or pass your own <code>key: (c) =&gt; ...</code>.
   </p>
 
   <h2 id="detailed-examples">Detailed Examples</h2>

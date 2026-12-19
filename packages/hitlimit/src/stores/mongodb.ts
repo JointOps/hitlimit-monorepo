@@ -1,4 +1,4 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 
 export interface MongoStoreOptions {
   /** MongoDB Db instance (from MongoClient.db()) */
@@ -37,11 +37,13 @@ class MongoStore implements HitLimitStore {
     await this.col('hits').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
     await this.col('bans').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
     await this.col('violations').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+    await this.col('buckets').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
 
     // Unique key indexes — for upsert operations
     await this.col('hits').createIndex({ key: 1 }, { unique: true })
     await this.col('bans').createIndex({ key: 1 }, { unique: true })
     await this.col('violations').createIndex({ key: 1 }, { unique: true })
+    await this.col('buckets').createIndex({ key: 1 }, { unique: true })
   }
 
   /**
@@ -116,22 +118,65 @@ class MongoStore implements HitLimitStore {
     return doc ? { count: doc.count, resetAt: doc.resetAt } : null
   }
 
+  /**
+   * Token bucket in one atomic pipeline update on the server's clock ($$NOW). A bucket
+   * document is { key, tokens, updatedAt (ms), expireAt, allowed }; `allowed` is kept only
+   * so the returned document carries the decision. A missing document is a full bucket,
+   * and the TTL index removes one once it would be full again (expireAt).
+   */
+  async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    if (!this.ready) await this.indexesReady
+    const now = { $toDouble: '$$NOW' }
+    const refilled = { $min: [capacity, { $add: ['$tokens', { $multiply: [{ $max: [0, { $subtract: [now, '$updatedAt'] }] }, refillPerMs] }] }] }
+
+    if (cost === 0) {
+      // A read: the same refill, nothing written and nothing created.
+      const [doc] = await this.col('buckets').aggregate([
+        { $match: { key } },
+        { $project: { _id: 0, tokens: refilled } }
+      ]).toArray()
+      return { allowed: true, tokens: doc ? Number(doc.tokens) : capacity, retryAfterMs: 0 }
+    }
+
+    const update = [
+      { $set: { _avail: { $cond: [{ $eq: [{ $type: '$tokens' }, 'missing'] }, capacity, refilled] } } },
+      { $set: { allowed: { $gte: ['$_avail', cost] } } },
+      {
+        $set: {
+          tokens: { $cond: ['$allowed', { $min: [capacity, { $subtract: ['$_avail', cost] }] }, '$_avail'] },
+          updatedAt: { $max: [now, '$updatedAt'] }
+        }
+      },
+      { $set: { expireAt: { $add: ['$$NOW', { $ceil: { $divide: [{ $subtract: [capacity, '$tokens'] }, refillPerMs] } }] } } },
+      { $unset: '_avail' }
+    ]
+    let doc: any
+    try {
+      doc = await this.col('buckets').findOneAndUpdate({ key }, update, { upsert: true, returnDocument: 'after', projection: { _id: 0, tokens: 1, allowed: 1 } })
+    } catch (err: any) {
+      // Two first requests for a new key raced to insert it: the other one won, so update it.
+      if (err?.code !== 11000) throw err
+      doc = await this.col('buckets').findOneAndUpdate({ key }, update, { upsert: true, returnDocument: 'after', projection: { _id: 0, tokens: 1, allowed: 1 } })
+    }
+    const tokens = Number(doc.tokens)
+    if (doc.allowed) return { allowed: true, tokens, retryAfterMs: 0 }
+    // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
+    const retryAfterMs = cost > capacity
+      ? Math.ceil(capacity / refillPerMs)
+      : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+    return { allowed: false, tokens, retryAfterMs }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (!this.ready) await this.indexesReady
     const now = Date.now()
-    const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
 
     // Check ban first
     const ban = await this.col('bans').findOne({ key, expiresAt: { $gt: now } })
     if (ban) {
-      return {
-        count: 0,
-        resetAt,
-        banned: true,
-        violations: 0,
-        banExpiresAt: ban.expiresAt
-      }
+      // Already banned: the request is blocked until the ban ends, so that is the reset.
+      return { count: 0, resetAt: ban.expiresAt, banned: true, violations: 0, banExpiresAt: ban.expiresAt }
     }
 
     // Atomic hit
@@ -198,7 +243,8 @@ class MongoStore implements HitLimitStore {
     await Promise.all([
       this.col('hits').deleteOne({ key }),
       this.col('bans').deleteOne({ key }),
-      this.col('violations').deleteOne({ key })
+      this.col('violations').deleteOne({ key }),
+      this.col('buckets').deleteOne({ key })
     ])
   }
 

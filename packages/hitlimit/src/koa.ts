@@ -3,6 +3,8 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -10,6 +12,17 @@ export { memoryStore } from './stores/memory.js'
 
 function getDefaultKey(ctx: Context): string {
   return ctx.ip || 'unknown'
+}
+
+const readHeader = (ctx: Context, name: string) => ctx.req.headers[name] as string | undefined
+const setHeader: HeaderSink<Context> = (ctx, name, value) => { ctx.set(name, value) }
+
+// Without trustProxy the key is ctx.ip, so Koa's own `app.proxy` setting applies.
+// With it, hitlimit reads the address itself (see core/client-ip.ts).
+function defaultKeyFor(options: HitLimitOptions<Context>): (ctx: Context) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (ctx) => resolve(ctx, ctx.req.socket?.remoteAddress)
 }
 
 // Same body shape as the full path (core buildBody) and the other adapters
@@ -28,7 +41,8 @@ function buildResponseBody(
  *
  * The default key is `ctx.ip`, which honours Koa's `app.proxy` setting: behind a
  * trusted reverse proxy set `app.proxy = true` so `ctx.ip` is the client address
- * from `X-Forwarded-For`, otherwise it is the socket address.
+ * from `X-Forwarded-For`, otherwise it is the socket address. Or set `trustProxy`
+ * and hitlimit reads the client address itself (see `HitLimitOptions.trustProxy`).
  *
  * Allowed requests get `RateLimit-*` and `X-RateLimit-*` headers (see `headers`).
  * Blocked requests get status 429, a JSON body and a `Retry-After` header; the
@@ -53,12 +67,13 @@ function buildResponseBody(
  */
 export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context, next: Next) => Promise<void> | void {
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const defaultKey = defaultKeyFor(options)
+  const config = resolveConfig(options, store, defaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -80,6 +95,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, ctx: Context, next: Next): Promise<void> | void => {
@@ -105,6 +121,8 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
         ctx.set('RateLimit-Limit', String(limit))
         ctx.set('RateLimit-Remaining', String(remaining))
         ctx.set('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+      } else if (draft !== null) {
+        draft(ctx, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         ctx.set('X-RateLimit-Limit', String(limit))
@@ -144,7 +162,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
 
     const afterSkip = (ctx: Context, next: Next): Promise<void> | void => {
       if (!keyFn) {
-        return withKey(ctx, next, ctx.ip || 'unknown')
+        return withKey(ctx, next, defaultKey(ctx))
       }
       let key: string | Promise<string>
       try {

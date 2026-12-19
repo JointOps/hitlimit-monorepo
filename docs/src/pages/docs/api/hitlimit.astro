@@ -46,7 +46,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Key extraction function</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
       <tr><td><code>skip</code></td><td>(req) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Skip rate limiting</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers</td></tr>
+      <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. Ignored when <code>key</code> is set. See <a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations</td></tr>
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Resolve tier name per request</td></tr>

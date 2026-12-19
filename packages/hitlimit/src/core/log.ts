@@ -31,3 +31,21 @@ export function logStoreError(logger: HitLimitLogger | undefined, error: unknown
 export function logBan(logger: HitLimitLogger | undefined, key: string, banExpiresAt: number): void {
   if (logger !== undefined) call(logger, 'warn', 'hitlimit: banned', { key, banExpiresAt })
 }
+
+// Set-up warnings printed with console.warn (no logger configured), once per process each
+const printed = new Set<string>()
+
+/**
+ * A warning about how hitlimit is set up (not about one request). Goes to
+ * `logger.warn(message, meta)` when a logger is configured; otherwise it is printed with
+ * `console.warn` once per process. Callers send it once per limiter.
+ */
+export function logSetupWarning(logger: HitLimitLogger | undefined, message: string, meta: Record<string, any> = {}): void {
+  if (logger !== undefined) {
+    call(logger, 'warn', message, meta)
+    return
+  }
+  if (printed.has(message)) return
+  printed.add(message)
+  console.warn(message)
+}

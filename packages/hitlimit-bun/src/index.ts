@@ -1,11 +1,13 @@
-import type { HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitResult, StoreResult, TrustProxy } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
@@ -32,6 +34,19 @@ type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Resp
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
   !!value && typeof (value as PromiseLike<T>).then === 'function'
 
+const readHeader = (req: Request, name: string) => req.headers.get(name)
+const setHeaders: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
+
+/**
+ * The default key, built once per limiter: `server.requestIP(req)`, or with `trustProxy`
+ * the address your proxy reports (falling back to `server.requestIP(req)`).
+ */
+function addressKeyFor(trustProxy: TrustProxy | undefined): (req: Request, server: BunServer | null | undefined) => string {
+  if (trustProxy === undefined) return (req, server) => server?.requestIP(req)?.address || 'unknown'
+  const resolve = clientIpResolver(trustProxy, readHeader)
+  return (req, server) => resolve(req, server?.requestIP(req)?.address)
+}
+
 export function hitlimit(
   options: BunHitLimitOptions,
   handler: FetchHandler
@@ -39,10 +54,9 @@ export function hitlimit(
   // Which server each in-flight request came from, for default key resolution in
   // checkLimit (one limiter may be shared by several servers)
   const servers = new WeakMap<Request, BunServer>()
+  const addressKey = addressKeyFor(options.trustProxy)
 
-  const defaultKey = (req: Request) => {
-    return servers.get(req)?.requestIP(req)?.address || 'unknown'
-  }
+  const defaultKey = (req: Request) => addressKey(req, servers.get(req))
 
   // Deprecation warning for sqlitePath
   if (options.sqlitePath && !options.store) {
@@ -62,7 +76,7 @@ export function hitlimit(
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const limit = config.limit
   const windowMs = config.windowMs
@@ -77,16 +91,21 @@ export function hitlimit(
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
-    const blocked = createBlockedResponder(limit, config.response, config.headers, logger)
-    const addHeaders = standardHeaders || legacyHeaders
+    const blocked = createBlockedResponder(limit, config.response, config.headers, logger, windowMs)
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
+    const addHeaders = standardHeaders || legacyHeaders || draft !== null
     const limitText = String(limit)
 
-    const withRateLimitHeaders = (res: Response, remaining: string, resetAtSec: string): Response => {
+    const withRateLimitHeaders = (res: Response, remainingCount: number, resetAt: number): Response => {
+      const remaining = String(remainingCount)
+      const resetAtSec = String(Math.ceil(resetAt / 1000))
       const headers = new Headers(res.headers)
       if (standardHeaders) {
         headers.set('RateLimit-Limit', limitText)
         headers.set('RateLimit-Remaining', remaining)
         headers.set('RateLimit-Reset', resetAtSec)
+      } else if (draft !== null) {
+        draft(headers, setHeaders, remainingCount, resetAt)
       }
       if (legacyHeaders) {
         headers.set('X-RateLimit-Limit', limitText)
@@ -115,13 +134,13 @@ export function hitlimit(
         if (!addHeaders) return handler(req, server)
         // Snapshot now: sync stores may reuse one result object across calls, so
         // `result` can describe another request by the time an async handler resolves.
-        const remaining = String(Math.max(0, limit - result.count))
-        const resetAtSec = String(Math.ceil(result.resetAt / 1000))
+        const remaining = Math.max(0, limit - result.count)
+        const resetAt = result.resetAt
         const res = handler(req, server)
         if (isThenable<Response>(res)) {
-          return Promise.resolve(res).then(resolved => withRateLimitHeaders(resolved, remaining, resetAtSec))
+          return Promise.resolve(res).then(resolved => withRateLimitHeaders(resolved, remaining, resetAt))
         }
-        return withRateLimitHeaders(res, remaining, resetAtSec)
+        return withRateLimitHeaders(res, remaining, resetAt)
       }
       let response: Response
       try {
@@ -150,7 +169,7 @@ export function hitlimit(
 
     const afterSkip = (req: Request, server: BunServer): Response | Promise<Response> => {
       if (!keyFn) {
-        return withKey(req, server, server.requestIP(req)?.address || 'unknown')
+        return withKey(req, server, addressKey(req, server))
       }
       let key: string | Promise<string>
       try {
@@ -235,10 +254,9 @@ export interface HitLimiter {
 
 export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const servers = new WeakMap<Request, BunServer>()
+  const addressKey = addressKeyFor(options.trustProxy)
 
-  const defaultKey = (req: Request) => {
-    return servers.get(req)?.requestIP(req)?.address || 'unknown'
-  }
+  const defaultKey = (req: Request) => addressKey(req, servers.get(req))
 
   // Deprecation warning for sqlitePath
   if (options.sqlitePath && !options.store) {
@@ -268,7 +286,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
     const onStoreError = config.onStoreError
     const limit = config.limit
     const windowMs = config.windowMs
-    const blocked = createBlockedResponder(limit, config.response, config.headers, logger)
+    const blocked = createBlockedResponder(limit, config.response, config.headers, logger, windowMs)
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, req: Request): Response | null | Promise<Response | null> => {
@@ -309,7 +327,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
     const afterSkip = (req: Request, server: BunServer): Response | null | Promise<Response | null> => {
       if (!keyFn) {
-        return withKey(req, server?.requestIP(req)?.address || 'unknown')
+        return withKey(req, addressKey(req, server))
       }
       let key: string | Promise<string>
       try {

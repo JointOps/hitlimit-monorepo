@@ -88,6 +88,23 @@ services:
       - test
       - all
 
+  # Upstash-compatible REST front for the redis service (tests the upstash store).
+  upstash-http:
+    image: hiett/serverless-redis-http:latest
+    container_name: hitlimit-upstash-http
+    ports:
+      - "8079:80"
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: hitlimit-test-token
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on:
+      - redis
+    profiles:
+      - upstash
+      - test
+      - all
+
   mongodb:
     image: mongo:7-jammy
     container_name: hitlimit-mongodb

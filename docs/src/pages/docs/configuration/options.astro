@@ -34,7 +34,7 @@ function throughput(runtime: Runtime, store: string): string {
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Maximum requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window (e.g., '1m', '1h', '1d')</td></tr>
-      <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Function to extract rate limit key</td></tr>
+      <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>The client address, per adapter (see <a href="#trust-proxy"><code>trustProxy</code></a>)</td><td>Function to extract rate limit key. When set, <code>trustProxy</code> is ignored</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
     </tbody>
   </table>
@@ -47,12 +47,48 @@ function throughput(runtime: Runtime, store: string): string {
     </thead>
     <tbody>
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
+      <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. See <a href="#trust-proxy">Trusted proxies</a></td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code> to send that IETF draft's <code>RateLimit</code> / <code>RateLimit-Policy</code> headers. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
       <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>undefined</td><td>Logs blocked requests, store errors and bans. See <a href="#logging">Logging</a></td></tr>
     </tbody>
   </table>
+
+  <h2 id="trust-proxy">Trusted Proxies</h2>
+
+  <p>
+    The default key is the client's IP address. Behind a load balancer or CDN the connection comes from the proxy, and the
+    client's address is in a header the proxy sets. <code>trustProxy</code> says which header to believe; a <code>key</code> function,
+    when you pass one, always wins.
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Value</th><th>Client address</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>unset / <code>false</code></td><td>The connection address. Express, NestJS and Fastify keep using <code>req.ip</code>, so their own <code>trust proxy</code> setting applies; Koa uses <code>ctx.ip</code>; h3 uses <code>getRequestIP(event)</code></td></tr>
+      <tr><td><code>1</code>, <code>2</code>, ...</td><td>You run that many proxies: the <em>n</em>-th <code>X-Forwarded-For</code> entry from the right. Entries further left came from the client and are ignored</td></tr>
+      <tr><td><code>true</code></td><td>Same as <code>1</code></td></tr>
+      <tr><td><code>'cloudflare'</code></td><td><code>CF-Connecting-IP</code></td></tr>
+      <tr><td><code>'vercel'</code></td><td><code>X-Vercel-Forwarded-For</code></td></tr>
+      <tr><td><code>'fly'</code></td><td><code>Fly-Client-IP</code></td></tr>
+      <tr><td><code>'aws'</code></td><td>Right-most <code>X-Forwarded-For</code> entry, the one an Application Load Balancer appends</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="cm">// One load balancer in front of the app</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> })\n\n<span class="cm">// On Cloudflare</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;cloudflare&#39;</span> })'
+    bun='<span class="cm">// One load balancer in front of the app</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }, handler)\n\n<span class="cm">// On Fly.io</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;fly&#39;</span> }, handler)'
+  />
+
+  <p>
+    A missing header, a list shorter than the number of proxies, or an entry that is not an IP address falls back to the
+    connection address (or <code>'unknown'</code> where there is none), so a client can never choose its own key.
+    IPv6 addresses are lower-cased and IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) become plain IPv4. An invalid value throws a
+    <code>ConfigError</code> at start-up. The <a href="/docs/guides/proxies">proxies guide</a> covers each adapter and platform.
+  </p>
 
   <h2 id="logging">Logging</h2>
 

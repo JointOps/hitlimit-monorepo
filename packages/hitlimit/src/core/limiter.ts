@@ -158,7 +158,7 @@ export async function checkLimit<TRequest>(
         resetAt: r.banExpiresAt,
         key, tier: tierName, banned: true, banExpiresAt: r.banExpiresAt, group: groupId
       }
-      return { allowed: false, info, headers: buildHeaders(info, config.headers, false), body: buildBody(config.response, info) }
+      return { allowed: false, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
     }
 
     const now = Date.now()
@@ -180,7 +180,7 @@ export async function checkLimit<TRequest>(
       logBan(config.logger, key, r.banExpiresAt)
     }
 
-    return { allowed, info, headers: buildHeaders(info, config.headers, allowed), body: allowed ? {} : buildBody(config.response, info) }
+    return { allowed, info, headers: buildHeaders(info, config.headers, allowed, windowMs, tierName), body: allowed ? {} : buildBody(config.response, info) }
   }
 
   // Fallback: separate calls for stores without hitWithBan. isBanned() does not say
@@ -204,7 +204,7 @@ export async function checkLimit<TRequest>(
       return {
         allowed: false,
         info,
-        headers: buildHeaders(info, config.headers, false),
+        headers: buildHeaders(info, config.headers, false, windowMs, tierName),
         body: buildBody(config.response, info)
       }
     }
@@ -243,7 +243,7 @@ export async function checkLimit<TRequest>(
   return {
     allowed,
     info,
-    headers: buildHeaders(info, config.headers, allowed),
+    headers: buildHeaders(info, config.headers, allowed, windowMs, tierName),
     body: allowed ? {} : buildBody(config.response, info)
   }
 }

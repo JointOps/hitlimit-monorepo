@@ -1,15 +1,59 @@
 import { createMiddleware } from 'hono/factory'
+// Namespace import: getConnInfo appeared in hono 4.2, and a named import of a missing
+// export would fail to load on older 4.x releases.
+import * as honoBun from 'hono/bun'
 import type { Context } from 'hono'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
-function getDefaultKey(c: Context): string {
-  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    || c.req.header('x-real-ip')
-    || 'unknown'
+type GetConnInfo = (c: Context) => { remote: { address?: string } }
+const getConnInfo = (honoBun as { getConnInfo?: GetConnInfo }).getConnInfo
+
+/**
+ * The connection address from Hono's Bun adapter (`getConnInfo` from `hono/bun`, which
+ * reads `server.requestIP()` from the `Bun.serve` server passed to `app.fetch`).
+ * Undefined when there is none: `app.request()` without an env, or a hono release
+ * without `getConnInfo`.
+ */
+function connectionAddress(c: Context): string | undefined {
+  if (getConnInfo === undefined || c.env == null) return undefined
+  try {
+    return getConnInfo(c).remote.address
+  } catch {
+    return undefined
+  }
+}
+
+const readHeader = (c: Context, name: string) => c.req.header(name)
+const setHeader: HeaderSink<Context> = (c, name, value) => { c.header(name, value) }
+
+const NO_ADDRESS =
+  "hitlimit: Hono did not expose the client address, so requests are counted under the key 'unknown' and share one limit. " +
+  "Pass the server to Hono (Bun.serve({ fetch: app.fetch }) does), set trustProxy (1, 'cloudflare', 'vercel', 'fly' or 'aws') behind a proxy, " +
+  'or pass key: (c) => ... to choose the key yourself.'
+
+/**
+ * The default key: the connection address, or with `trustProxy` the address your proxy
+ * reports. When neither is available the key is 'unknown' and a warning is logged
+ * once (to `logger`, or `console.warn` once per process).
+ */
+function defaultKeyFor(options: HitLimitOptions<Context>): (c: Context) => string {
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  const logger = options.logger
+  let warned = false
+  return (c) => {
+    const key = resolve(c, connectionAddress(c))
+    if (key === 'unknown' && !warned) {
+      warned = true
+      logSetupWarning(logger, NO_ADDRESS)
+    }
+    return key
+  }
 }
 
 function buildResponseBody(
@@ -24,12 +68,14 @@ function buildResponseBody(
 
 export function hitlimit(options: HitLimitOptions<Context> = {}) {
   const store = options.store ?? memoryStore()
+  // Built only when no key is given, so a custom key never triggers the warning
+  const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
   const config = resolveConfig(options, store, getDefaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -46,6 +92,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
     const apply = (c: Context, key: string, result: StoreResult): Response | undefined => {
@@ -56,6 +103,8 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
         c.header('RateLimit-Limit', String(limit))
         c.header('RateLimit-Remaining', String(remaining))
         c.header('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+      } else if (draft !== null) {
+        draft(c, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         c.header('X-RateLimit-Limit', String(limit))

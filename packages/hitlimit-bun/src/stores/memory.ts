@@ -1,9 +1,9 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 export interface MemoryStoreOptions {
   /**
-   * Most keys the store keeps at once (counted separately for hits, bans and violations).
+   * Most keys the store keeps at once (counted separately for hits, bans, violations and token buckets).
    * When a new key arrives and the store is full, the oldest key is dropped to make room,
    * so a flood of distinct keys cannot grow memory without limit.
    * Default `100_000`. `Infinity` turns the cap off.
@@ -32,12 +32,21 @@ interface ViolationEntry {
   resetAt: number
 }
 
+interface BucketEntry {
+  /** Tokens at `updatedAt`, unrounded. */
+  tokens: number
+  updatedAt: number
+  /** When the bucket is full again; the sweep drops it then (a missing bucket is a full one). */
+  fullAt: number
+}
+
 class MemoryStore implements HitLimitStore {
   isSync = true as const
   supportsCost = true as const
   private readonly hits: Map<string, Entry> = new Map()
   private readonly bans: Map<string, BanEntry> = new Map()
   private readonly violations: Map<string, ViolationEntry> = new Map()
+  private readonly buckets: Map<string, BucketEntry> = new Map()
   private readonly _result: StoreResult = { count: 0, resetAt: 0 }
   private sweepInterval: ReturnType<typeof setInterval> | undefined
   private readonly maxKeys: number
@@ -73,6 +82,9 @@ class MemoryStore implements HitLimitStore {
       }
       for (const [key, violation] of this.violations) {
         if (now >= violation.resetAt) this.violations.delete(key)
+      }
+      for (const [key, bucket] of this.buckets) {
+        if (now >= bucket.fullAt) this.buckets.delete(key)
       }
     }, 10_000)
     if (typeof this.sweepInterval.unref === 'function') {
@@ -146,6 +158,42 @@ class MemoryStore implements HitLimitStore {
     return { count: entry.count, resetAt: entry.resetAt }
   }
 
+  hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): BucketResult {
+    const now = Date.now()
+    const entry = this.buckets.get(key)
+    let tokens = capacity
+    if (entry !== undefined) {
+      tokens = entry.tokens + (now - entry.updatedAt) * refillPerMs
+      if (tokens > capacity) tokens = capacity
+    }
+
+    if (tokens < cost) {
+      // Denied: nothing is taken (a cost above capacity never fits; it waits a full refill).
+      const retryAfterMs = cost > capacity
+        ? Math.ceil(capacity / refillPerMs)
+        : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+      return { allowed: false, tokens, retryAfterMs }
+    }
+    if (cost === 0) return { allowed: true, tokens, retryAfterMs: 0 }
+
+    tokens -= cost
+    if (tokens >= capacity) {
+      // Full again (a refund): a missing bucket reads as full, so keep nothing.
+      if (entry !== undefined) this.buckets.delete(key)
+      return { allowed: true, tokens: capacity, retryAfterMs: 0 }
+    }
+    const fullAt = now + Math.ceil((capacity - tokens) / refillPerMs)
+    if (entry !== undefined) {
+      entry.tokens = tokens
+      entry.updatedAt = now
+      entry.fullAt = fullAt
+    } else {
+      if (this.buckets.size >= this.maxKeys) evictOldest(this.buckets)
+      this.buckets.set(key, { tokens, updatedAt: now, fullAt })
+    }
+    return { allowed: true, tokens, retryAfterMs: 0 }
+  }
+
   isBanned(key: string): boolean {
     const ban = this.bans.get(key)
     if (!ban) return false
@@ -215,6 +263,7 @@ class MemoryStore implements HitLimitStore {
     this.hits.delete(key)
     this.bans.delete(key)
     this.violations.delete(key)
+    this.buckets.delete(key)
   }
 
   shutdown(): void {
@@ -222,6 +271,7 @@ class MemoryStore implements HitLimitStore {
     this.hits.clear()
     this.bans.clear()
     this.violations.clear()
+    this.buckets.clear()
   }
 }
 

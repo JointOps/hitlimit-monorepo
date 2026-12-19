@@ -1,0 +1,139 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Cloudflare Durable Objects Rate Limiting Store | hitlimit"
+  description="Exact, strongly consistent rate limiting on Cloudflare Workers with Durable Objects: one object per key, cleaned up by an alarm, no external database. Complete wrangler config and Worker example."
+  keywords="cloudflare workers rate limit, durable objects rate limiter, cloudflare rate limiting, wrangler durable objects, edge rate limit, workers rate limiter, exact rate limit cloudflare"
+>
+  <h1>Cloudflare Durable Objects Store</h1>
+
+  <p>
+    The Durable Objects store rate limits Cloudflare Workers without an external database. Each rate limit key gets
+    its own Durable Object, so one object counts every request for that key, wherever in the world it arrives:
+    counts are exact and strongly consistent. Each check is one request from your Worker to that object.
+  </p>
+
+  <p>This store is in the Node.js package only (<code>@joint-ops/hitlimit/stores/cloudflare</code>), which is the package to use in a Worker.</p>
+
+  <h2 id="how-it-works">How It Works</h2>
+
+  <ul>
+    <li><code>durableObjectStore(env.HITLIMIT)</code> sends each check to the object named after the key (<code>idFromName(key)</code>).</li>
+    <li>The object, <code>HitLimitDurableObject</code>, keeps the key's window, ban and violation count in memory and in its Durable Object storage, so counts survive the object being evicted and started again.</li>
+    <li>When everything it holds has expired, an alarm deletes the object's storage. Reads (<code>peek</code>, cost <code>0</code>) of an unknown key store nothing.</li>
+  </ul>
+
+  <h2 id="setup">Setup</h2>
+
+  <p>Three steps: bind the class in your wrangler config, re-export it from your Worker, and pass the binding to <code>durableObjectStore()</code>.</p>
+
+  <h3 id="wrangler-config">1. wrangler config</h3>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">wrangler.jsonc</span></div>
+    <pre><code>{`{
+  "name": "my-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-01-01",
+  "durable_objects": {
+    "bindings": [
+      { "name": "HITLIMIT", "class_name": "HitLimitDurableObject" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["HitLimitDurableObject"] }
+  ]
+}`}</code></pre>
+  </div>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">wrangler.toml (same config)</span></div>
+    <pre><code>{`name = "my-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[[durable_objects.bindings]]
+name = "HITLIMIT"
+class_name = "HitLimitDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HitLimitDurableObject"]`}</code></pre>
+  </div>
+
+  <p>If your Worker already has migrations, add a new entry with the next tag instead of reusing <code>v1</code>. <code>new_sqlite_classes</code> creates SQLite-backed objects, which the Workers Free plan requires; the store uses only the key-value storage API, so <code>new_classes</code> works too on a paid plan.</p>
+
+  <h3 id="worker">2. Worker</h3>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">src/index.ts</span></div>
+    <pre><code>{`import { createHitLimit, type WebHitLimiter } from '@joint-ops/hitlimit/web'
+import { durableObjectStore } from '@joint-ops/hitlimit/stores/cloudflare'
+
+// The class the binding points at must be exported from the Worker's main module
+export { HitLimitDurableObject } from '@joint-ops/hitlimit/stores/cloudflare'
+
+interface Env {
+  HITLIMIT: DurableObjectNamespace
+}
+
+let limiter: WebHitLimiter | undefined
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    // Bindings live on env, so create the limiter on the first request
+    limiter ??= createHitLimit({
+      limit: 100,
+      window: '1m',
+      key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown',
+      store: durableObjectStore(env.HITLIMIT)
+    })
+
+    const blocked = await limiter.check(request)
+    if (blocked) return blocked
+
+    return new Response('Hello')
+  }
+} satisfies ExportedHandler<Env>`}</code></pre>
+  </div>
+
+  <p>The store's own types are structural, so it does not need <code>@cloudflare/workers-types</code>, and it accepts the <code>DurableObjectNamespace</code> type from it.</p>
+
+  <h2 id="errors">Errors</h2>
+
+  <ul>
+    <li><code>durableObjectStore(undefined)</code> (a missing or misspelled binding) throws a <code>ConfigError</code> that shows the wrangler config and export above.</li>
+    <li>A binding that points at another Durable Object class makes every check fail with an error that says so; with the default <code>onStoreError</code> the requests are allowed.</li>
+  </ul>
+
+  <h2 id="characteristics">Characteristics</h2>
+
+  <ul>
+    <li><strong>Exact:</strong> One object per key handles that key's requests one at a time</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code> and bans, like the other built-in stores</li>
+    <li><strong>No external database:</strong> State lives in Durable Object storage and deletes itself when it expires</li>
+    <li><strong>Latency:</strong> An object runs in one location, normally near where its key was first used; requests for that key from far away travel there</li>
+    <li><strong>Billing:</strong> Each check is a Durable Object request, and each counted request writes to the object's storage; both are billed by Cloudflare</li>
+  </ul>
+
+  <h2 id="testing-status">Testing Status</h2>
+
+  <p>
+    The store's tests run the shared store test suites in workerd, the open-source Workers runtime, through
+    Miniflare: counting, cost and peek, bans, expiry, concurrency, the cleanup alarm, and the error for a binding to
+    another class. Eviction and restart are tested against an in-memory stand-in for Durable Object storage. The
+    store has not been deployed to Cloudflare as part of these tests.
+  </p>
+
+  <p>Other options: the <a href="/docs/stores/upstash">Upstash store</a> works on Workers with an Upstash database, and a <a href="/docs/stores/custom">custom store</a> can wrap any other storage.</p>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

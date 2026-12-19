@@ -77,7 +77,9 @@ const drivers: Record<string, Driver> = {
     const app = new Hono()
     app.use(honoLimit(options))
     app.get('/', (c) => c.text('OK'))
-    return sequential(count, async () => (await app.request('http://localhost/')).status)
+    // A stand-in for the Bun.serve server, so the default key has a client address
+    const server = { requestIP: () => ({ address: '1.2.3.4', family: 'IPv4', port: 1 }) }
+    return sequential(count, async () => (await app.request('http://localhost/', {}, server)).status)
   }
 }
 

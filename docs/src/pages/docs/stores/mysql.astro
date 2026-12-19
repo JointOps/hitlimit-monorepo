@@ -64,6 +64,15 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
   count <span class="str">INT NOT NULL DEFAULT 1</span>,
   reset_at <span class="str">BIGINT NOT NULL</span>
+) ENGINE=InnoDB
+
+<span class="cm">-- token buckets (hitBucket); added in 2.0, created next to existing tables on upgrade</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_buckets (
+  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  tokens <span class="str">DOUBLE NOT NULL</span>,
+  updated_at <span class="str">DOUBLE NOT NULL</span>,
+  expires_at <span class="str">BIGINT NOT NULL</span>,
+  allowed <span class="str">BOOLEAN NOT NULL DEFAULT TRUE</span>
 ) ENGINE=InnoDB</code></pre>
   </div>
 

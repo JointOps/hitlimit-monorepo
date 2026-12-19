@@ -3,15 +3,28 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
 
 function getDefaultKey(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown'
+}
+
+const readHeader = (req: Request, name: string) => req.headers[name] as string | undefined
+const setHeader: HeaderSink<Response> = (res, name, value) => { res.setHeader(name, value) }
+
+// Without trustProxy the key is req.ip, so Express's own `trust proxy` setting applies.
+// With it, hitlimit reads the address itself (see core/client-ip.ts).
+function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (req) => resolve(req, req.socket?.remoteAddress)
 }
 
 // Inline response builder for performance
@@ -27,14 +40,15 @@ function buildResponseBody(
 
 export function hitlimit(options: HitLimitOptions<Request> = {}) {
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const defaultKey = defaultKeyFor(options)
+  const config = resolveConfig(options, store, defaultKey)
 
   // Pre-compute flags
   const hasSkip = !!config.skip
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -50,6 +64,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     const deny = (res: Response) => {
       res.status(429).json({ hitlimit: true, message: 'Rate limit error' })
@@ -80,6 +95,8 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
         res.setHeader('RateLimit-Limit', limit)
         res.setHeader('RateLimit-Remaining', remaining)
         res.setHeader('RateLimit-Reset', Math.ceil(resetAt / 1000))
+      } else if (draft !== null) {
+        draft(res, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         res.setHeader('X-RateLimit-Limit', limit)
@@ -119,7 +136,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
 
     const afterSkip = (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
       if (!keyFn) {
-        return withKey(req, res, next, req.ip || req.socket?.remoteAddress || 'unknown')
+        return withKey(req, res, next, defaultKey(req))
       }
       let key: string | Promise<string>
       try {

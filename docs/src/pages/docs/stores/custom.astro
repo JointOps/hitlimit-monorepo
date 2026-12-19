@@ -24,6 +24,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   supportsCost?: <span class="str">boolean</span>
   <span class="fn">peek</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
 
+  <span class="cm">// Optional — needed for the token bucket algorithm</span>
+  <span class="fn">hitBucket</span>?(key: <span class="str">string</span>, capacity: <span class="str">number</span>, refillPerMs: <span class="str">number</span>, cost: <span class="str">number</span>): <span class="fn">Promise</span>&lt;BucketResult&gt; | BucketResult
+
   <span class="cm">// Optional — needed for the `ban` option</span>
   <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
   <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
@@ -34,6 +37,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 <span class="kw">interface</span> StoreResult {"{"}
   count: <span class="str">number</span>
   resetAt: <span class="str">number</span>
+{"}"}
+
+<span class="kw">interface</span> BucketResult {"{"}
+  allowed: <span class="str">boolean</span>
+  tokens: <span class="str">number</span>        <span class="cm">// left after the call, unrounded</span>
+  retryAfterMs: <span class="str">number</span>  <span class="cm">// 0 when allowed</span>
 {"}"}</code></pre>
   </div>
 
@@ -91,6 +100,43 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       data.<span class="fn">delete</span>(key)
     {"}"}
   {"}"}
+{"}"}</code></pre>
+  </div>
+
+  <h2 id="token-bucket">Token bucket: hitBucket</h2>
+
+  <p>The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>. Every built-in store has it; with a custom store that lacks it, <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. It returns <code>{"{"} allowed, tokens, retryAfterMs {"}"}</code> and must follow these rules:</p>
+
+  <ul>
+    <li>A bucket holds at most <code>capacity</code> tokens and starts full. It refills continuously at <code>refillPerMs</code> tokens per millisecond; keep fractional tokens, and never go above <code>capacity</code>.</li>
+    <li><code>cost &gt; 0</code>: allowed when the bucket holds at least <code>cost</code> tokens, which are then taken. A denied request takes nothing.</li>
+    <li><code>cost === 0</code> reads the bucket: always allowed, and it never creates or changes anything.</li>
+    <li><code>cost &lt; 0</code> is a refund: it puts <code>-cost</code> tokens back, never above <code>capacity</code>.</li>
+    <li><code>cost &gt; capacity</code> can never fit: deny it with <code>retryAfterMs = Math.ceil(capacity / refillPerMs)</code>, the time a full refill takes (a finite value, safe for headers and dates).</li>
+    <li><code>tokens</code> is what the bucket holds after the call, unrounded. <code>retryAfterMs</code> is <code>0</code> when allowed, otherwise the whole number of milliseconds until the bucket holds <code>cost</code> tokens (at least 1).</li>
+    <li>Keep bucket state apart from the fixed-window counters (<code>hit()</code> may use the same key), and let <code>reset(key)</code> clear it. A missing bucket is a full one, so state can expire once the bucket would be full again.</li>
+  </ul>
+
+  <p>Read, decide and write in one atomic step (a Lua script, a transaction, a single upsert): two requests that race must never both take the last token. Use the database server's clock when every app server shares the store.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">const</span> buckets = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} tokens: <span class="str">number</span>; at: <span class="str">number</span> {"}"}&gt;()
+
+<span class="fn">hitBucket</span>(key, capacity, refillPerMs, cost) {"{"}
+  <span class="kw">const</span> now = Date.<span class="fn">now</span>()
+  <span class="kw">const</span> state = buckets.<span class="fn">get</span>(key)
+  <span class="kw">const</span> tokens = state ? Math.<span class="fn">min</span>(capacity, state.tokens + (now - state.at) * refillPerMs) : capacity
+  <span class="kw">if</span> (tokens &lt; cost) {"{"}
+    <span class="kw">const</span> retryAfterMs = cost &gt; capacity
+      ? Math.<span class="fn">ceil</span>(capacity / refillPerMs)
+      : Math.<span class="fn">max</span>(<span class="num">1</span>, Math.<span class="fn">ceil</span>((cost - tokens) / refillPerMs))
+    <span class="kw">return</span> {"{"} allowed: <span class="kw">false</span>, tokens, retryAfterMs {"}"}   <span class="cm">// takes nothing</span>
+  {"}"}
+  <span class="kw">if</span> (cost === <span class="num">0</span>) <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens, retryAfterMs: <span class="num">0</span> {"}"}  <span class="cm">// a read</span>
+  <span class="kw">const</span> left = Math.<span class="fn">min</span>(capacity, tokens - cost)
+  <span class="kw">if</span> (left &gt;= capacity) buckets.<span class="fn">delete</span>(key)  <span class="cm">// full again: nothing to keep</span>
+  <span class="kw">else</span> buckets.<span class="fn">set</span>(key, {"{"} tokens: left, at: now {"}"})
+  <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens: left, retryAfterMs: <span class="num">0</span> {"}"}
 {"}"}</code></pre>
   </div>
 

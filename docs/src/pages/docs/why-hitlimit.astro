@@ -283,7 +283,7 @@ const faq = [
     <li>hitlimit sends <code>RateLimit-*</code>, <code>X-RateLimit-*</code> and <code>Retry-After</code> by default (<a href="/docs/configuration/headers">Headers</a>).</li>
     <li>Store failure: fail open by default in hitlimit, fail closed in express-rate-limit (above).</li>
     <li>Stores are not interchangeable: each library has its own store interface.</li>
-    <li>express-rate-limit options with no hitlimit equivalent: <code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code>, draft-7/draft-8 combined <code>RateLimit</code> headers, a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
+    <li>express-rate-limit options with no hitlimit equivalent: <code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code>, a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
   </ul>
 
   <h2 id="limitations">8. Known limitations</h2>
@@ -299,10 +299,11 @@ const faq = [
     <li><strong>No Redis Cluster.</strong> The Redis store takes a single-node ioredis client; Sentinel setups have not been tested. The Valkey, DragonflyDB and KiviDB stores are single-node too. (<a href="/docs/stores/redis">Redis Store</a>)</li>
     <li><strong>h3 v2 only.</strong> h3 v1 is not supported, so neither are Nuxt 3 and Nuxt 4. Use inside Nitro v3 middleware has not been tested. (<a href="/docs/adapters/h3">h3</a>)</li>
     <li>
-      <strong>Some default keys trust request headers.</strong> The Web Request/Response adapter and the Hono adapter key
-      on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>. Clients can send those headers
-      themselves, so supply a <code>key</code> unless a proxy you trust overwrites them. Requests that resolve to
-      <code>'unknown'</code> share one counter. (<a href="/docs/adapters/web">Web adapter</a>, <a href="/docs/configuration/custom-key">Custom Keys</a>)
+      <strong>The Web adapter's default key trusts a request header.</strong> A Web <code>Request</code> has no connection
+      address, so without <code>trustProxy</code> or <code>key</code> the Web adapter keys on the first <code>X-Forwarded-For</code>
+      entry, then <code>X-Real-IP</code>, and logs a warning once. Clients can send those headers themselves, so set
+      <code>trustProxy</code> or a <code>key</code>. Requests that resolve to <code>'unknown'</code> share one counter.
+      (<a href="/docs/adapters/web">Web adapter</a>, <a href="/docs/guides/proxies">Behind a Proxy</a>)
     </li>
     <li><strong>Edge runtimes are not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers, and the network store drivers have not been tested on those platforms.</li>
     <li><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>

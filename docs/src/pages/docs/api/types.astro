@@ -55,8 +55,19 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** Group identifier for shared rate limits */</span>
   group?: <span class="kw">string</span> | ((req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;)
-{"}"}</code></pre>
+
+  <span class="cm">/** Where the default key reads the client address from. Ignored when key is set */</span>
+  trustProxy?: TrustProxy
+{"}"}
+
+<span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span></code></pre>
   </div>
+
+  <p>
+    <code>trustProxy</code>: unset or <code>false</code> uses the connection address; a number <em>n</em> uses the <em>n</em>-th
+    <code>X-Forwarded-For</code> entry from the right (<code>true</code> is <code>1</code>); a platform name uses that platform's header.
+    A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a proxy</a>.
+  </p>
 
   <h2 id="logger">HitLimitLogger</h2>
 
@@ -80,16 +91,25 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HeadersConfig {"{"}
-  <span class="cm">/** RateLimit-* headers (IETF draft) */</span>
-  standard?: <span class="kw">boolean</span>
+  <span class="cm">/** IETF RateLimit headers: true (RateLimit-*, Unix reset), a draft name, or false */</span>
+  standard?: StandardHeadersMode
 
   <span class="cm">/** X-RateLimit-* legacy headers */</span>
   legacy?: <span class="kw">boolean</span>
 
   <span class="cm">/** Retry-After header on 429 responses */</span>
   retryAfter?: <span class="kw">boolean</span>
-{"}"}</code></pre>
+{"}"}
+
+<span class="kw">type</span> StandardHeadersMode = <span class="kw">boolean</span> | <span class="str">'draft-6'</span> | <span class="str">'draft-7'</span> | <span class="str">'draft-8'</span></code></pre>
   </div>
+
+  <p>
+    <code>'draft-6'</code> sends the three <code>RateLimit-*</code> headers with the reset in seconds from now; <code>'draft-7'</code> sends
+    <code>RateLimit: limit=L, remaining=R, reset=S</code> and <code>RateLimit-Policy: L;w=W</code>; <code>'draft-8'</code> sends
+    <code>RateLimit: "default";r=R;t=S</code> and <code>RateLimit-Policy: "default";q=L;w=W</code> (named after the tier with tiers).
+    See <a href="/docs/configuration/headers#ietf-drafts">IETF draft versions</a>.
+  </p>
 
   <h2 id="rate-limit-info">HitLimitInfo</h2>
 
@@ -120,6 +140,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
   <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
   supportsCost?: <span class="kw">boolean</span>
+  <span class="fn">hitBucket</span>?(key: <span class="kw">string</span>, capacity: <span class="kw">number</span>, refillPerMs: <span class="kw">number</span>, cost: <span class="kw">number</span>): Promise&lt;BucketResult&gt; | BucketResult
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
@@ -137,10 +158,21 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   banned: <span class="kw">boolean</span>
   violations: <span class="kw">number</span>
   banExpiresAt: <span class="kw">number</span>
+{"}"}
+
+<span class="kw">interface</span> BucketResult {"{"}
+  <span class="cm">/** True when the bucket held enough tokens and they were taken */</span>
+  allowed: <span class="kw">boolean</span>
+  <span class="cm">/** Tokens left after the call, unrounded (may be fractional) */</span>
+  tokens: <span class="kw">number</span>
+  <span class="cm">/** 0 when allowed; otherwise whole ms until enough tokens are back */</span>
+  retryAfterMs: <span class="kw">number</span>
 {"}"}</code></pre>
   </div>
 
   <p><code>cost</code> is how much a request counts (default <code>1</code>; <code>0</code> reads without counting; a negative cost refunds, never below 0). <code>peek</code> reads a key's live window without counting and returns <code>null</code> when there is none. Every built-in store has both and sets <code>supportsCost: true</code>; see <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules a custom store must follow.</p>
+
+  <p><code>hitBucket</code> is the token bucket: it takes <code>cost</code> tokens from a bucket of <code>capacity</code> that starts full and refills at <code>refillPerMs</code> tokens per millisecond. A denied request takes nothing, <code>cost: 0</code> reads, a negative cost puts tokens back, and a cost above <code>capacity</code> is always denied with <code>retryAfterMs</code> equal to a full refill. Every built-in store has it; see <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.</p>
 
   <h2 id="store-options">Store Options</h2>
 

@@ -1,4 +1,7 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+
+// The server's clock in ms (NOW(3) is fixed for the whole statement).
+const SERVER_NOW_MS = 'UNIX_TIMESTAMP(NOW(3)) * 1000'
 
 export interface MySQLStoreOptions {
   /** mysql2/promise Pool instance */
@@ -56,6 +59,15 @@ class MySQLStore implements HitLimitStore {
         \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
         count INT NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
+      ) ENGINE=InnoDB
+    `)
+    await this.pool.execute(`
+      CREATE TABLE IF NOT EXISTS ${this.prefix}_buckets (
+        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        tokens DOUBLE NOT NULL,
+        updated_at DOUBLE NOT NULL,
+        expires_at BIGINT NOT NULL,
+        allowed BOOLEAN NOT NULL DEFAULT TRUE
       ) ENGINE=InnoDB
     `)
   }
@@ -136,6 +148,61 @@ class MySQLStore implements HitLimitStore {
     return row ? { count: Number(row.count), resetAt: Number(row.reset_at) } : null
   }
 
+  async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    if (!this.ready) await this.tablesReady
+    const table = `${this.prefix}_buckets`
+    const refilled = `LEAST(:cap, tokens + GREATEST(0, ${SERVER_NOW_MS} - updated_at) * :rate)`
+
+    if (cost === 0) {
+      // A read: the same refill, nothing written and nothing created.
+      const [rows] = await this.pool.execute(
+        { sql: `SELECT ${refilled} AS tokens FROM ${table} WHERE \`key\` = :key`, namedPlaceholders: true },
+        { key, cap: capacity, rate: refillPerMs }
+      )
+      const row = (rows as any)[0]
+      return { allowed: true, tokens: row ? Number(row.tokens) : capacity, retryAfterMs: 0 }
+    }
+
+    // One upsert does the refill, the decision and the take with the server's clock. The
+    // ON DUPLICATE KEY UPDATE assignments run left to right, each seeing the ones before:
+    // `allowed` from the old row, then `tokens` from `allowed`, then `expires_at` from the
+    // new `tokens`, and `updated_at` last. The transaction keeps the row locked until the
+    // result is read back. A row whose expires_at has passed is a full bucket.
+    const fresh = 'IF(:cap >= :cost, LEAST(:cap, :cap - :cost), :cap)'
+    const upsert = `
+      INSERT INTO ${table} (\`key\`, tokens, updated_at, expires_at, allowed)
+      VALUES (:key, ${fresh}, ${SERVER_NOW_MS}, CEIL(${SERVER_NOW_MS} + (:cap - ${fresh}) / :rate), :cap >= :cost)
+      ON DUPLICATE KEY UPDATE
+        allowed = ${refilled} >= :cost,
+        tokens = IF(allowed, LEAST(:cap, ${refilled} - :cost), ${refilled}),
+        expires_at = CEIL(${SERVER_NOW_MS} + (:cap - tokens) / :rate),
+        updated_at = GREATEST(updated_at, ${SERVER_NOW_MS})
+    `
+    const params = { key, cap: capacity, rate: refillPerMs, cost }
+    for (let attempt = 1; ; attempt++) {
+      const conn = await this.pool.getConnection()
+      try {
+        await conn.beginTransaction()
+        await conn.execute({ sql: upsert, namedPlaceholders: true }, params)
+        const [rows] = await conn.execute(`SELECT tokens, allowed FROM ${table} WHERE \`key\` = ?`, [key])
+        await conn.commit()
+        const tokens = Number((rows as any)[0].tokens)
+        if ((rows as any)[0].allowed) return { allowed: true, tokens, retryAfterMs: 0 }
+        // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
+        const retryAfterMs = cost > capacity
+          ? Math.ceil(capacity / refillPerMs)
+          : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+        return { allowed: false, tokens, retryAfterMs }
+      } catch (err: any) {
+        try { await conn.rollback() } catch { /* connection lost */ }
+        // InnoDB may pick this transaction as a deadlock victim; nothing was applied, so retry.
+        if (err?.code !== 'ER_LOCK_DEADLOCK' || attempt >= 3) throw err
+      } finally {
+        conn.release()
+      }
+    }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (!this.ready) await this.tablesReady
     const now = Date.now()
@@ -163,13 +230,9 @@ class MySQLStore implements HitLimitStore {
       )
 
       if ((hitRows as any)[0].ban_expires_at != null) {
-        return {
-          count: 0,
-          resetAt,
-          banned: true,
-          violations: 0,
-          banExpiresAt: Number((hitRows as any)[0].ban_expires_at)
-        }
+        // Already banned: the request is blocked until the ban ends, so that is the reset.
+        const expiresAt = Number((hitRows as any)[0].ban_expires_at)
+        return { count: 0, resetAt: expiresAt, banned: true, violations: 0, banExpiresAt: expiresAt }
       }
 
       // The insert was skipped for a ban that was lifted (reset or cleanup)
@@ -270,7 +333,8 @@ class MySQLStore implements HitLimitStore {
     await Promise.all([
       this.pool.execute(`DELETE FROM ${this.prefix}_hits WHERE \`key\` = ?`, [key]),
       this.pool.execute(`DELETE FROM ${this.prefix}_bans WHERE \`key\` = ?`, [key]),
-      this.pool.execute(`DELETE FROM ${this.prefix}_violations WHERE \`key\` = ?`, [key])
+      this.pool.execute(`DELETE FROM ${this.prefix}_violations WHERE \`key\` = ?`, [key]),
+      this.pool.execute(`DELETE FROM ${this.prefix}_buckets WHERE \`key\` = ?`, [key])
     ])
   }
 
@@ -280,6 +344,7 @@ class MySQLStore implements HitLimitStore {
       await this.pool.execute(`DELETE FROM ${this.prefix}_hits WHERE reset_at <= ?`, [now])
       await this.pool.execute(`DELETE FROM ${this.prefix}_bans WHERE expires_at <= ?`, [now])
       await this.pool.execute(`DELETE FROM ${this.prefix}_violations WHERE reset_at <= ?`, [now])
+      await this.pool.execute(`DELETE FROM ${this.prefix}_buckets WHERE expires_at <= ${SERVER_NOW_MS}`)
     } catch { /* Cleanup failures are non-fatal */ }
   }
 

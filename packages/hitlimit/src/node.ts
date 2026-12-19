@@ -3,8 +3,9 @@ import type { HitLimitInfo, HitLimitOptions, HitLimitResult, StoreResult } from 
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
-import { buildHeaders } from './core/headers.js'
+import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -14,6 +15,14 @@ function getDefaultKey(req: IncomingMessage): string {
   return req.socket?.remoteAddress || 'unknown'
 }
 
+const readHeader = (req: IncomingMessage, name: string) => req.headers[name] as string | undefined
+
+function defaultKeyFor(options: HitLimitOptions<IncomingMessage>): (req: IncomingMessage) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (req) => resolve(req, req.socket?.remoteAddress)
+}
+
 export interface HitLimiter {
   check(req: IncomingMessage): HitLimitResult | Promise<HitLimitResult>
   reset(key: string): Promise<void> | void
@@ -21,7 +30,8 @@ export interface HitLimiter {
 
 export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): HitLimiter {
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const defaultKey = defaultKeyFor(options)
+  const config = resolveConfig(options, store, defaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -59,6 +69,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const buildHeaders = headerBuilder(config.headers, limit, windowMs)
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> => {
@@ -86,7 +97,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
 
       const info = { limit, remaining, resetIn, resetAt: result.resetAt, key }
-      const headers = buildHeaders(info, config.headers, allowed)
+      const headers = buildHeaders(info, allowed)
       const body = allowed ? {} : blockedBody(info)
 
       return { allowed, info, headers, body }
@@ -108,7 +119,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
 
     const afterSkip = (req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> => {
       if (!keyFn) {
-        return withKey(req, req.socket?.remoteAddress || 'unknown')
+        return withKey(req, defaultKey(req))
       }
       let key: string | Promise<string>
       try {

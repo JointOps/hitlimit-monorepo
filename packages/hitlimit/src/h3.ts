@@ -4,6 +4,8 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -20,6 +22,17 @@ export type H3HitLimitHandler = (event: H3Event) => H3HitLimitResult | Promise<H
 
 function getDefaultKey(event: H3Event): string {
   return getRequestIP(event) || 'unknown'
+}
+
+const readHeader = (event: H3Event, name: string) => event.req.headers.get(name)
+const setHeader: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
+
+// Without trustProxy the key is getRequestIP(event): the address the server runtime
+// resolved, X-Forwarded-For not read. With it, hitlimit reads the header itself.
+function defaultKeyFor(options: HitLimitOptions<H3Event>): (event: H3Event) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (event) => resolve(event, getRequestIP(event))
 }
 
 // Same body shape as the full path (core buildBody) and the other adapters
@@ -53,10 +66,10 @@ const ERROR_BODY = { hitlimit: true, message: 'Rate limit error' } as const
  * The default key is `getRequestIP(event)`: the address the server runtime resolved
  * (the socket address, or the client address if the server is configured to trust a
  * proxy). `X-Forwarded-For` is deliberately not read, because a client can set it.
- * Behind a reverse proxy, either configure the server to trust it or pass a `key`
- * such as `(event) => getRequestIP(event, { xForwardedFor: true }) ?? 'unknown'`
- * (only when your proxy overwrites that header). If no address is known the key is
- * `'unknown'`, shared by every such request.
+ * Behind a reverse proxy or CDN, set `trustProxy` (the number of proxies, or
+ * `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'`): the key is then read from that
+ * header, counting `X-Forwarded-For` from the right, with `getRequestIP(event)` as
+ * the fallback. If no address is known the key is `'unknown'`, shared by every such request.
  *
  * Errors from the key function, the store or the response formatter go to
  * `onStoreError` (default: allow); errors thrown by `skip` propagate to h3.
@@ -78,12 +91,13 @@ const ERROR_BODY = { hitlimit: true, message: 'Rate limit error' } as const
  */
 export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHandler {
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const defaultKey = defaultKeyFor(options)
+  const config = resolveConfig(options, store, defaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -104,6 +118,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, event: H3Event): H3HitLimitResult | Promise<H3HitLimitResult> => {
@@ -128,6 +143,8 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
         headers.set('RateLimit-Limit', String(limit))
         headers.set('RateLimit-Remaining', String(remaining))
         headers.set('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+      } else if (draft !== null) {
+        draft(headers, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         headers.set('X-RateLimit-Limit', String(limit))
@@ -163,7 +180,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
 
     const afterSkip = (event: H3Event): H3HitLimitResult | Promise<H3HitLimitResult> => {
       if (!keyFn) {
-        return withKey(event, getRequestIP(event) || 'unknown')
+        return withKey(event, defaultKey(event))
       }
       let key: string | Promise<string>
       try {

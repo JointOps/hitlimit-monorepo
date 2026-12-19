@@ -23,7 +23,9 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <p>Use hitlimit as Hono middleware:</p>
 
-  <p><strong>Default key:</strong> the Hono adapter (Node.js and Bun) keys on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>. It does not read the socket address. Without a proxy that sets these headers, every client shares the <code>'unknown'</code> counter, and clients can spoof the headers. Pass a <code>key</code> function (see <a href="#custom-key">Custom Key Extraction</a>) unless a trusted proxy sets them.</p>
+  <p><strong>Default key:</strong> the client's connection address, from the server Hono runs on (<code>@hono/node-server</code>, <code>Bun.serve({"{"} fetch: app.fetch {"}"})</code> or <code>Deno.serve</code>). Behind a proxy or CDN, set <a href="#behind-a-proxy"><code>trustProxy</code></a>.</p>
+
+  <p class="note"><strong>Changed in 2.0 (Node.js and Bun):</strong> 1.x keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, which any client can forge. The Hono adapters now ignore those headers unless you set <code>trustProxy</code>. If you relied on them behind a proxy, add <code>trustProxy: 1</code> (or your platform, such as <code>'cloudflare'</code>). Where Hono exposes no connection address (Cloudflare Workers, <code>app.request()</code> in tests) the key is <code>'unknown'</code> and hitlimit logs one warning saying what to set.</p>
 
   <div data-runtime-content="node">
     <div class="code-block">
@@ -106,6 +108,20 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
   {"}"}
 {"}"}))</code></pre>
   </div>
+
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>Tell hitlimit what runs in front of your app. It reads the client address from that proxy's header and ignores entries the client wrote:</p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// One load balancer that appends to X-Forwarded-For: the right-most entry</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+
+<span class="cm">// Cloudflare Workers (or any app behind Cloudflare): CF-Connecting-IP</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}))</code></pre>
+  </div>
+
+  <p>Other values: <code>2</code> or more proxies, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
 
   <h2 id="tiered-limits">Tiered Limits</h2>
 
@@ -200,6 +216,8 @@ app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>({"{"}
 </DocsLayout>
 
 <style>
+  .note { font-size: 0.875rem; color: var(--color-text-muted); margin: 1rem 0; padding: 0.75rem 1rem; border-left: 3px solid var(--color-border); background: var(--color-bg-surface); border-radius: 0 0.5rem 0.5rem 0; }
+  .note strong { color: var(--color-text-secondary); }
   .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
   .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
   .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }

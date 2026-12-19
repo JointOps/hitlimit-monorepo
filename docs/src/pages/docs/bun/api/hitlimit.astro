@@ -102,7 +102,8 @@ Bun.<span class="fn">serve</span>({"{"}
       <tr><td><code>key</code></td><td>(req: Request) =&gt; string | Promise&lt;string&gt;</td><td>client IP via <code>server.requestIP(req)</code>, else <code>'unknown'</code></td><td>Key extraction function. It receives only <code>req</code>, not <code>server</code></td></tr>
       <tr><td><code>store</code></td><td>HitLimitStore</td><td>memoryStore()</td><td>Storage backend (memory, sqlite, redis)</td></tr>
       <tr><td><code>skip</code></td><td>(req: Request) =&gt; boolean | Promise&lt;boolean&gt;</td><td>-</td><td>Skip rate limiting for certain requests</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
+      <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. Ignored when <code>key</code> is set. See <a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object bodies also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code>; a function's return value is sent as-is</td></tr>
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations with per-tier <code>limit</code> and <code>window</code></td></tr>
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Function to resolve which tier a request belongs to</td></tr>
@@ -116,7 +117,7 @@ Bun.<span class="fn">serve</span>({"{"}
 
   <p>
     For Elysia and Hono, use the built-in adapters. They set rate limit headers and send the 429 response automatically.
-    Default keys differ. The Hono adapter keys on <code>X-Forwarded-For</code>, then <code>X-Real-IP</code>, then <code>'unknown'</code>. The Elysia plugin keys on the client IP from <code>server.requestIP(request)</code>, falling back to <code>'unknown'</code> when there is no server (for example <code>app.handle()</code> without <code>listen()</code>). Its <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and <code>onStoreError</code> functions receive <code>{"{"} request, server {"}"}</code>.
+    Default keys differ. The Hono adapter keys on the connection address from <code>getConnInfo</code> (the <code>Bun.serve</code> server passed to <code>app.fetch</code>), then <code>'unknown'</code>; it reads <code>X-Forwarded-For</code> only with <code>trustProxy</code>. The Elysia plugin keys on the client IP from <code>server.requestIP(request)</code>, falling back to <code>'unknown'</code> when there is no server (for example <code>app.handle()</code> without <code>listen()</code>). Its <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and <code>onStoreError</code> functions receive <code>{"{"} request, server {"}"}</code>.
   </p>
 
   <h3>Elysia Plugin</h3>

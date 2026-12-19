@@ -1,5 +1,6 @@
-import type { HitLimitLogger, ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
+import type { HitLimitLogger, ResponseConfig, ResponseFormatter, StandardHeadersMode } from '@joint-ops/hitlimit-types'
 import { logBlocked } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
 
 /** Returns the JSON text of a 429 body for one blocked request. */
 export type BlockedBody = (resetIn: number, resetAt: number, key: string) => string
@@ -51,10 +52,13 @@ export function compileBlockedBody(
 }
 
 export interface BlockedHeadersConfig {
-  standard: boolean
+  standard: StandardHeadersMode
   legacy: boolean
   retryAfter: boolean
 }
+
+const setRecord: HeaderSink<Record<string, string>> = (headers, name, value) => { headers[name] = value }
+const setHeaders: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
 
 /**
  * Returns a function that builds the full 429 Response for the Bun.serve adapter:
@@ -66,15 +70,20 @@ export interface BlockedHeadersConfig {
  * the headers, so a Response never shares them with the next one.
  *
  * With a `logger`, each 429 built is logged as `hitlimit: limit exceeded`.
+ * `windowMs` is only read by the `'draft-7'` and `'draft-8'` modes of `standard`
+ * (for `RateLimit-Policy`).
  */
 export function createBlockedResponder(
   limit: number,
   response: ResponseConfig | ResponseFormatter,
   config: BlockedHeadersConfig,
-  logger?: HitLimitLogger
+  logger?: HitLimitLogger,
+  windowMs: number = 60_000
 ): (resetAt: number, key: string) => Response {
   const body = compileBlockedBody(response, limit)
-  const { standard, legacy, retryAfter } = config
+  const { legacy, retryAfter } = config
+  const standard = config.standard === true
+  const draft = draftHeaders(config.standard, limit, windowMs)
   const limitText = String(limit)
 
   const initial: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -82,6 +91,9 @@ export function createBlockedResponder(
     initial['RateLimit-Limit'] = limitText
     initial['RateLimit-Remaining'] = '0'
     initial['RateLimit-Reset'] = ''
+  } else if (draft !== null) {
+    // Every draft header gets its slot now; the ones that change are set per request
+    draft(initial, setRecord, 0, 0)
   }
   if (legacy) {
     initial['X-RateLimit-Limit'] = limitText
@@ -102,6 +114,7 @@ export function createBlockedResponder(
       if (standard) headers.set('RateLimit-Reset', reset)
       if (legacy) headers.set('X-RateLimit-Reset', reset)
     }
+    if (draft !== null) draft(headers, setHeaders, 0, resetAt)
     if (retryAfter) headers.set('Retry-After', String(resetIn))
     const blocked = new Response(text, init)
     logBlocked(logger, key, limit, resetIn)

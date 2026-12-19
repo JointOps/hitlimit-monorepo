@@ -59,6 +59,12 @@ app.maxIpsCount = <span class="num">1</span> <span class="cm">// one proxy that 
 app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))</code></pre>
   </div>
 
+  <p>Or leave <code>app.proxy</code> alone and set hitlimit's own <code>trustProxy</code>: the number of proxies in front of you, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. hitlimit then reads the client address from that header itself (counting <code>X-Forwarded-For</code> from the right) and falls back to the socket address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
+  </div>
+
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <p>The <code>key</code> function receives the Koa context and may return a string or a promise of one:</p>

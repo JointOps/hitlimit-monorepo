@@ -1,0 +1,320 @@
+import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+// Upstash Redis over its REST API: `fetch` only, no dependencies and no Node built-ins,
+// so it runs in Cloudflare Workers, Deno, Vercel Edge, Bun and Node 18+.
+
+export interface UpstashStoreOptions {
+  /**
+   * The REST URL from the Upstash console (`https://...upstash.io`).
+   * Default: the `UPSTASH_REDIS_REST_URL` environment variable, where the runtime has `process.env`.
+   */
+  url?: string
+  /**
+   * The REST token from the Upstash console (not the Redis password).
+   * Default: the `UPSTASH_REDIS_REST_TOKEN` environment variable, where the runtime has `process.env`.
+   */
+  token?: string
+  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
+  keyPrefix?: string
+  /**
+   * How long, in ms, one REST call may take before it fails. A failed call goes to
+   * `onStoreError` (default: allow the request). Default: 2000. `0` disables.
+   */
+  timeout?: number
+}
+
+// The Lua scripts are the Redis store's, byte for byte (a test checks it). They are
+// copied rather than imported so this module does not pull ioredis into edge bundles.
+
+// Lua script: atomic hit (no ban) — INCR + PEXPIRE + PTTL in 1 call
+const HIT_SCRIPT = `
+local key = KEYS[1]
+local windowMs = tonumber(ARGV[1])
+local count = redis.call('INCR', key)
+local ttl = redis.call('PTTL', key)
+if ttl < 0 then
+  redis.call('PEXPIRE', key, windowMs)
+  ttl = windowMs
+end
+return {count, ttl}
+`
+
+// Lua script: hit with a cost other than 1 (HIT_SCRIPT stays the default-cost path).
+// cost > 0 adds it, starting a window on an unknown key. cost 0 reads and cost < 0
+// refunds a live window (never below 0, TTL kept); neither creates a key.
+const HIT_COST_SCRIPT = `
+local key = KEYS[1]
+local windowMs = tonumber(ARGV[1])
+local cost = tonumber(ARGV[2])
+if cost > 0 then
+  local count = redis.call('INCRBY', key, cost)
+  local ttl = redis.call('PTTL', key)
+  if ttl < 0 then
+    redis.call('PEXPIRE', key, windowMs)
+    ttl = windowMs
+  end
+  return {count, ttl}
+end
+local ttl = redis.call('PTTL', key)
+if ttl < 0 then
+  return {0, windowMs}
+end
+local count
+if cost == 0 then
+  count = tonumber(redis.call('GET', key))
+else
+  count = redis.call('INCRBY', key, cost)
+  if count < 0 then
+    redis.call('INCRBY', key, -count)
+    count = 0
+  end
+end
+return {count, ttl}
+`
+
+// Lua script: read a live window without changing it. nil when there is none.
+const PEEK_SCRIPT = `
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  return nil
+end
+return {tonumber(redis.call('GET', KEYS[1])), ttl}
+`
+
+// Lua script: atomic hit + ban check + violation tracking in 1 call
+const HIT_WITH_BAN_SCRIPT = `
+local hitKey = KEYS[1]
+local banKey = KEYS[2]
+local violationKey = KEYS[3]
+local windowMs = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local banThreshold = tonumber(ARGV[3])
+local banDurationMs = tonumber(ARGV[4])
+
+-- Check ban first
+local banTTL = redis.call('PTTL', banKey)
+if banTTL > 0 then
+  return {-1, banTTL, 1, 0}
+end
+
+-- Hit counter
+local count = redis.call('INCR', hitKey)
+local ttl = redis.call('PTTL', hitKey)
+if ttl < 0 then
+  redis.call('PEXPIRE', hitKey, windowMs)
+  ttl = windowMs
+end
+
+-- Track violations if over limit
+local banned = 0
+local violations = 0
+if count > limit then
+  violations = redis.call('INCR', violationKey)
+  local vTTL = redis.call('PTTL', violationKey)
+  if vTTL < 0 then
+    redis.call('PEXPIRE', violationKey, banDurationMs)
+  end
+  if violations >= banThreshold then
+    redis.call('SET', banKey, '1', 'PX', banDurationMs)
+    banned = 1
+  end
+end
+return {count, ttl, banned, violations}
+`
+
+interface Script { lua: string; sha: string }
+
+// SHA-1 of each script (what EVALSHA takes), precomputed so no crypto API is needed at runtime.
+export const UPSTASH_SCRIPTS = {
+  hit: { lua: HIT_SCRIPT, sha: '7bd71a007b0c45143999fda4a1d96e2bd32f6924' },
+  hitCost: { lua: HIT_COST_SCRIPT, sha: 'a40e7dfc7b0c3420b0abb58814d2b5acf31ae27d' },
+  peek: { lua: PEEK_SCRIPT, sha: 'ef3980019f6bc569a0cc311f701c13bceef02a43' },
+  hitWithBan: { lua: HIT_WITH_BAN_SCRIPT, sha: 'b680d33a96ff1488e7b85744373e78ea90873456' }
+} satisfies Record<string, Script>
+
+type Arg = string | number
+
+function env(name: string): string | undefined {
+  const value = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name]
+  return value === '' ? undefined : value
+}
+
+export class UpstashStore implements HitLimitStore {
+  readonly supportsCost = true
+  private endpoint: string
+  private origin: string
+  private headers: Record<string, string>
+  private timeout: number
+  private prefix: string
+  private banPrefix: string
+  private violationPrefix: string
+
+  constructor(options: UpstashStoreOptions = {}) {
+    const url = options.url ?? env('UPSTASH_REDIS_REST_URL')
+    const token = options.token ?? env('UPSTASH_REDIS_REST_TOKEN')
+    if (!url) {
+      throw new ConfigError('upstashStore: url is missing. Pass the REST URL from the Upstash console (upstashStore({ url, token })) or set UPSTASH_REDIS_REST_URL.')
+    }
+    if (!token) {
+      throw new ConfigError('upstashStore: token is missing. Pass the REST token from the Upstash console (upstashStore({ url, token })) or set UPSTASH_REDIS_REST_TOKEN.')
+    }
+    if (/^rediss?:\/\//i.test(url)) {
+      throw new ConfigError('upstashStore: url is a Redis connection string. Use the REST URL (https://...upstash.io) from the Upstash console, or use redisStore() for redis:// URLs.')
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(url)
+    } catch {
+      throw new ConfigError(`upstashStore: url "${url}" is not a valid URL. Use the REST URL from the Upstash console, e.g. https://your-db.upstash.io`)
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new ConfigError(`upstashStore: url must start with https:// (got "${parsed.protocol}"). Use the REST URL from the Upstash console.`)
+    }
+    const timeout = options.timeout ?? 2000
+    if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 0) {
+      throw new ConfigError('upstashStore: timeout must be a non-negative finite number of milliseconds (0 disables)')
+    }
+
+    this.endpoint = url.replace(/\/+$/, '')
+    this.origin = parsed.origin
+    this.headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+    this.timeout = timeout
+    this.prefix = options.keyPrefix ?? 'hitlimit:'
+    this.banPrefix = this.prefix + 'ban:'
+    this.violationPrefix = this.prefix + 'violations:'
+  }
+
+  /** POST one command and return the parsed JSON body (`{ result }` or `{ error }`). */
+  private async send(body: Arg[]): Promise<unknown> {
+    const controller = this.timeout > 0 ? new AbortController() : undefined
+    const timer = controller ? setTimeout(() => controller.abort(), this.timeout) : undefined
+    try {
+      let response: Response
+      try {
+        response = await fetch(this.endpoint, {
+          method: 'POST',
+          headers: this.headers,
+          body: JSON.stringify(body),
+          signal: controller?.signal
+        })
+      } catch (error) {
+        if (controller?.signal.aborted) {
+          throw new Error(`upstashStore: no response from ${this.origin} within ${this.timeout} ms. Check that the Upstash database is reachable, or raise the timeout option.`)
+        }
+        const reason = error instanceof Error ? (error.cause instanceof Error ? error.cause.message : error.message) : String(error)
+        throw new Error(`upstashStore: could not reach ${this.origin} (${reason}). Check the url option (UPSTASH_REDIS_REST_URL).`)
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(`upstashStore: ${this.origin} rejected the token (HTTP ${response.status}). Use the REST token from the Upstash console (UPSTASH_REDIS_REST_TOKEN), not the Redis password or the read-only token.`)
+      }
+      let json: unknown
+      try {
+        json = await response.json()
+      } catch {
+        if (controller?.signal.aborted) {
+          throw new Error(`upstashStore: no response from ${this.origin} within ${this.timeout} ms. Check that the Upstash database is reachable, or raise the timeout option.`)
+        }
+        throw new Error(`upstashStore: ${this.origin} answered HTTP ${response.status} without a JSON body. Check that the url option is the Upstash REST URL.`)
+      }
+      if (!response.ok && !(json && typeof json === 'object' && 'error' in json)) {
+        throw new Error(`upstashStore: ${this.origin} answered HTTP ${response.status}. Check that the url option is the Upstash REST URL.`)
+      }
+      return json
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }
+
+  private async command<T>(args: Arg[]): Promise<T> {
+    const json = await this.send(args) as { result?: T; error?: string }
+    if (json.error !== undefined) throw new Error(`upstashStore: ${json.error}`)
+    return json.result as T
+  }
+
+  /** EVALSHA, and EVAL when the server does not have the script cached yet (NOSCRIPT). */
+  private async script<T>(script: Script, keys: string[], args: Arg[]): Promise<T> {
+    const json = await this.send(['EVALSHA', script.sha, keys.length, ...keys, ...args]) as { result?: T; error?: string }
+    if (json.error === undefined) return json.result as T
+    if (!json.error.includes('NOSCRIPT')) throw new Error(`upstashStore: ${json.error}`)
+    return this.command<T>(['EVAL', script.lua, keys.length, ...keys, ...args])
+  }
+
+  async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    const redisKey = this.prefix + key
+    // The default cost keeps the original script and arguments.
+    const result = cost === undefined || cost === 1
+      ? await this.script<[number, number]>(UPSTASH_SCRIPTS.hit, [redisKey], [windowMs])
+      : await this.script<[number, number]>(UPSTASH_SCRIPTS.hitCost, [redisKey], [windowMs, cost])
+    return { count: result[0], resetAt: Date.now() + result[1] }
+  }
+
+  async peek(key: string): Promise<StoreResult | null> {
+    const result = await this.script<[number, number] | null>(UPSTASH_SCRIPTS.peek, [this.prefix + key], [])
+    if (result === null) return null
+    return { count: result[0], resetAt: Date.now() + result[1] }
+  }
+
+  async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
+    const result = await this.script<[number, number, number, number]>(
+      UPSTASH_SCRIPTS.hitWithBan,
+      [this.prefix + key, this.banPrefix + key, this.violationPrefix + key],
+      [windowMs, limit, banThreshold, banDurationMs]
+    )
+    const [count, ttl, banned, violations] = result
+    const now = Date.now()
+    if (count === -1) {
+      return { count: 0, resetAt: now + ttl, banned: true, violations: 0, banExpiresAt: now + ttl }
+    }
+    return {
+      count,
+      resetAt: now + ttl,
+      banned: banned === 1,
+      violations,
+      banExpiresAt: banned === 1 ? now + banDurationMs : 0
+    }
+  }
+
+  async isBanned(key: string): Promise<boolean> {
+    return (await this.command<number>(['EXISTS', this.banPrefix + key])) === 1
+  }
+
+  async ban(key: string, durationMs: number): Promise<void> {
+    await this.command(['SET', this.banPrefix + key, '1', 'PX', durationMs])
+  }
+
+  async recordViolation(key: string, windowMs: number): Promise<number> {
+    const redisKey = this.violationPrefix + key
+    const count = await this.command<number>(['INCR', redisKey])
+    if (count === 1) {
+      await this.command(['PEXPIRE', redisKey, windowMs])
+    }
+    return count
+  }
+
+  async reset(key: string): Promise<void> {
+    await this.command(['DEL', this.prefix + key, this.banPrefix + key, this.violationPrefix + key])
+  }
+
+  shutdown(): void {
+    // Nothing to close: every call is a self-contained HTTP request.
+  }
+}
+
+/**
+ * Rate limit store for Upstash Redis over its REST API. Works where only `fetch` is
+ * available: Cloudflare Workers, Deno, Vercel Edge, Bun and Node 18+.
+ *
+ * @example
+ * ```ts
+ * import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+ *
+ * const store = upstashStore({
+ *   url: process.env.UPSTASH_REDIS_REST_URL,
+ *   token: process.env.UPSTASH_REDIS_REST_TOKEN
+ * })
+ * ```
+ */
+export function upstashStore(options?: UpstashStoreOptions): HitLimitStore {
+  return new UpstashStore(options)
+}

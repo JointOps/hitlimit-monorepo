@@ -4,12 +4,25 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
 
 function getDefaultKey(req: FastifyRequest): string {
   return req.ip || 'unknown'
+}
+
+const readHeader = (req: FastifyRequest, name: string) => req.headers[name] as string | undefined
+const setHeader: HeaderSink<FastifyReply> = (reply, name, value) => { reply.header(name, value) }
+
+// Without trustProxy the key is request.ip, so Fastify's own `trustProxy` option applies.
+// With it, hitlimit reads the address itself (see core/client-ip.ts).
+function defaultKeyFor(options: HitLimitOptions<FastifyRequest>): (req: FastifyRequest) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (req) => resolve(req, req.socket?.remoteAddress)
 }
 
 function buildResponseBody(
@@ -27,12 +40,13 @@ async function hitlimitPlugin(
   options: HitLimitOptions<FastifyRequest>
 ) {
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const defaultKey = defaultKeyFor(options)
+  const config = resolveConfig(options, store, defaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -50,6 +64,7 @@ async function hitlimitPlugin(
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     const deny = (reply: FastifyReply) => {
       reply.status(429).send({ hitlimit: true, message: 'Rate limit error' })
@@ -87,6 +102,8 @@ async function hitlimitPlugin(
         reply.header('RateLimit-Limit', limit)
         reply.header('RateLimit-Remaining', remaining)
         reply.header('RateLimit-Reset', Math.ceil(resetAt / 1000))
+      } else if (draft !== null) {
+        draft(reply, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         reply.header('X-RateLimit-Limit', limit)
@@ -127,7 +144,7 @@ async function hitlimitPlugin(
 
     const afterSkip = (request: FastifyRequest, reply: FastifyReply, done: HookDone): void => {
       if (!keyFn) {
-        withKey(request, reply, done, request.ip || 'unknown')
+        withKey(request, reply, done, defaultKey(request))
         return
       }
       let key: string | Promise<string>

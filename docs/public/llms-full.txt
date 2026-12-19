@@ -84,6 +84,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 app.get('/', (c) => c.json({ message: 'Hello!' }))
 export default app
 ```
+Default key: the connection address from the server Hono runs on (`@hono/node-server`, `Bun.serve`, `Deno.serve`); `X-Forwarded-For` is read only with `trustProxy` (changed in 2.0). On Cloudflare Workers use `trustProxy: 'cloudflare'`.
 
 ### NestJS (Node.js)
 ```typescript
@@ -165,7 +166,7 @@ export default {
 ```
 - `check(request, context?)` returns `null` or the 429 `Response`; `limit(request, context?)` returns `{ response, headers, info }`; `reset(key)` clears a key.
 - The optional `context` (with `withHitLimit`, the handler's second argument) is passed to `key`, `skip`, `tier`, `group` and `onStoreError`.
-- Default key: first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`. Clients can forge these headers; supply a `key` unless a trusted proxy overwrites them.
+- Default key: set `trustProxy` ('cloudflare', 'vercel', 'fly', 'aws' or a number of proxies) or `key`. With neither: first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`, with a one-time warning, because clients can forge these headers.
 - Tested on Node.js with the standard Request/Response classes; not run inside Next.js, Deno or Cloudflare Workers.
 
 ### Bun.serve (Bun)
@@ -228,11 +229,12 @@ hitlimit({
 | ban | { threshold, duration } | undefined | Auto-ban configuration for abuse |
 | group | string \| (req) => string | undefined | Namespaces the key as group:<id>:<key> |
 | response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
-| headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send |
+| trustProxy | boolean \| number \| 'cloudflare' \| 'vercel' \| 'fly' \| 'aws' | unset (connection address) | Where the default key reads the client address behind a proxy: n = the n-th X-Forwarded-For entry from the right (true = 1); a platform = CF-Connecting-IP, X-Vercel-Forwarded-For, Fly-Client-IP, right-most X-Forwarded-For. Missing/malformed header falls back to the connection address, else 'unknown'. Ignored when key is set; invalid value throws ConfigError |
+| headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
 
-Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js HTTP uses `req.socket.remoteAddress`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`. Hono (Node.js and Bun) and the Web adapter read the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`; clients can forge these headers.
+Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js HTTP uses `req.socket.remoteAddress`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`; Hono (Node.js and Bun) the server's connection address (2.0 change: 1.x read `X-Forwarded-For` / `X-Real-IP`), `'unknown'` plus one warning when there is none. The Web adapter has no connection address: without `trustProxy` or `key` it reads the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`, and warns once at start-up; `trustProxy: false` without `key` throws ConfigError. Setting `trustProxy` makes every adapter read the client address from the trusted header (see the Behind a Proxy guide).
 
 ## Storage Backends
 
@@ -308,11 +310,67 @@ Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js
 - Requires: mysql2 (>=3.0.0) peer dependency
 - Best for: LAMP stacks, existing MySQL/MariaDB infrastructure
 
+### Upstash Store (edge runtimes)
+```typescript
+import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'      // Bun: '@joint-ops/hitlimit-bun/stores/upstash'
+
+upstashStore({
+  url: env.UPSTASH_REDIS_REST_URL,     // REST URL (https://...), not redis://. Default: process.env.UPSTASH_REDIS_REST_URL
+  token: env.UPSTASH_REDIS_REST_TOKEN, // REST token. Default: process.env.UPSTASH_REDIS_REST_TOKEN
+  keyPrefix: 'hitlimit:',              // default
+  timeout: 2000                        // ms per REST call, default 2000, 0 disables
+})
+```
+- Upstash Redis over its REST API with `fetch` only: no dependencies, no Node.js built-ins; runs on Cloudflare Workers, Deno, Vercel Edge / Next.js middleware, Node.js 18+ and Bun
+- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check; cost, peek and bans supported
+- Missing url/token, a redis:// URL or a bad timeout throw ConfigError at creation; a rejected token (401/403), an unreachable URL or a timeout fail the call with a message naming the cause (handled by onStoreError, default allow)
+- Tested on Node.js, Bun and in workerd (Miniflare) against serverless-redis-http in front of Redis 7; not run against Upstash's hosted service, Deno or Vercel Edge
+
+### Cloudflare Durable Objects Store (Node.js package)
+```typescript
+// src/index.ts (Worker)
+import { createHitLimit } from '@joint-ops/hitlimit/web'
+import { durableObjectStore } from '@joint-ops/hitlimit/stores/cloudflare'
+export { HitLimitDurableObject } from '@joint-ops/hitlimit/stores/cloudflare'
+
+let limiter
+export default {
+  async fetch(request, env) {
+    limiter ??= createHitLimit({
+      limit: 100, window: '1m',
+      key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown',
+      store: durableObjectStore(env.HITLIMIT)
+    })
+    return (await limiter.check(request)) ?? new Response('Hello')
+  }
+}
+```
+```toml
+# wrangler.toml
+[[durable_objects.bindings]]
+name = "HITLIMIT"
+class_name = "HitLimitDurableObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HitLimitDurableObject"]
+```
+- One Durable Object per key (idFromName): exact, strongly consistent counts; one Durable Object request per check; state kept in Durable Object storage and deleted by an alarm once expired
+- cost, peek and bans supported; no dependency on @cloudflare/workers-types
+- durableObjectStore(undefined) throws ConfigError showing the binding and export to add; a binding to another class fails each call with an error saying so
+- Tested in workerd through Miniflare (shared store suites, cleanup alarm); eviction/restart tested against an in-memory storage stand-in; not deployed to Cloudflare in tests
+
 ### Store interface: cost and peek (custom stores)
 - hit(key, windowMs, limit, cost = 1): cost is an integer. cost > 0 adds it (an unknown or expired key starts a new window with count = cost); cost 0 returns the live window's { count, resetAt } unchanged; cost < 0 is a refund that subtracts from a live window, never below 0, keeping resetAt. For 0 and negative costs an unknown or expired key returns { count: 0, resetAt: now + windowMs } and creates nothing
 - peek(key): the live window's { count, resetAt }, or null when the key was never hit, has expired or was reset; never creates or changes anything
 - supportsCost: true declares that hit() honours cost as above
-- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
+- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
+
+### Store interface: hitBucket (token bucket)
+- hitBucket(key, capacity, refillPerMs, cost) => { allowed, tokens, retryAfterMs }, atomic. The bucket starts full (capacity tokens), refills continuously at refillPerMs tokens per ms (fractional tokens kept), never above capacity
+- cost > 0: allowed when tokens >= cost, then taken; a denied request takes nothing. cost 0 reads (never creates or changes anything). cost < 0 puts tokens back, never above capacity. cost > capacity: always denied with retryAfterMs = ceil(capacity / refillPerMs) (a full refill; finite)
+- tokens: left after the call, unrounded (floor it for display). retryAfterMs: 0 when allowed, else whole ms (>= 1) until the bucket holds cost tokens
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB (one Lua script, server TIME, hash at <keyPrefix>bucket:<key> with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
 
 ## Framework Support Matrix
 
@@ -397,7 +455,7 @@ declarations at the versions named. Full page:
 https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (7.5.1, MIT, 0 dependencies, Express only)
-- express-rate-limit has, hitlimit does not: skipSuccessfulRequests / skipFailedRequests, draft-7/draft-8 combined RateLimit header, a limit function, handler/statusCode/identifier/validate options, a much larger community
+- express-rate-limit has, hitlimit does not: skipSuccessfulRequests / skipFailedRequests, a limit function, handler/statusCode/identifier/validate options, a much larger community
 - hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 9 built-in stores, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
@@ -414,7 +472,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, bans, groups, RateLimit-* headers alongside X-RateLimit-*, use outside NestJS
 
 ### vs hono-rate-limiter (0.5.3, MIT, Hono only)
-- hono-rate-limiter has, hitlimit does not: webSocketLimiter, Cloudflare rate limit binding option, unstorage-backed store, skipSuccessfulRequests/skipFailedRequests, limit function, draft-7 headers
+- hono-rate-limiter has, hitlimit does not: webSocketLimiter, Cloudflare rate limit binding option, unstorage-backed store, skipSuccessfulRequests/skipFailedRequests, limit function
 - hitlimit has: SQLite/Postgres/MongoDB/MySQL/Valkey/DragonflyDB/KiviDB stores, tiers, bans, groups
 
 ### vs elysia-rate-limit (4.5.0, MIT, 2 dependencies, Elysia only)
@@ -438,8 +496,8 @@ https://hitlimit.jointops.dev/docs/comparison
 - One limit and window per limiter (apply two limiters to combine limits)
 - Redis Cluster not supported; Sentinel untested; Valkey/DragonflyDB/KiviDB stores are single node too
 - h3 v2 only: h3 v1, and so Nuxt 3 and 4, not supported; Nitro v3 middleware use untested
-- Hono and Web adapters' default key trusts X-Forwarded-For / X-Real-IP; supply `key` unless a trusted proxy overwrites them; requests resolving to 'unknown' share one counter
-- Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; network store drivers untested on edge runtimes
+- Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
+- Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; TCP network store drivers (ioredis, pg, mysql2, mongodb) untested on edge runtimes; on edge runtimes use the Upstash store (tested in workerd) or, on Workers, the Durable Objects store
 - MongoDB over TLS (e.g. Atlas) can fail under Bun
 - Memory store is per process
 - Koa tested on Koa 3 (peer range koa >=2)
@@ -465,6 +523,9 @@ When a request is rate limited, hitlimit sends standard headers:
 - RateLimit-Limit: maximum requests allowed
 - RateLimit-Remaining: requests remaining in window
 - RateLimit-Reset: Unix timestamp (seconds) when the window resets
+- `headers: { standard: 'draft-6' }`: the same three, RateLimit-Reset in seconds from now
+- `headers: { standard: 'draft-7' }`: `RateLimit: limit=100, remaining=42, reset=30` and `RateLimit-Policy: 100;w=60`
+- `headers: { standard: 'draft-8' }`: `RateLimit: "default";r=42;t=30` and `RateLimit-Policy: "default";q=100;w=60` (policy named after the tier with tiers)
 - X-RateLimit-Limit / X-RateLimit-Remaining / X-RateLimit-Reset: legacy equivalents
 - Retry-After: seconds to wait (on 429 responses)
 

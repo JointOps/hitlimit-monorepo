@@ -161,7 +161,6 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What express-rate-limit has that hitlimit does not:</strong></p>
   <ul>
     <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code>, to stop counting responses by status.</li>
-    <li>The combined <code>RateLimit</code> header of the IETF draft-7 and draft-8 formats (<code>standardHeaders: 'draft-8'</code>), and <code>RateLimit-Policy</code>.</li>
     <li>A <code>limit</code> that can be a function, and <code>handler</code>, <code>statusCode</code>, <code>requestPropertyName</code>, <code>identifier</code> and <code>validate</code> options.</li>
     <li>A much larger user base and community, and a choice of external store packages.</li>
   </ul>
@@ -218,15 +217,15 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li><code>webSocketLimiter</code> for Hono WebSocket handlers.</li>
     <li>A Cloudflare rate limit binding option and an <code>unstorage</code>-backed store (so any unstorage driver).</li>
-    <li><code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, a <code>limit</code> function, and draft-7 headers.</li>
+    <li><code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, and a <code>limit</code> function.</li>
   </ul>
   <p><strong>What hitlimit has that hono-rate-limiter does not:</strong></p>
   <ul>
     <li>SQLite, Postgres, MongoDB, MySQL, Valkey, DragonflyDB and KiviDB stores, tiers, bans and groups.</li>
   </ul>
   <p>
-    Note that hitlimit's Hono adapter keys on <code>X-Forwarded-For</code> by default; set <code>key</code> unless a
-    trusted proxy overwrites it. Setup and migration: <a href="/docs/adapters/hono">Hono adapter</a>.
+    hitlimit's Hono adapter keys on the connection address by default and reads <code>X-Forwarded-For</code> only with
+    <code>trustProxy</code>, counting from the right. Setup and migration: <a href="/docs/adapters/hono">Hono adapter</a>.
   </p>
 
   <h2 id="elysia-rate-limit">hitlimit vs elysia-rate-limit</h2>

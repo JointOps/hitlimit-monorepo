@@ -5,6 +5,8 @@ import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
 
@@ -43,6 +45,19 @@ function getDefaultKey(ctx: ElysiaHitLimitContext): string {
   return ctx.server?.requestIP(ctx.request)?.address || 'unknown'
 }
 
+const readHeader = (request: Request, name: string) => request.headers.get(name)
+const setHeader: HeaderSink<Record<string, unknown>> = (headers, name, value) => { headers[name] = value }
+
+/**
+ * The default key, built once per plugin: `server.requestIP(request)`, or with
+ * `trustProxy` the address your proxy reports (falling back to `server.requestIP`).
+ */
+function addressKeyFor(options: ElysiaHitLimitOptions): (request: Request, server: ElysiaServer | null | undefined) => string {
+  if (options.trustProxy === undefined) return (request, server) => server?.requestIP(request)?.address || 'unknown'
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (request, server) => resolve(request, server?.requestIP(request)?.address)
+}
+
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
   !!value && typeof (value as PromiseLike<T>).then === 'function'
 
@@ -68,12 +83,16 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   }
 
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+  const addressKey = addressKeyFor(options)
+  const defaultKey = options.trustProxy === undefined
+    ? getDefaultKey
+    : (ctx: ElysiaHitLimitContext) => addressKey(ctx.request, ctx.server)
+  const config = resolveConfig(options, store, defaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -87,6 +106,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     const onStoreError = config.onStoreError
     const blockedBody = compileBlockedBody(config.response, limit)
     const limitText = String(limit)
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     // Writes the rate limit headers and, when over the limit, builds the 429.
     // Returns undefined when the request may continue.
@@ -108,6 +128,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
           set.headers['X-RateLimit-Reset'] = resetText
         }
       }
+      if (draft !== null) draft(set.headers, setHeader, remaining, resetAt)
 
       if (result.count <= limit) return undefined
 
@@ -151,7 +172,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     if (!keyFn && !skipFn && store.isSync === true && !options.onStoreError) {
       return new Elysia({ name: pluginName })
         .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => {
-          const key = server?.requestIP(request)?.address || 'unknown'
+          const key = addressKey(request, server)
           let blocked: Response | undefined
           try {
             blocked = apply(set as SetContext, key, store.hit(key, windowMs, limit) as StoreResult)
@@ -178,7 +199,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     }
 
     const afterSkip = (ctx: ElysiaHitLimitContext, set: SetContext): Response | undefined | Promise<Response | undefined> => {
-      if (!keyFn) return withKey(ctx, set, getDefaultKey(ctx))
+      if (!keyFn) return withKey(ctx, set, defaultKey(ctx))
       let key: string | Promise<string>
       try {
         key = keyFn(ctx)

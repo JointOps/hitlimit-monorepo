@@ -15,6 +15,8 @@ import type { HitLimitOptions, HitLimitStore, ResolvedConfig, StoreResult } from
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { logBlocked, logStoreError } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
@@ -42,6 +44,17 @@ function getDefaultKey(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown'
 }
 
+const readHeader = (req: Request, name: string) => req.headers[name] as string | undefined
+const setHeader: HeaderSink<Response> = (res, name, value) => { res.setHeader(name, value) }
+
+// Without trustProxy the key is req.ip, so Express's own `trust proxy` setting applies.
+// With it, hitlimit reads the address itself (see core/client-ip.ts).
+function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => string {
+  if (options.trustProxy === undefined) return getDefaultKey
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (req) => resolve(req, req.socket?.remoteAddress)
+}
+
 type GuardCheck = (request: Request, response: Response) => boolean | Promise<boolean>
 
 function denyOnError(response: Response): false {
@@ -51,8 +64,9 @@ function denyOnError(response: Response): false {
 
 // Builds the per-request check for one resolved config. Built once per config
 // (the module config, and once per route handler with @HitLimit options).
-// `keyPrefix` (per-route counters) is prepended to every store key.
-function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardCheck {
+// `keyPrefix` (per-route counters) is prepended to every store key. `defaultKey` is
+// the key used when no `key` option is set (it depends on `trustProxy`).
+function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request) => string, keyPrefix = ''): GuardCheck {
   if (keyPrefix && ((config.tier && config.tiers) || config.ban || config.group)) {
     const baseKey = config.key
     config = {
@@ -104,12 +118,13 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
   // boolean; anything that returns a promise (async key, async skip, network store)
   // is awaited from that point on and the guard returns a Promise<boolean>.
   // config.key is the route key, else the module key, else the default key.
-  const keyFn = config.key === getDefaultKey ? undefined : config.key
+  const keyFn = config.key === defaultKey ? undefined : config.key
   const skipFn = config.skip
   const onStoreError = config.onStoreError
   const limit = config.limit
   const windowMs = config.windowMs
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
+  const draft = draftHeaders(config.headers.standard, limit, windowMs)
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const responseConfig = config.response
@@ -136,6 +151,8 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
       response.setHeader('RateLimit-Limit', limit)
       response.setHeader('RateLimit-Remaining', remaining)
       response.setHeader('RateLimit-Reset', Math.ceil(resetAt / 1000))
+    } else if (draft !== null) {
+      draft(response, setHeader, remaining, resetAt)
     }
     if (legacyHeaders) {
       response.setHeader('X-RateLimit-Limit', limit)
@@ -173,7 +190,7 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
 
   const afterSkip: GuardCheck = (request, response) => {
     if (!keyFn) {
-      return withKey(request, response, keyPrefix + (request.ip || request.socket?.remoteAddress || 'unknown'))
+      return withKey(request, response, keyPrefix + defaultKey(request))
     }
     let key: string | Promise<string>
     try {
@@ -222,8 +239,9 @@ export class HitLimitGuard implements CanActivate {
   ) {
     this.reflector = reflector || new Reflector()
     this.store = options.store ?? memoryStore()
-    this.config = resolveConfig(options, this.store, getDefaultKey)
-    this.defaultCheck = createCheck(this.config)
+    const defaultKey = defaultKeyFor(options)
+    this.config = resolveConfig(options, this.store, defaultKey)
+    this.defaultCheck = createCheck(this.config, defaultKey)
   }
 
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
@@ -255,11 +273,13 @@ export class HitLimitGuard implements CanActivate {
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
+    const merged = { ...this.options, ...options }
+    const defaultKey = defaultKeyFor(merged)
     return createCheck(resolveConfig(
-      { ...this.options, ...options },
+      merged,
       options.store ?? this.store,
-      options.key ?? getDefaultKey
-    ), keyPrefix)
+      options.key ?? defaultKey
+    ), defaultKey, keyPrefix)
   }
 }
 

@@ -3,13 +3,55 @@ import type { Context } from 'hono'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
-function getDefaultKey(c: Context): string {
-  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    || c.req.header('x-real-ip')
-    || 'unknown'
+/**
+ * The address of the connection, from the server Hono runs on. Does what each runtime's
+ * `getConnInfo` does, without importing it, so this adapter loads on every runtime
+ * whether or not `@hono/node-server` is installed:
+ * - Node (`@hono/node-server`): `env.incoming.socket.remoteAddress`
+ * - Bun (`Bun.serve({ fetch: app.fetch })`): `env.requestIP(request)`
+ * - Deno (`Deno.serve(app.fetch)`): `env.remoteAddr.hostname`
+ * Returns undefined where there is none (`app.request()`, Cloudflare Workers).
+ */
+function connectionAddress(c: Context): string | undefined {
+  const env = c.env as any
+  if (env == null || typeof env !== 'object') return undefined
+  const bindings = env.server ?? env
+  const socket = bindings.incoming?.socket
+  if (socket) return socket.remoteAddress
+  if (typeof bindings.requestIP === 'function') return bindings.requestIP(c.req.raw)?.address
+  const hostname = env.remoteAddr?.hostname
+  return typeof hostname === 'string' ? hostname : undefined
+}
+
+const readHeader = (c: Context, name: string) => c.req.header(name)
+const setHeader: HeaderSink<Context> = (c, name, value) => { c.header(name, value) }
+
+const NO_ADDRESS =
+  "hitlimit: Hono did not expose the client address, so requests are counted under the key 'unknown' and share one limit. " +
+  "Behind a proxy or on a platform, set trustProxy (1, 'cloudflare', 'vercel', 'fly' or 'aws'), or pass key: (c) => ... to choose the key yourself."
+
+/**
+ * The default key: the connection address, or with `trustProxy` the address your proxy
+ * reports. When neither is available the key is 'unknown' and a warning is logged
+ * once (to `logger`, or `console.warn` once per process).
+ */
+function defaultKeyFor(options: HitLimitOptions<Context>): (c: Context) => string {
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  const logger = options.logger
+  let warned = false
+  return (c) => {
+    const key = resolve(c, connectionAddress(c))
+    if (key === 'unknown' && !warned) {
+      warned = true
+      logSetupWarning(logger, NO_ADDRESS)
+    }
+    return key
+  }
 }
 
 function buildResponseBody(
@@ -24,12 +66,14 @@ function buildResponseBody(
 
 export function hitlimit(options: HitLimitOptions<Context> = {}) {
   const store = options.store ?? memoryStore()
+  // Built only when no key is given, so a custom key never triggers the warning
+  const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
   const config = resolveConfig(options, store, getDefaultKey)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -46,6 +90,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
 
     // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
     const apply = (c: Context, key: string, result: StoreResult): Response | undefined => {
@@ -56,6 +101,8 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
         c.header('RateLimit-Limit', String(limit))
         c.header('RateLimit-Remaining', String(remaining))
         c.header('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+      } else if (draft !== null) {
+        draft(c, setHeader, remaining, resetAt)
       }
       if (legacyHeaders) {
         c.header('X-RateLimit-Limit', String(limit))

@@ -29,6 +29,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
   <span class="cm">/** True when hit() honours the cost argument (including 0 and negative) */</span>
   supportsCost?: <span class="kw">boolean</span>
+  <span class="cm">/** Token bucket: take cost tokens atomically. */</span>
+  <span class="fn">hitBucket</span>?(key: <span class="kw">string</span>, capacity: <span class="kw">number</span>, refillPerMs: <span class="kw">number</span>, cost: <span class="kw">number</span>): Promise&lt;BucketResult&gt; | BucketResult
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
@@ -46,12 +48,20 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   banned: <span class="kw">boolean</span>
   violations: <span class="kw">number</span>
   banExpiresAt: <span class="kw">number</span>
+{"}"}
+
+<span class="kw">interface</span> BucketResult {"{"}
+  allowed: <span class="kw">boolean</span>
+  tokens: <span class="kw">number</span>
+  retryAfterMs: <span class="kw">number</span>
 {"}"}</code></pre>
   </div>
 
   <p>Only <code>hit</code> and <code>reset</code> are required. The <code>ban</code> option needs either <code>hitWithBan</code> (one round-trip), or <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>; without them, bans are not applied. Set <code>isSync: true</code> only if <code>hit()</code> always returns synchronously, which lets the middleware skip <code>await</code>.</p>
 
   <p>Every built-in store has <code>peek</code> and <code>supportsCost: true</code>. Features that count a request as more or less than 1, or read a counter without counting, need them: used with a custom store that lacks them, those features throw a <code>ConfigError</code> at start-up that names what to add.</p>
+
+  <p>Every built-in store also has <code>hitBucket</code>, which the token bucket algorithm needs; with a custom store that lacks it, <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up.</p>
 
   <h2 id="methods">Methods</h2>
 
@@ -72,6 +82,18 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <div class="code-block">
     <pre><code><span class="kw">await</span> store.<span class="fn">peek</span>(<span class="str">'user:123'</span>)  <span class="cm">// {"{"} count: 46, resetAt: 1640000060000 {"}"}</span>
 <span class="kw">await</span> store.<span class="fn">peek</span>(<span class="str">'nobody'</span>)    <span class="cm">// null</span></code></pre>
+  </div>
+
+  <h3>hitBucket(key, capacity, refillPerMs, cost)</h3>
+  <p>Takes <code>cost</code> tokens from the key's token bucket, atomically. A bucket starts full with <code>capacity</code> tokens and refills continuously at <code>refillPerMs</code> tokens per millisecond, never above <code>capacity</code>. The request is allowed when the bucket holds at least <code>cost</code> tokens; a denied request takes nothing. <code>cost: 0</code> reads without taking or creating anything; a negative cost puts tokens back. A cost larger than <code>capacity</code> is always denied, with <code>retryAfterMs</code> set to the time a full refill takes. <code>tokens</code> is what the bucket holds after the call, unrounded (round down for display); <code>retryAfterMs</code> is 0 when allowed, otherwise the whole milliseconds until enough tokens are back.</p>
+  <p>Bucket state is kept apart from the <code>hit()</code> counters for the same key, expires once the bucket would be full again, and is cleared by <code>reset(key)</code>. Redis-family stores keep a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code> with a TTL; SQLite, Postgres and MySQL add a <code>buckets</code> table (<code>hitlimit_buckets</code>, <code>&lt;tablePrefix&gt;_buckets</code>) and MongoDB a <code>&lt;collectionPrefix&gt;_buckets</code> collection, created by the store's usual table and index setup. Network stores use the database server's clock.</p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// capacity 10, refilling 10 tokens per minute</span>
+<span class="kw">await</span> store.<span class="fn">hitBucket</span>(<span class="str">'user:123'</span>, <span class="num">10</span>, <span class="num">10</span> / <span class="num">60000</span>, <span class="num">1</span>)
+<span class="cm">// {"{"} allowed: true, tokens: 9, retryAfterMs: 0 {"}"}</span>
+<span class="kw">await</span> store.<span class="fn">hitBucket</span>(<span class="str">'user:123'</span>, <span class="num">10</span>, <span class="num">10</span> / <span class="num">60000</span>, <span class="num">12</span>)
+<span class="cm">// {"{"} allowed: false, tokens: 9.0001, retryAfterMs: 60000 {"}"} (more than capacity)</span></code></pre>
   </div>
 
   <h3>reset(key)</h3>

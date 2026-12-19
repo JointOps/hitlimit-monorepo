@@ -28,6 +28,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td>Multiple instances (high-throughput)</td><td>dragonflyStore</td><td>Multi-threaded Redis alternative</td></tr>
       <tr><td>Multiple instances (KiviDB)</td><td>kividbStore</td><td>Rust Redis-compatible; needs a Lua-enabled build</td></tr>
       <tr><td>Multiple instances (no Redis)</td><td>postgresStore</td><td>Use existing Postgres DB</td></tr>
+      <tr><td>Edge / serverless (Workers, Deno, Vercel Edge)</td><td><a href="/docs/stores/upstash">upstashStore</a></td><td>Upstash Redis over REST, <code>fetch</code> only</td></tr>
+      <tr><td>Cloudflare Workers, no external database</td><td><a href="/docs/stores/cloudflare">durableObjectStore</a></td><td>One Durable Object per key; Node.js package</td></tr>
     </tbody>
   </table>
 
@@ -183,65 +185,31 @@ X-RateLimit-Ban-Expires: <span class="num">1640001800</span></code></pre>
 
   <h2 id="behind-proxy">Behind a Load Balancer</h2>
 
-  <p>When behind a proxy, use the correct IP source:</p>
+  <p>
+    Behind a proxy every connection comes from the proxy. Tell hitlimit what runs in front of your app with
+    <code>trustProxy</code> and it reads the client address from the header that proxy sets, counting from the right so a
+    forged <code>X-Forwarded-For</code> entry is ignored:
+  </p>
 
-  <div data-runtime-content="node">
-    <div class="code-block">
-      <pre><code><span class="cm">// Express: req.ip (the default key) honours the trust proxy setting.</span>
-<span class="cm">// Trust exactly the number of proxy hops you run; `true` takes the</span>
-<span class="cm">// left-most X-Forwarded-For entry, which the client can forge.</span>
-app.<span class="fn">set</span>(<span class="str">'trust proxy'</span>, <span class="num">1</span>)
-
-<span class="cm">// Or use custom key extraction (only safe if your proxy overwrites the header)</span>
-<span class="fn">hitlimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  key: (req) => {"{"}
-    <span class="kw">const</span> forwarded = req.headers[<span class="str">'x-forwarded-for'</span>]
-    <span class="kw">return</span> forwarded?.split(<span class="str">','</span>)[<span class="num">0</span>].trim() || req.ip
-  {"}"}
-{"}"})</code></pre>
-    </div>
-  </div>
-
-  <div data-runtime-content="bun">
-    <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-
-<span class="cm">// The default key is server.requestIP(req). Behind a proxy, key on the</span>
-<span class="cm">// forwarded address instead (the key function only receives the Request).</span>
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  key: (req) => req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
-{"}"})
-
-Bun.<span class="fn">serve</span>({"{"}
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
-    <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
-    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
-    <span class="cm">// ...</span>
-  {"}"}
-{"}"})</code></pre>
-    </div>
-  </div>
+  <RuntimeCodeTabs
+    node='<span class="cm">// One load balancer that appends to X-Forwarded-For</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> })\n\n<span class="cm">// Or a platform: &#39;cloudflare&#39;, &#39;vercel&#39;, &#39;fly&#39;, &#39;aws&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;cloudflare&#39;</span> })'
+    bun='<span class="cm">// One load balancer that appends to X-Forwarded-For</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }, handler)\n\n<span class="cm">// Or a platform: &#39;cloudflare&#39;, &#39;vercel&#39;, &#39;fly&#39;, &#39;aws&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;fly&#39;</span> }, handler)'
+  />
 
   <p class="note">
-    <strong>Default keys differ by adapter:</strong> Express and NestJS use <code>req.ip</code>, Fastify uses <code>request.ip</code>
-    (configure Fastify's <code>trustProxy</code>), Koa uses <code>ctx.ip</code> (set <code>app.proxy = true</code> behind a trusted proxy),
-    h3 uses <code>getRequestIP(event)</code> without reading <code>X-Forwarded-For</code>, and <code>Bun.serve</code> and the Elysia plugin
-    use <code>server.requestIP()</code> (Elysia falls back to <code>'unknown'</code> when there is no server, as under <code>app.handle()</code>).
-    The Hono adapters and the Web adapter (<code>@joint-ops/hitlimit/web</code>) use the left-most <code>X-Forwarded-For</code> value,
-    then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>, without checking for a trusted proxy, so the header can be
-    forged and clients without it share one bucket. With Hono and the Web adapter, pass an explicit <code>key</code> unless a proxy
-    you trust overwrites those headers.
+    <strong>Without <code>trustProxy</code></strong> the default key is the connection address: Express and NestJS use <code>req.ip</code>
+    (so <code>app.set('trust proxy', n)</code> still works), Fastify uses <code>request.ip</code>, Koa uses <code>ctx.ip</code>, h3 uses
+    <code>getRequestIP(event)</code>, the Hono adapters use the server's connection address, and <code>Bun.serve</code> and Elysia use
+    <code>server.requestIP()</code>. The Web adapter has no connection address and keeps reading the first <code>X-Forwarded-For</code>
+    entry, with a warning, until you set <code>trustProxy</code> or <code>key</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>
+    for every adapter and platform.
   </p>
 
   <h2 id="checklist">Production Checklist</h2>
 
   <ul class="checklist">
     <li><strong>Use Redis for distributed deployments</strong> — memory store limits are per-process and can be bypassed across instances</li>
-    <li><strong>Extract the real client IP</strong> — behind a reverse proxy, use <code>X-Forwarded-For</code> to avoid rate limiting the proxy itself</li>
+    <li><strong>Extract the real client IP</strong> — behind a reverse proxy or CDN, set <a href="/docs/guides/proxies"><code>trustProxy</code></a> so you do not rate limit the proxy itself</li>
     <li><strong>Set appropriate limits per endpoint</strong> — authentication routes need stricter limits than read-only APIs</li>
     <li><strong>Never expose internal error details</strong> — return generic 429 responses to clients, log details server-side</li>
     <li><strong>Monitor for bypass attempts</strong> — log rate limit events and watch for patterns like rotating IPs</li>

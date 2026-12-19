@@ -11,7 +11,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Define custom key functions to rate limit by user ID, API key, or any other identifier.</p>
 
   <h2 id="default-behavior">Default Behavior</h2>
-  <p>By default, hitlimit uses the client's IP address as the rate limit key. The Hono adapters and the <a href="/docs/adapters/web">Web adapter</a> are the exception: they read the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then <code>'unknown'</code>, and clients can set those headers themselves. See <a href="/docs/guides/production">Production</a> for each adapter's default key.</p>
+  <p>By default, hitlimit uses the client's IP address as the rate limit key. Behind a proxy or CDN, set <a href="/docs/guides/proxies"><code>trustProxy</code></a> instead of writing a key that reads <code>X-Forwarded-For</code>: it counts from the right, so entries a client forged are ignored. The <a href="/docs/adapters/web">Web adapter</a> has no connection address; without <code>trustProxy</code> or <code>key</code> it reads the first <code>X-Forwarded-For</code> entry and warns once. A <code>key</code> function always wins over <code>trustProxy</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a> for each adapter's default key.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}

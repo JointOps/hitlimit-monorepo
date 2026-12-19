@@ -72,18 +72,17 @@ app.<span class="fn">get</span>(<span class="str">'/public'</span>, () =&gt; <sp
 
   <p>The default key is <code>getRequestIP(event)</code>: the address the server runtime resolved for the connection. <code>X-Forwarded-For</code> is not read, because clients can set it. When no address is known, the key is <code>'unknown'</code>, shared by every such request.</p>
 
-  <p>Behind a reverse proxy, every request arrives from the proxy's address. If your proxy overwrites <code>X-Forwarded-For</code>, key on it explicitly:</p>
+  <p>Behind a reverse proxy, every request arrives from the proxy's address. Set <code>trustProxy</code> to what runs in front of your app and hitlimit reads the client address from that proxy's header, ignoring entries the client wrote:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} getRequestIP {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
+    <pre><code><span class="cm">// One proxy that appends to X-Forwarded-For: the right-most entry</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  <span class="cm">// Only when a proxy you trust overwrites X-Forwarded-For</span>
-  key: (event) =&gt; <span class="fn">getRequestIP</span>(event, {"{"} xForwardedFor: <span class="kw">true</span> {"}"}) ?? <span class="str">'unknown'</span>
-{"}"}))</code></pre>
+<span class="cm">// Or a platform header: 'cloudflare', 'vercel', 'fly', 'aws'</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}))</code></pre>
   </div>
+
+  <p>A missing or malformed header falls back to <code>getRequestIP(event)</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
 

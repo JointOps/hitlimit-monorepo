@@ -1,7 +1,10 @@
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver } from './core/client-ip.js'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -17,9 +20,10 @@ export { memoryStore } from './stores/memory.js'
 export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request>
   extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError'> {
   /**
-   * Returns the key to count requests by. Defaults to the first `X-Forwarded-For`
-   * entry, then `X-Real-IP`, then `'unknown'`. A client can set those headers itself,
-   * so supply a `key` unless a proxy you trust overwrites them.
+   * Returns the key to count requests by. Without it the key is the client address
+   * as described by `trustProxy`. With neither, it is the first `X-Forwarded-For`
+   * entry, then `X-Real-IP`, then `'unknown'`, which a client can forge; a warning
+   * says so once at start-up.
    */
   key?: (request: TRequest, context: TContext) => string | Promise<string>
   /** Return true to let the request through without counting it. Errors thrown here propagate. */
@@ -70,7 +74,8 @@ interface WebEvent<TContext, TRequest> {
   context: TContext
 }
 
-function getDefaultKey(request: Request): string {
+// The 1.x default key, kept when neither `key` nor `trustProxy` is set (with a warning)
+function getForwardedKey(request: Request): string {
   const headers = request.headers
   const forwarded = headers.get('x-forwarded-for')
   if (forwarded) {
@@ -90,6 +95,31 @@ function buildResponseBody(
     return response(info)
   }
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
+}
+
+const readHeader = (request: Request, name: string) => request.headers.get(name)
+const setRecord: HeaderSink<Record<string, string>> = (headers, name, value) => { headers[name] = value }
+
+const UNTRUSTED_DEFAULT_KEY =
+  'hitlimit/web: the default key reads the first X-Forwarded-For entry, which any client can set to dodge the limit. ' +
+  "Set trustProxy to what runs in front of your app (1 for one proxy, or 'cloudflare', 'vercel', 'fly', 'aws'), " +
+  'or pass key: (request) => ... to choose the key yourself.'
+
+// The Web API has no socket, so there is no connection address to fall back on.
+function defaultKeyFor<TRequest extends Request>(options: WebHitLimitOptions<any, TRequest>): (request: TRequest) => string {
+  if (options.key) return getForwardedKey // never called: the custom key wins
+  if (options.trustProxy === undefined) {
+    logSetupWarning(options.logger, UNTRUSTED_DEFAULT_KEY)
+    return getForwardedKey
+  }
+  if (!options.trustProxy) {
+    throw new ConfigError(
+      'hitlimit/web: trustProxy: false leaves no client address (a Web Request has no socket), so every request would share one limit. ' +
+      "Set trustProxy to what runs in front of your app (1, 'cloudflare', 'vercel', 'fly' or 'aws'), or pass key: (request) => ..."
+    )
+  }
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (request) => resolve(request, undefined)
 }
 
 function jsonResponse(body: Record<string, any>, headers: Record<string, string>): Response {
@@ -128,12 +158,13 @@ const isThenable = <T>(value: T | Promise<T>): value is Promise<T> =>
  * - {@link withHitLimit} wraps a handler and does both for you.
  *
  * **Default key.** The Web API has no socket, so there is no peer address to key on.
- * The default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then
- * `'unknown'`. Clients can send those headers themselves, so this is only safe
- * behind a proxy you trust to overwrite them. Otherwise supply a `key`, for example
- * the platform's client address (`request.headers.get('cf-connecting-ip')` on
- * Cloudflare, `info.remoteAddr.hostname` on Deno via the context argument), a user
- * id or an API key. Requests that resolve to `'unknown'` share one counter.
+ * Set `trustProxy` to say what runs in front of your app: `'cloudflare'`, `'vercel'`,
+ * `'fly'`, `'aws'`, or the number of proxies that append to `X-Forwarded-For` (the
+ * client is that many entries from the right). Or supply a `key`: a user id, an API
+ * key, or the platform's address (`info.remoteAddr.hostname` on Deno via the context
+ * argument). With neither, the key is the first `X-Forwarded-For` entry, then
+ * `X-Real-IP`, then `'unknown'` (the 1.x behaviour); a client can forge those, so a
+ * warning is logged once at start-up. Requests that resolve to `'unknown'` share one counter.
  *
  * With no tiers, ban or group, and a key, skip and store that return plain values,
  * `check()` and `limit()` return synchronously. Errors from the key function, the
@@ -161,6 +192,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
 
   const store = options.store ?? memoryStore()
   const keyFn = options.key
+  const getDefaultKey = defaultKeyFor(options)
   const skipFn = options.skip
   const tierFn = options.tier
   const groupOpt = options.group
@@ -180,7 +212,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
@@ -208,6 +240,8 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     // function, skip function and store all return plain values, the decision is
     // returned synchronously. Anything that returns a promise (async key, async skip,
     // network store) is awaited from that point on.
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
+
     const build = (key: string, result: StoreResult): WebHitLimitDecision => {
       // Read everything now: sync stores may reuse one result object across calls.
       const count = result.count
@@ -221,6 +255,8 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
         headers['RateLimit-Limit'] = String(limit)
         headers['RateLimit-Remaining'] = String(remaining)
         headers['RateLimit-Reset'] = resetSec
+      } else if (draft !== null) {
+        draft(headers, setRecord, remaining, resetAt)
       }
       if (legacyHeaders) {
         headers['X-RateLimit-Limit'] = String(limit)
@@ -341,8 +377,8 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
  * copy when the response's headers are immutable). The first extra argument is passed
  * to `key`, `skip`, `tier`, `group` and `onStoreError` as `context`, and every argument
  * is passed through to the handler. Errors thrown by the handler propagate; they are
- * not sent to `onStoreError`. See {@link createHitLimit} for the default key, which
- * should be replaced unless a trusted proxy sets `X-Forwarded-For`.
+ * not sent to `onStoreError`. See {@link createHitLimit} for the default key and
+ * `trustProxy`.
  *
  * Returns a plain `Response` when both the limiter and the handler are synchronous.
  *
@@ -353,7 +389,7 @@ function withHeaders(response: Response, headers: Record<string, string>): Respo
  *
  * export default {
  *   fetch: withHitLimit(
- *     { limit: 100, window: '1m', key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown' },
+ *     { limit: 100, window: '1m', trustProxy: 'cloudflare' },
  *     (req, env, ctx) => new Response('Hello')
  *   )
  * }

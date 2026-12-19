@@ -2,8 +2,9 @@
 
 > Fixed-window rate limiting for Node.js and Bun, by JointOps. MIT licensed.
 > Adapters for Express, Fastify, Hono, NestJS, Koa, h3 v2, the Node.js http module,
-> Web Request/Response handlers, Bun.serve and Elysia; 9 stores (memory, SQLite,
-> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL). The only runtime
+> Web Request/Response handlers, Bun.serve and Elysia; 11 stores (memory, SQLite,
+> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash REST for edge
+> runtimes, Cloudflare Durable Objects on Node.js/Workers). The only runtime
 > dependency is the project's own types package; frameworks and drivers are
 > optional peer dependencies.
 
@@ -21,7 +22,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 <!-- /BENCH:LLMS_FACTS -->
 - npm: `@joint-ops/hitlimit` (Node.js), `@joint-ops/hitlimit-bun` (Bun), version 1.5.0
 - Install: `npm install @joint-ops/hitlimit` or `bun add @joint-ops/hitlimit-bun`
-- Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket, except the Hono and Web adapters, which read X-Forwarded-For then X-Real-IP
+- Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws')
 - Algorithm: fixed window only (no sliding window, token bucket or weighted requests)
 - Not supported: Redis Cluster, h3 v1 (so Nuxt 3/4)
 - Young project with a small community; see Evaluating hitlimit for what to check
@@ -62,7 +63,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans
 - [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
 - [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
-- [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers
+- [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy
 - [Skip and Allowlist](https://hitlimit.jointops.dev/docs/configuration/skip.md): Bypass the limiter for some requests
 
 ## Stores
@@ -76,10 +77,13 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Postgres Store](https://hitlimit.jointops.dev/docs/stores/postgres.md): pg on Node.js, Bun native SQL on Bun; atomic upserts
 - [MongoDB Store](https://hitlimit.jointops.dev/docs/stores/mongodb.md): findOneAndUpdate upserts, TTL indexes; TLS caveats on Bun
 - [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql.md): mysql2, INSERT ... ON DUPLICATE KEY UPDATE
+- [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; the production store for Workers, Deno, Vercel Edge
+- [Cloudflare Durable Objects Store](https://hitlimit.jointops.dev/docs/stores/cloudflare.md): One Durable Object per key, exact counts, no external database; wrangler config and Worker example (Node.js package)
 - [Custom Stores](https://hitlimit.jointops.dev/docs/stores/custom.md): Implement hit() and reset() for any backend
 
 ## Guides
 - [Production](https://hitlimit.jointops.dev/docs/guides/production.md): Store choice, Redis setup, shutdown, errors, proxies
+- [Behind a Proxy](https://hitlimit.jointops.dev/docs/guides/proxies.md): trustProxy, X-Forwarded-For, Cloudflare, Vercel, Fly.io and AWS client addresses
 - [Scaling](https://hitlimit.jointops.dev/docs/guides/scaling.md): Multiple instances with shared stores
 - [Monitoring](https://hitlimit.jointops.dev/docs/guides/monitoring.md): Logging, Prometheus and Datadog examples
 - [Testing](https://hitlimit.jointops.dev/docs/guides/testing.md): Testing code that uses the limiter

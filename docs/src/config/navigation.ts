@@ -81,6 +81,8 @@ export const nodeNavigation: NavSection[] = [
       { label: 'Postgres Store', href: '/docs/stores/postgres' },
       { label: 'MongoDB Store', href: '/docs/stores/mongodb' },
       { label: 'MySQL Store', href: '/docs/stores/mysql' },
+      { label: 'Upstash Store', href: '/docs/stores/upstash' },
+      { label: 'Cloudflare Durable Objects', href: '/docs/stores/cloudflare' },
       { label: 'Custom Stores', href: '/docs/stores/custom' },
     ],
   },
@@ -89,6 +91,7 @@ export const nodeNavigation: NavSection[] = [
     icon: 'book',
     items: [
       { label: 'Production Deployment', href: '/docs/guides/production' },
+      { label: 'Behind a Proxy', href: '/docs/guides/proxies' },
       { label: 'Scaling', href: '/docs/guides/scaling' },
       { label: 'Monitoring', href: '/docs/guides/monitoring' },
       { label: 'Testing', href: '/docs/guides/testing' },
@@ -176,6 +179,7 @@ export const bunNavigation: NavSection[] = [
       { label: 'Postgres Store', href: '/docs/stores/postgres' },
       { label: 'MongoDB Store', href: '/docs/stores/mongodb' },
       { label: 'MySQL Store', href: '/docs/stores/mysql' },
+      { label: 'Upstash Store', href: '/docs/stores/upstash' },
       { label: 'Custom Stores', href: '/docs/stores/custom' },
     ],
   },
@@ -184,6 +188,7 @@ export const bunNavigation: NavSection[] = [
     icon: 'book',
     items: [
       { label: 'Production Deployment', href: '/docs/guides/production' },
+      { label: 'Behind a Proxy', href: '/docs/guides/proxies' },
       { label: 'Scaling', href: '/docs/guides/scaling' },
       { label: 'Monitoring', href: '/docs/guides/monitoring' },
       { label: 'Testing', href: '/docs/guides/testing' },

@@ -283,6 +283,19 @@ describe('MySQLStore hitWithBan', () => {
     expect(r.banExpiresAt).toBeGreaterThan(Date.now())
   })
 
+  it('hitWithBan on an already-banned key returns the ban expiry as resetAt', async () => {
+    if (!isAvailable) return
+    // window 10s, ban 60s: the reset must be the ban's expiry, not now + window.
+    await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    const banned = await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    expect(banned.banned).toBe(true)
+    const r = await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    expect(r.banned).toBe(true)
+    expect(r.count).toBe(0)
+    expect(r.resetAt).toBe(r.banExpiresAt)
+    expect(r.resetAt).toBeGreaterThan(Date.now() + 30000)
+  })
+
   it('does not count hits while banned', async () => {
     if (!isAvailable) return
 

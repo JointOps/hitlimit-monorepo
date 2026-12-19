@@ -1,4 +1,4 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import Redis from 'ioredis'
 import type { RedisOptions } from 'ioredis'
@@ -84,6 +84,40 @@ end
 return {tonumber(redis.call('GET', KEYS[1])), ttl}
 `
 
+// Lua script: token bucket, in one call. The bucket is a hash { tokens, ts } (ts in ms
+// from the server's TIME, so every app server shares one clock). A missing key is a full
+// bucket, so the key is given a TTL of the time to refill fully and deleted when full.
+// Numbers go back as strings: Redis would truncate a Lua number to an integer.
+// Returns {allowed (1/0), tokens}.
+export const BUCKET_SCRIPT = `
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local cost = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + tonumber(time[2]) / 1000
+local tokens = capacity
+local state = redis.call('HMGET', key, 'tokens', 'ts')
+if state[1] then
+  tokens = tonumber(state[1]) + math.max(0, now - tonumber(state[2])) * rate
+  if tokens > capacity then tokens = capacity end
+end
+if tokens < cost then
+  return {0, string.format('%.17g', tokens)}
+end
+if cost == 0 then
+  return {1, string.format('%.17g', tokens)}
+end
+tokens = tokens - cost
+if tokens >= capacity then
+  redis.call('DEL', key)
+  return {1, string.format('%.17g', capacity)}
+end
+redis.call('HSET', key, 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.3f', now))
+redis.call('PEXPIRE', key, math.ceil((capacity - tokens) / rate))
+return {1, string.format('%.17g', tokens)}
+`
+
 // Lua script: atomic hit + ban check + violation tracking in 1 call
 export const HIT_WITH_BAN_SCRIPT = `
 local hitKey = KEYS[1]
@@ -132,6 +166,7 @@ export class RedisStore implements HitLimitStore {
   private prefix: string
   private banPrefix: string
   private violationPrefix: string
+  private bucketPrefix: string
 
   constructor(options: RedisStoreOptions = {}) {
     if (options.client) {
@@ -158,6 +193,7 @@ export class RedisStore implements HitLimitStore {
     this.prefix = options.keyPrefix ?? 'hitlimit:'
     this.banPrefix = (options.keyPrefix ?? 'hitlimit:') + 'ban:'
     this.violationPrefix = (options.keyPrefix ?? 'hitlimit:') + 'violations:'
+    this.bucketPrefix = (options.keyPrefix ?? 'hitlimit:') + 'bucket:'
 
     // Register Lua scripts as custom commands — ioredis handles SHA caching + NOSCRIPT recovery
     this.redis.defineCommand('hitlimitHit', {
@@ -171,6 +207,10 @@ export class RedisStore implements HitLimitStore {
     this.redis.defineCommand('hitlimitPeek', {
       numberOfKeys: 1,
       lua: PEEK_SCRIPT
+    })
+    this.redis.defineCommand('hitlimitBucket', {
+      numberOfKeys: 1,
+      lua: BUCKET_SCRIPT
     })
     this.redis.defineCommand('hitlimitHitWithBan', {
       numberOfKeys: 3,
@@ -194,6 +234,17 @@ export class RedisStore implements HitLimitStore {
     const result = await (this.redis as any).hitlimitPeek(this.prefix + key)
     if (result === null) return null
     return { count: result[0] as number, resetAt: Date.now() + (result[1] as number) }
+  }
+
+  async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    const result = await (this.redis as any).hitlimitBucket(this.bucketPrefix + key, capacity, refillPerMs, cost)
+    const tokens = Number(result[1])
+    if (result[0] === 1) return { allowed: true, tokens, retryAfterMs: 0 }
+    // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
+    const retryAfterMs = cost > capacity
+      ? Math.ceil(capacity / refillPerMs)
+      : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+    return { allowed: false, tokens, retryAfterMs }
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
@@ -246,7 +297,8 @@ export class RedisStore implements HitLimitStore {
     await this.redis.del(
       this.prefix + key,
       this.banPrefix + key,
-      this.violationPrefix + key
+      this.violationPrefix + key,
+      this.bucketPrefix + key
     )
   }
 

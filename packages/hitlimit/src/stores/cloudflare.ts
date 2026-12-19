@@ -1,0 +1,283 @@
+import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+// Cloudflare Durable Objects: one object per rate limit key (idFromName), so every
+// count is made by a single thread in a single place — exact and strongly consistent.
+// No dependency on @cloudflare/workers-types: the few shapes used are declared here.
+
+/** The part of a Durable Object's `state.storage` this store uses. */
+export interface HitLimitDurableObjectStorage {
+  get<T = unknown>(key: string): Promise<T | undefined>
+  put<T>(key: string, value: T): Promise<void>
+  delete(key: string): Promise<boolean>
+  getAlarm(): Promise<number | null>
+  setAlarm(scheduledTime: number | Date): Promise<void>
+  deleteAlarm(): Promise<void>
+}
+
+/** The part of `DurableObjectState` this store uses. */
+export interface HitLimitDurableObjectState {
+  storage: HitLimitDurableObjectStorage
+  blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>
+}
+
+interface StubResponse {
+  ok: boolean
+  status: number
+  headers: { get(name: string): string | null }
+  json(): Promise<unknown>
+  text(): Promise<string>
+}
+
+/** The part of a `DurableObjectNamespace` binding (`env.HITLIMIT`) this store uses. */
+export interface HitLimitDurableObjectNamespace {
+  idFromName(name: string): any
+  get(id: any): { fetch(input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }): Promise<StubResponse> }
+}
+
+/** What one object keeps: the window, the ban and the violation count. 0 means none. */
+interface Counter {
+  /** count */ c: number
+  /** window reset time (ms epoch) */ r: number
+  /** ban expiry (ms epoch) */ b: number
+  /** violations */ v: number
+  /** violations reset time (ms epoch) */ vr: number
+}
+
+type Message =
+  | { op: 'hit'; w: number; cost: number }
+  | { op: 'peek' }
+  | { op: 'hitWithBan'; w: number; l: number; t: number; d: number }
+  | { op: 'isBanned' }
+  | { op: 'ban'; d: number }
+  | { op: 'violation'; w: number }
+  | { op: 'reset' }
+
+const MARKER = 'hitlimit-do'
+const STORAGE_KEY = 'hitlimit'
+
+/**
+ * The Durable Object that holds one rate limit key. Re-export it from your Worker and
+ * bind it in your wrangler config; then pass the binding to {@link durableObjectStore}.
+ *
+ * @example
+ * ```ts
+ * export { HitLimitDurableObject } from '@joint-ops/hitlimit/stores/cloudflare'
+ * ```
+ */
+export class HitLimitDurableObject {
+  private state: HitLimitDurableObjectState
+  private counter: Counter = { c: 0, r: 0, b: 0, v: 0, vr: 0 }
+  /** When the scheduled cleanup alarm fires (ms epoch), 0 when none is set. */
+  private alarmAt = 0
+  private ready: Promise<void>
+
+  constructor(state: HitLimitDurableObjectState, _env?: unknown) {
+    this.state = state
+    this.ready = state.blockConcurrencyWhile(async () => {
+      const saved = await state.storage.get<Counter>(STORAGE_KEY)
+      if (saved) this.counter = saved
+      this.alarmAt = (await state.storage.getAlarm()) ?? 0
+    })
+  }
+
+  async fetch(request: { json(): Promise<unknown> }): Promise<Response> {
+    let message: Message
+    try {
+      message = await request.json() as Message
+    } catch {
+      return reply({ error: 'hitlimit: expected a JSON body from durableObjectStore()' }, 400)
+    }
+    await this.ready
+    // Everything from here to persist() is synchronous, so requests never interleave
+    // inside an update even where the runtime would let them.
+    const now = Date.now()
+    let result: unknown
+    try {
+      result = this.apply(message, now)
+    } catch (error) {
+      return reply({ error: error instanceof Error ? error.message : String(error) }, 400)
+    }
+    await this.persist(now)
+    return reply(result, 200)
+  }
+
+  /** Deletes the stored state once everything in it has expired. */
+  async alarm(): Promise<void> {
+    await this.ready
+    this.alarmAt = 0
+    await this.persist(Date.now())
+  }
+
+  private apply(m: Message, now: number): unknown {
+    const s = this.counter
+    if (s.r <= now) { s.c = 0; s.r = 0 }
+    if (s.b <= now) s.b = 0
+    if (s.vr <= now) { s.v = 0; s.vr = 0 }
+
+    switch (m.op) {
+      case 'hit': {
+        if (m.cost > 0) {
+          if (s.r === 0) s.r = now + m.w
+          s.c += m.cost
+          return { count: s.c, resetAt: s.r }
+        }
+        if (s.r === 0) return { count: 0, resetAt: now + m.w }
+        if (m.cost < 0) s.c = Math.max(0, s.c + m.cost)
+        return { count: s.c, resetAt: s.r }
+      }
+      case 'peek':
+        return s.r === 0 ? null : { count: s.c, resetAt: s.r }
+      case 'hitWithBan': {
+        if (s.b !== 0) return { count: 0, resetAt: s.b, banned: true, violations: 0, banExpiresAt: s.b }
+        if (s.r === 0) s.r = now + m.w
+        s.c += 1
+        let banned = false
+        let violations = 0
+        if (s.c > m.l) {
+          if (s.vr === 0) s.vr = now + m.d
+          violations = ++s.v
+          if (violations >= m.t) {
+            s.b = now + m.d
+            banned = true
+          }
+        }
+        return { count: s.c, resetAt: s.r, banned, violations, banExpiresAt: banned ? s.b : 0 }
+      }
+      case 'isBanned':
+        return s.b !== 0
+      case 'ban':
+        s.b = now + m.d
+        return null
+      case 'violation':
+        if (s.vr === 0) s.vr = now + m.w
+        return ++s.v
+      case 'reset':
+        this.counter = { c: 0, r: 0, b: 0, v: 0, vr: 0 }
+        return null
+      default:
+        throw new Error(`hitlimit: unknown operation ${JSON.stringify((m as { op?: unknown }).op)}`)
+    }
+  }
+
+  /** Saves the state, or deletes it when nothing in it is live; keeps one cleanup alarm. */
+  private persist(now: number): Promise<unknown> {
+    const s = this.counter
+    const expires = Math.max(s.r, s.b, s.vr)
+    const storage = this.state.storage
+    // All calls are issued before any is awaited, so they are applied in this order.
+    if (expires <= now) {
+      const ops: Promise<unknown>[] = [storage.delete(STORAGE_KEY)]
+      if (this.alarmAt !== 0) {
+        ops.push(storage.deleteAlarm())
+        this.alarmAt = 0
+      }
+      return Promise.all(ops)
+    }
+    const ops: Promise<unknown>[] = [storage.put(STORAGE_KEY, { ...s })]
+    if (this.alarmAt === 0) {
+      // Fires once the latest expiry passes; alarm() reschedules if the key was used since.
+      ops.push(storage.setAlarm(expires))
+      this.alarmAt = expires
+    }
+    return Promise.all(ops)
+  }
+}
+
+function reply(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', [MARKER]: '1' }
+  })
+}
+
+const BINDING_HELP =
+  'Bind HitLimitDurableObject in your wrangler config ' +
+  '(durable_objects.bindings: [{ name: "HITLIMIT", class_name: "HitLimitDurableObject" }] plus a migration with new_sqlite_classes: ["HitLimitDurableObject"]), ' +
+  "re-export it from your Worker (export { HitLimitDurableObject } from '@joint-ops/hitlimit/stores/cloudflare') " +
+  'and pass the binding: durableObjectStore(env.HITLIMIT).'
+
+export class DurableObjectStore implements HitLimitStore {
+  readonly supportsCost = true
+  private namespace: HitLimitDurableObjectNamespace
+
+  constructor(namespace: HitLimitDurableObjectNamespace) {
+    if (!namespace || typeof namespace.idFromName !== 'function' || typeof namespace.get !== 'function') {
+      throw new ConfigError(`durableObjectStore: expected a Durable Object namespace binding, got ${namespace === undefined ? 'undefined' : typeof namespace}. ${BINDING_HELP}`)
+    }
+    this.namespace = namespace
+  }
+
+  private async call<T>(key: string, message: Message): Promise<T> {
+    const stub = this.namespace.get(this.namespace.idFromName(key))
+    const response = await stub.fetch('https://hitlimit.do/', {
+      method: 'POST',
+      body: JSON.stringify(message),
+      headers: { 'content-type': 'application/json' }
+    })
+    if (response.headers.get(MARKER) !== '1') {
+      throw new Error(`durableObjectStore: the namespace answered without hitlimit's marker (HTTP ${response.status}), so it is not bound to HitLimitDurableObject. ${BINDING_HELP}`)
+    }
+    const body = await response.json() as T | { error: string }
+    if (!response.ok) {
+      throw new Error(`durableObjectStore: ${(body as { error?: string })?.error ?? `HTTP ${response.status}`}`)
+    }
+    return body as T
+  }
+
+  hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    return this.call<StoreResult>(key, { op: 'hit', w: windowMs, cost: cost ?? 1 })
+  }
+
+  peek(key: string): Promise<StoreResult | null> {
+    return this.call<StoreResult | null>(key, { op: 'peek' })
+  }
+
+  hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
+    return this.call<HitWithBanResult>(key, { op: 'hitWithBan', w: windowMs, l: limit, t: banThreshold, d: banDurationMs })
+  }
+
+  isBanned(key: string): Promise<boolean> {
+    return this.call<boolean>(key, { op: 'isBanned' })
+  }
+
+  async ban(key: string, durationMs: number): Promise<void> {
+    await this.call(key, { op: 'ban', d: durationMs })
+  }
+
+  recordViolation(key: string, windowMs: number): Promise<number> {
+    return this.call<number>(key, { op: 'violation', w: windowMs })
+  }
+
+  async reset(key: string): Promise<void> {
+    await this.call(key, { op: 'reset' })
+  }
+
+  shutdown(): void {
+    // Nothing to close: the objects clean up after themselves with an alarm.
+  }
+}
+
+/**
+ * Rate limit store backed by Cloudflare Durable Objects: one object per key, so counts
+ * are exact and strongly consistent across every Worker location. Pass the namespace
+ * binding of {@link HitLimitDurableObject}.
+ *
+ * @example
+ * ```ts
+ * import { createHitLimit } from '@joint-ops/hitlimit/web'
+ * import { durableObjectStore } from '@joint-ops/hitlimit/stores/cloudflare'
+ * export { HitLimitDurableObject } from '@joint-ops/hitlimit/stores/cloudflare'
+ *
+ * let limiter
+ * export default {
+ *   async fetch(request, env) {
+ *     limiter ??= createHitLimit({ limit: 100, window: '1m', store: durableObjectStore(env.HITLIMIT) })
+ *     return (await limiter.check(request)) ?? new Response('ok')
+ *   }
+ * }
+ * ```
+ */
+export function durableObjectStore(namespace: HitLimitDurableObjectNamespace): HitLimitStore {
+  return new DurableObjectStore(namespace)
+}

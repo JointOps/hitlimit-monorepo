@@ -108,6 +108,29 @@ export interface HitLimitStore {
    * successful or failed requests, ...) throw a `ConfigError` at start-up when it is not set.
    */
   supportsCost?: boolean
+  /**
+   * Token bucket: take `cost` tokens from the bucket for `key`, atomically.
+   *
+   * - A bucket holds at most `capacity` tokens and starts full. It refills continuously at
+   *   `refillPerMs` tokens per millisecond (fractional tokens are kept), never above `capacity`.
+   * - `cost > 0`: allowed when the bucket holds at least `cost` tokens, which are then taken.
+   *   A denied request takes nothing.
+   * - `cost === 0` reads the bucket: always allowed, never creates or changes anything.
+   * - `cost < 0` (a refund) puts `-cost` tokens back, never above `capacity`. Always allowed.
+   * - `cost > capacity` can never be allowed: denied, with `retryAfterMs` set to the time a
+   *   full refill takes (`ceil(capacity / refillPerMs)`), a finite value safe for headers and dates.
+   *
+   * Returns `tokens`: what the bucket holds after the call, unrounded (may be fractional;
+   * round down for display). `retryAfterMs`: 0 when allowed, otherwise the whole number of ms
+   * until the bucket holds `cost` tokens (at least 1).
+   *
+   * Bucket state is kept apart from the fixed-window counters, so the same key can be used
+   * for both. An idle bucket expires once it would be full again, and `reset(key)` empties it
+   * (the next call sees a full bucket). Network stores use the server's clock where they can.
+   * hitlimit throws a `ConfigError` at start-up when `algorithm: 'token-bucket'` is used
+   * with a store that has no `hitBucket`.
+   */
+  hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult
   reset(key: string): Promise<void> | void
   shutdown?(): Promise<void> | void
   /** Check if a key is currently banned. Returns false if ban is not supported. */
@@ -133,6 +156,16 @@ export interface HitWithBanResult extends StoreResult {
   banned: boolean
   violations: number
   banExpiresAt: number
+}
+
+/** Result of `HitLimitStore.hitBucket`. */
+export interface BucketResult {
+  /** True when the bucket held enough tokens and they were taken. */
+  allowed: boolean
+  /** Tokens left after the call, unrounded (may be fractional). */
+  tokens: number
+  /** 0 when allowed; otherwise whole ms until the bucket holds enough tokens for this cost. */
+  retryAfterMs: number
 }
 
 export interface HitLimitLogger {

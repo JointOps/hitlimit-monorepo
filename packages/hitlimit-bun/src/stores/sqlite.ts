@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 
 export interface SqliteStoreOptions {
   path?: string
@@ -22,6 +22,10 @@ class BunSqliteStore implements HitLimitStore {
   private resetBanStmt: ReturnType<Database['prepare']>
   private resetViolationStmt: ReturnType<Database['prepare']>
   private banExpiresStmt: ReturnType<Database['prepare']>
+  private bucketGetStmt: ReturnType<Database['prepare']>
+  private bucketSetStmt: ReturnType<Database['prepare']>
+  private bucketDeleteStmt: ReturnType<Database['prepare']>
+  private hitBucketTx: { immediate: (key: string, capacity: number, refillPerMs: number, cost: number) => BucketResult }
   private hitWithBanTx: (key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number) => HitWithBanResult
   private cleanupTimer: ReturnType<typeof setInterval>
 
@@ -49,6 +53,17 @@ class BunSqliteStore implements HitLimitStore {
         key TEXT PRIMARY KEY,
         count INTEGER NOT NULL DEFAULT 1,
         reset_at INTEGER NOT NULL
+      )
+    `)
+
+    // Token buckets: tokens (unrounded) as of updated_at; the row can go once expires_at
+    // passes, because by then the bucket is full and a missing bucket reads as full.
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS hitlimit_buckets (
+        key TEXT PRIMARY KEY,
+        tokens REAL NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
       )
     `)
 
@@ -111,15 +126,46 @@ class BunSqliteStore implements HitLimitStore {
       return { count, resetAt, banned: false, violations, banExpiresAt: 0 }
     })
 
+    // Token bucket: read, decide and write in one IMMEDIATE transaction, so another
+    // process sharing the database file cannot take the same tokens in between.
+    this.bucketGetStmt = this.db.prepare('SELECT tokens, updated_at FROM hitlimit_buckets WHERE key = ?')
+    this.bucketSetStmt = this.db.prepare('INSERT OR REPLACE INTO hitlimit_buckets (key, tokens, updated_at, expires_at) VALUES (?, ?, ?, ?)')
+    this.bucketDeleteStmt = this.db.prepare('DELETE FROM hitlimit_buckets WHERE key = ?')
+    this.hitBucketTx = this.db.transaction((key: string, capacity: number, refillPerMs: number, cost: number): BucketResult => {
+      const now = Date.now()
+      const row = this.bucketGetStmt.get(key) as { tokens: number; updated_at: number } | null | undefined
+      let tokens = capacity
+      if (row) tokens = Math.min(capacity, row.tokens + Math.max(0, now - row.updated_at) * refillPerMs)
+
+      if (tokens < cost) {
+        // Denied: nothing is taken (a cost above capacity never fits; it waits a full refill).
+        const retryAfterMs = cost > capacity
+          ? Math.ceil(capacity / refillPerMs)
+          : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+        return { allowed: false, tokens, retryAfterMs }
+      }
+
+      tokens -= cost
+      if (tokens >= capacity) {
+        // Full again (a refund): a missing bucket reads as full, so keep nothing.
+        if (row) this.bucketDeleteStmt.run(key)
+        return { allowed: true, tokens: capacity, retryAfterMs: 0 }
+      }
+      this.bucketSetStmt.run(key, tokens, now, now + Math.ceil((capacity - tokens) / refillPerMs))
+      return { allowed: true, tokens, retryAfterMs: 0 }
+    }) as unknown as { immediate: (key: string, capacity: number, refillPerMs: number, cost: number) => BucketResult }
+
     // Prepared once; the timer used to re-prepare all three on every tick.
     const cleanupHits = this.db.prepare('DELETE FROM hitlimit WHERE reset_at <= ?')
     const cleanupBans = this.db.prepare('DELETE FROM hitlimit_bans WHERE expires_at <= ?')
     const cleanupViolations = this.db.prepare('DELETE FROM hitlimit_violations WHERE reset_at <= ?')
+    const cleanupBuckets = this.db.prepare('DELETE FROM hitlimit_buckets WHERE expires_at <= ?')
     this.cleanupTimer = setInterval(() => {
       const now = Date.now()
       cleanupHits.run(now)
       cleanupBans.run(now)
       cleanupViolations.run(now)
+      cleanupBuckets.run(now)
     }, 60000)
     if (typeof this.cleanupTimer.unref === 'function') {
       this.cleanupTimer.unref()
@@ -158,6 +204,16 @@ class BunSqliteStore implements HitLimitStore {
     return row ? { count: row.count, resetAt: row.reset_at } : null
   }
 
+  hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): BucketResult {
+    if (cost === 0) {
+      // A read: no transaction, no write, and nothing created for an unknown key.
+      const row = this.bucketGetStmt.get(key) as { tokens: number; updated_at: number } | null | undefined
+      const tokens = row ? Math.min(capacity, row.tokens + Math.max(0, Date.now() - row.updated_at) * refillPerMs) : capacity
+      return { allowed: true, tokens, retryAfterMs: 0 }
+    }
+    return this.hitBucketTx.immediate(key, capacity, refillPerMs, cost)
+  }
+
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult {
     return this.hitWithBanTx(key, windowMs, limit, banThreshold, banDurationMs)
   }
@@ -182,6 +238,7 @@ class BunSqliteStore implements HitLimitStore {
     this.resetStmt.run(key)
     this.resetBanStmt.run(key)
     this.resetViolationStmt.run(key)
+    this.bucketDeleteStmt.run(key)
   }
 
   shutdown(): void {

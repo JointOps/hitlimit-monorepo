@@ -1,4 +1,4 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 
 export interface PostgresStoreOptions {
   pool: any  // pg.Pool — typed as any to avoid requiring pg at compile time
@@ -7,9 +7,11 @@ export interface PostgresStoreOptions {
   skipTableCreation?: boolean
 }
 
-function decodeHitWithBan(row: any, resetAt: number, banExpiresAt: number): HitWithBanResult {
+function decodeHitWithBan(row: any, banExpiresAt: number): HitWithBanResult {
   if (row.ban_expires_at != null) {
-    return { count: 0, resetAt, banned: true, violations: 0, banExpiresAt: Number(row.ban_expires_at) }
+    // Already banned: the request is blocked until the ban ends, so that is the reset.
+    const expiresAt = Number(row.ban_expires_at)
+    return { count: 0, resetAt: expiresAt, banned: true, violations: 0, banExpiresAt: expiresAt }
   }
   const banned = row.newly_banned != null
   return {
@@ -36,6 +38,10 @@ class PostgresStore implements HitLimitStore {
   private readonly violationQ: { name: string; text: string }
   private readonly banSetQ: { name: string; text: string }
   private readonly hitWithBanQ: { name: string; text: string }
+  private readonly bucketQ: { name: string; text: string }
+  private readonly bucketReadQ: { name: string; text: string }
+  private readonly resetBucketsQ: string
+  private readonly cleanupBucketsQ: string
   private readonly isBannedQ: { name: string; text: string }
   private readonly banQ: { name: string; text: string }
   private readonly recordViolationQ: { name: string; text: string }
@@ -119,6 +125,23 @@ class PostgresStore implements HitLimitStore {
     this.cleanupBansQ = `DELETE FROM ${t}_bans WHERE expires_at <= $1`
     this.cleanupViolationsQ = `DELETE FROM ${t}_violations WHERE reset_at <= $1`
 
+    // Token bucket: one upsert does the refill, the decision and the take, using the
+    // server's clock. `allowed` is stored with the row only so RETURNING can report the
+    // decision. A row whose expires_at has passed is a full bucket; cleanup deletes it.
+    const cap = '$2::float8'
+    const rate = '$3::float8'
+    const cost = '$4::float8'
+    const avail = `LEAST(${cap}, b.tokens + GREATEST(0, EXCLUDED.updated_at - b.updated_at) * ${rate})`
+    const taken = `CASE WHEN ${avail} >= ${cost} THEN LEAST(${cap}, ${avail} - ${cost}) ELSE ${avail} END`
+    const fresh = `CASE WHEN ${cap} >= ${cost} THEN LEAST(${cap}, ${cap} - ${cost}) ELSE ${cap} END`
+    const bucketText = `WITH c AS (SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS now) INSERT INTO ${t}_buckets AS b (key, tokens, updated_at, expires_at, allowed) SELECT $1::text, ${fresh}, c.now, ceil(c.now + (${cap} - ${fresh}) / ${rate})::bigint, ${cap} >= ${cost} FROM c ON CONFLICT (key) DO UPDATE SET tokens = ${taken}, updated_at = GREATEST(b.updated_at, EXCLUDED.updated_at), expires_at = ceil(EXCLUDED.updated_at + (${cap} - ${taken}) / ${rate})::bigint, allowed = ${avail} >= ${cost} RETURNING tokens, allowed`
+    // cost 0: read with the same refill, writing nothing.
+    const bucketReadText = `SELECT LEAST($2::float8, tokens + GREATEST(0, (extract(epoch FROM clock_timestamp()) * 1000)::float8 - updated_at) * $3::float8) AS tokens FROM ${t}_buckets WHERE key = $1::text`
+    this.bucketQ = { name: `hl_bucket_${t}`, text: bucketText }
+    this.bucketReadQ = { name: `hl_bucketread_${t}`, text: bucketReadText }
+    this.resetBucketsQ = `DELETE FROM ${t}_buckets WHERE key = $1`
+    this.cleanupBucketsQ = `DELETE FROM ${t}_buckets WHERE expires_at <= (extract(epoch FROM clock_timestamp()) * 1000)`
+
     const interval = options.cleanupInterval ?? 60_000
     this.cleanupTimer = setInterval(() => this.cleanup(), interval)
     if (typeof this.cleanupTimer.unref === 'function') {
@@ -145,6 +168,15 @@ class PostgresStore implements HitLimitStore {
         key TEXT PRIMARY KEY,
         count INTEGER NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
+      )
+    `)
+    await this.pool.query(`
+      CREATE TABLE IF NOT EXISTS ${t}_buckets (
+        key TEXT PRIMARY KEY,
+        tokens DOUBLE PRECISION NOT NULL,
+        updated_at DOUBLE PRECISION NOT NULL,
+        expires_at BIGINT NOT NULL,
+        allowed BOOLEAN NOT NULL DEFAULT TRUE
       )
     `)
   }
@@ -185,6 +217,24 @@ class PostgresStore implements HitLimitStore {
     return { count: Number(row.count), resetAt: Number(row.reset_at) }
   }
 
+  async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    if (!this.ready) await this.tablesReady
+    const values = [key, capacity, refillPerMs, cost]
+    if (cost === 0) {
+      const result = await this.pool.query({ name: this.bucketReadQ.name, text: this.bucketReadQ.text, values: [key, capacity, refillPerMs] })
+      const row = result.rows[0]
+      return { allowed: true, tokens: row === undefined ? capacity : Number(row.tokens), retryAfterMs: 0 }
+    }
+    const row = (await this.pool.query({ name: this.bucketQ.name, text: this.bucketQ.text, values })).rows[0]
+    const tokens = Number(row.tokens)
+    if (row.allowed) return { allowed: true, tokens, retryAfterMs: 0 }
+    // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
+    const retryAfterMs = cost > capacity
+      ? Math.ceil(capacity / refillPerMs)
+      : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+    return { allowed: false, tokens, retryAfterMs }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (!this.ready) await this.tablesReady
     const now = Date.now()
@@ -195,7 +245,7 @@ class PostgresStore implements HitLimitStore {
       text: this.hitWithBanQ.text,
       values: [key, resetAt, now, banExpiresAt, limit, banThreshold]
     })
-    return decodeHitWithBan(result.rows[0], resetAt, banExpiresAt)
+    return decodeHitWithBan(result.rows[0], banExpiresAt)
   }
 
   async isBanned(key: string): Promise<boolean> {
@@ -233,6 +283,7 @@ class PostgresStore implements HitLimitStore {
     await this.pool.query(this.resetHitsQ, [key])
     await this.pool.query(this.resetBansQ, [key])
     await this.pool.query(this.resetViolationsQ, [key])
+    await this.pool.query(this.resetBucketsQ, [key])
   }
 
   private async cleanup(): Promise<void> {
@@ -241,6 +292,7 @@ class PostgresStore implements HitLimitStore {
       await this.pool.query(this.cleanupHitsQ, [now])
       await this.pool.query(this.cleanupBansQ, [now])
       await this.pool.query(this.cleanupViolationsQ, [now])
+      await this.pool.query(this.cleanupBucketsQ)
     } catch { /* Cleanup failures are non-fatal */ }
   }
 

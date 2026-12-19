@@ -1,0 +1,177 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+---
+
+<DocsLayout
+  title="Upstash Rate Limiting Store (Edge, REST) | hitlimit"
+  description="Rate limit on Cloudflare Workers, Deno, Vercel Edge and serverless functions with Upstash Redis over its REST API: fetch only, no dependencies, the same atomic Lua scripts as the Redis store."
+  keywords="upstash rate limit, upstash redis rate limiter, edge rate limiting, cloudflare workers rate limit, vercel edge rate limit, deno rate limit, serverless rate limit, redis rest api rate limit, next.js middleware rate limit"
+>
+  <h1>Upstash Store</h1>
+
+  <p>
+    The Upstash store keeps counts in <strong>Upstash Redis</strong> and talks to it over Upstash's REST API with
+    <code>fetch</code>. It has no dependencies and imports no Node.js modules, so it runs where TCP Redis clients
+    such as <code>ioredis</code> cannot: Cloudflare Workers, Deno, Vercel Edge Functions and Next.js middleware,
+    as well as Node.js 18+ and Bun.
+  </p>
+
+  <p>
+    It runs the Redis store's Lua scripts with <code>EVALSHA</code>, so every check is atomic and takes one HTTP
+    request. The first time Redis has not cached a script, the store sends it with <code>EVAL</code> (one extra
+    request), and <code>EVALSHA</code> works from then on.
+  </p>
+
+  <h2 id="installation">Installation</h2>
+
+  <p>Nothing to install beyond hitlimit. Create a database in the <a href="https://console.upstash.com">Upstash console</a> and copy its <strong>REST URL</strong> and <strong>REST token</strong> (shown as <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code>).</p>
+
+  <h2 id="usage">Usage</h2>
+
+  <RuntimeCodeTabs
+    node='import { hitlimit } from &#39;@joint-ops/hitlimit&#39;\nimport { upstashStore } from &#39;@joint-ops/hitlimit/stores/upstash&#39;\n\napp.use(hitlimit({\n  limit: 100,\n  window: &#39;1m&#39;,\n  store: upstashStore({\n    url: process.env.UPSTASH_REDIS_REST_URL,\n    token: process.env.UPSTASH_REDIS_REST_TOKEN\n  })\n}))'
+    bun='import { createHitLimit } from &#39;@joint-ops/hitlimit-bun&#39;\nimport { upstashStore } from &#39;@joint-ops/hitlimit-bun/stores/upstash&#39;\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: &#39;1m&#39;,\n  store: upstashStore({\n    url: process.env.UPSTASH_REDIS_REST_URL,\n    token: process.env.UPSTASH_REDIS_REST_TOKEN\n  })\n})'
+  />
+
+  <p>With no <code>url</code> or <code>token</code>, the store reads <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code> from <code>process.env</code> where the runtime has it, so <code>upstashStore()</code> is enough on Node.js, Bun and Vercel.</p>
+
+  <h2 id="edge-runtimes">Edge Runtimes</h2>
+
+  <p>Use the <a href="/docs/adapters/web">Web adapter</a>. On every edge runtime, pass a <code>key</code> built from the client address your platform gives you.</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Cloudflare Worker</span></div>
+    <pre><code>{`import { createHitLimit } from '@joint-ops/hitlimit/web'
+import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+
+let limiter
+
+export default {
+  async fetch(request, env) {
+    // Secrets live on env in Workers, so create the limiter on the first request
+    limiter ??= createHitLimit({
+      limit: 100,
+      window: '1m',
+      key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown',
+      store: upstashStore({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN })
+    })
+    const blocked = await limiter.check(request)
+    if (blocked) return blocked
+    return new Response('Hello')
+  }
+}`}</code></pre>
+  </div>
+
+  <p>On Cloudflare, the <a href="/docs/stores/cloudflare">Durable Objects store</a> is an alternative that needs no external database.</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Next.js middleware (Edge runtime) / Vercel</span></div>
+    <pre><code>{`// middleware.ts
+import { createHitLimit } from '@joint-ops/hitlimit/web'
+import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+
+const limiter = createHitLimit({
+  limit: 100,
+  window: '1m',
+  // Vercel sets x-real-ip to the client address
+  key: (req) => req.headers.get('x-real-ip') ?? 'unknown',
+  store: upstashStore() // UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN
+})
+
+export async function middleware(request: Request) {
+  const blocked = await limiter.check(request)
+  if (blocked) return blocked
+}
+
+export const config = { matcher: '/api/:path*' }`}</code></pre>
+  </div>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Deno</span></div>
+    <pre><code>{`import { withHitLimit } from 'npm:@joint-ops/hitlimit/web'
+import { upstashStore } from 'npm:@joint-ops/hitlimit/stores/upstash'
+
+const store = upstashStore({
+  url: Deno.env.get('UPSTASH_REDIS_REST_URL'),
+  token: Deno.env.get('UPSTASH_REDIS_REST_TOKEN')
+})
+
+Deno.serve(withHitLimit(
+  { limit: 100, window: '1m', store, key: (req, info) => info.remoteAddr.hostname },
+  (req) => new Response('Hello')
+))`}</code></pre>
+  </div>
+
+  <h2 id="options">Options</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>url</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_URL</code></td><td>The database's REST URL (<code>https://...upstash.io</code>), not its <code>redis://</code> connection string</td></tr>
+      <tr><td><code>token</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_TOKEN</code></td><td>The database's REST token. The read-only token cannot count requests</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long one REST call may take before it fails. A failed call goes to <code>onStoreError</code> (default: allow), so while Upstash is unreachable, requests wait at most about this long. <code>0</code> disables</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="errors">Errors</h2>
+
+  <p>Mistakes in the options throw a <code>ConfigError</code> when the store is created:</p>
+
+  <ul>
+    <li>No <code>url</code> or <code>token</code>, and no environment variable to fall back on.</li>
+    <li>A <code>redis://</code> or <code>rediss://</code> connection string as <code>url</code>. Use the REST URL, or the <a href="/docs/stores/redis">Redis store</a> for TCP connections.</li>
+    <li>A <code>url</code> that is not an <code>http(s)</code> URL, or a negative or non-finite <code>timeout</code>.</li>
+  </ul>
+
+  <p>At request time, the store's errors go to <code>onStoreError</code> and name the cause: the token was rejected (HTTP 401 or 403), the URL could not be reached, or no answer came within <code>timeout</code>.</p>
+
+  <h2 id="local-development">Local Development</h2>
+
+  <p><a href="https://github.com/hiett/serverless-redis-http">serverless-redis-http</a> serves the Upstash REST API in front of any Redis, which is how hitlimit's own tests run:</p>
+
+  <div class="code-block">
+    <pre><code>{`docker run -d -p 8079:80 --add-host=host.docker.internal:host-gateway \\
+  -e SRH_MODE=env \\
+  -e SRH_TOKEN=local-token \\
+  -e SRH_CONNECTION_STRING=redis://host.docker.internal:6379 \\
+  hiett/serverless-redis-http:latest
+
+# then
+upstashStore({ url: 'http://localhost:8079', token: 'local-token' })`}</code></pre>
+  </div>
+
+  <h2 id="characteristics">Characteristics</h2>
+
+  <ul>
+    <li><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+, Bun</li>
+    <li><strong>Scalability:</strong> Shared across every instance and region that uses the same database</li>
+    <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code> and bans, like the other built-in stores</li>
+    <li><strong>Latency:</strong> Every check is an HTTPS request to your Upstash region; put the database near where your code runs</li>
+  </ul>
+
+  <h2 id="testing-status">Testing Status</h2>
+
+  <p>
+    The store's tests run on Node.js, on Bun, and inside workerd (the Cloudflare Workers runtime, through Miniflare),
+    against serverless-redis-http in front of Redis 7. They have not been run against Upstash's hosted service,
+    on Deno or on Vercel Edge.
+  </p>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

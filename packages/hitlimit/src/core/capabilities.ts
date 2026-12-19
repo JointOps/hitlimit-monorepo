@@ -6,6 +6,8 @@ export interface StoreCapabilities {
   cost?: boolean
   /** The store has `peek(key)`. */
   peek?: boolean
+  /** The store has `hitBucket(key, capacity, refillPerMs, cost)` (token bucket). */
+  bucket?: boolean
 }
 
 /**
@@ -23,6 +25,10 @@ export function requireCapabilities(store: HitLimitStore, needs: StoreCapabiliti
   if (needs.peek && typeof store.peek !== 'function') {
     what.push('reading a key without consuming it')
     method.push('a peek(key) method (returns { count, resetAt } or null)')
+  }
+  if (needs.bucket && typeof store.hitBucket !== 'function') {
+    what.push('token buckets')
+    method.push('a hitBucket(key, capacity, refillPerMs, cost) method (returns { allowed, tokens, retryAfterMs })')
   }
   if (what.length === 0) return
   throw new ConfigError(

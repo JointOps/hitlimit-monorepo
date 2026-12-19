@@ -116,6 +116,16 @@ import Tabs from '../../../components/Tabs.astro';
     <pre><code>@<span class="fn">HitLimit</span>({"{"} limit: <span class="num">20</span>, shared: <span class="kw">true</span> {"}"})</code></pre>
   </div>
 
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>The default key is <code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> applies as usual. To let hitlimit read the client address itself, set <code>trustProxy</code> in the module options (or in a route's <code>@HitLimit()</code>): the number of proxies in front of your app, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+
+  <div class="code-block">
+    <pre><code>HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
+
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <p>Extract the rate limit key from the request:</p>
