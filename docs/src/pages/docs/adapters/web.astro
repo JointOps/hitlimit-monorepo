@@ -164,7 +164,7 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
 
   <h2 id="stores">Stores on Serverless and Edge Runtimes</h2>
 
-  <p>The default memory store keeps counts in the memory of one process or isolate. Where your platform runs several instances, or starts fresh ones, each has its own counts. The memory store also starts a timer (<code>setInterval</code>) when it is created to sweep expired entries. Cloudflare Workers restrict timers in global scope, so check that creating the limiter at module scope works there.</p>
+  <p>The default memory store keeps counts in the memory of one process or isolate. Where your platform runs several instances, or starts fresh ones, each has its own counts. The memory store sweeps expired entries on a timer (<code>setInterval</code>). If the runtime refuses a timer when the store is created, as Cloudflare Workers can at module scope, the store starts it on the first request instead. That fallback is covered by a test that simulates the refusal; it has not been run on Workers itself.</p>
 
   <p>The network stores (Redis, Postgres, MySQL, MongoDB and the Redis-compatible stores) use Node.js drivers such as <code>ioredis</code>, <code>pg</code>, <code>mysql2</code> and <code>mongodb</code>. Whether they run on your platform depends on its Node.js compatibility, which has not been tested. A <a href="/docs/stores/custom">custom store</a> can wrap the storage your platform provides.</p>
 

@@ -64,7 +64,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       return action.then(resolved => {
         if (resolved === 'deny') deny(res)
         else next()
-      })
+      }).catch(next)
     }
 
     // Writes headers and, when over the limit, the 429. Returns true when the request may continue.
@@ -103,6 +103,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
           return (result as Promise<StoreResult>)
             .then(resolved => apply(res, key, resolved))
             .then(allowed => { if (allowed) next() }, error => fail(error, req, res, next))
+            .catch(next)
         }
         ok = apply(res, key, result as StoreResult)
       } catch (error) {
@@ -125,7 +126,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       return Promise.resolve(key).then(
         resolved => withKey(req, res, next, resolved),
         error => fail(error, req, res, next)
-      )
+      ).catch(next)
     }
 
     if (!skipFn) return afterSkip
@@ -137,12 +138,14 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       return Promise.resolve(skipped).then(resolved => {
         if (resolved) { next(); return }
         return afterSkip(req, res, next)
-      })
+      }).catch(next)
     }
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
-  return async (req: Request, res: Response, next: NextFunction) => {
+  // Full path: tiers, ban or group — delegates to core checkLimit.
+  // Express 4 ignores a rejected promise, so a rejection (an async skip or
+  // onStoreError that fails) is handed to next() instead of hanging the request.
+  const full = async (req: Request, res: Response, next: NextFunction) => {
     if (hasSkip) {
       const shouldSkip = await config.skip!(req)
       if (shouldSkip) {
@@ -172,4 +175,5 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       next()
     }
   }
+  return (req: Request, res: Response, next: NextFunction) => full(req, res, next).catch(next)
 }

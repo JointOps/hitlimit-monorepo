@@ -35,11 +35,12 @@ export function hitlimit(
   options: BunHitLimitOptions,
   handler: FetchHandler
 ): (req: Request, server: BunServer) => Response | Promise<Response> {
-  // Closure-scoped server reference for default key resolution in checkLimit
-  let activeServer: BunServer
+  // Which server each in-flight request came from, for default key resolution in
+  // checkLimit (one limiter may be shared by several servers)
+  const servers = new WeakMap<Request, BunServer>()
 
   const defaultKey = (req: Request) => {
-    return activeServer?.requestIP(req)?.address || 'unknown'
+    return servers.get(req)?.requestIP(req)?.address || 'unknown'
   }
 
   // Deprecation warning for sqlitePath
@@ -171,7 +172,7 @@ export function hitlimit(
 
   // Full path: tiers, ban or group — delegates to core checkLimit
   return async (req: Request, server: BunServer) => {
-    activeServer = server
+    servers.set(req, server)
 
     if (hasSkip) {
       const shouldSkip = await config.skip!(req)
@@ -225,10 +226,10 @@ export interface HitLimiter {
 }
 
 export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
-  let activeServer: BunServer
+  const servers = new WeakMap<Request, BunServer>()
 
   const defaultKey = (req: Request) => {
-    return activeServer?.requestIP(req)?.address || 'unknown'
+    return servers.get(req)?.requestIP(req)?.address || 'unknown'
   }
 
   // Deprecation warning for sqlitePath
@@ -327,7 +328,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   // Full path: tiers, ban or group — delegates to core checkLimit
   return {
     async check(req: Request, server: BunServer): Promise<Response | null> {
-      activeServer = server
+      servers.set(req, server)
 
       if (config.skip) {
         const shouldSkip = await config.skip(req)

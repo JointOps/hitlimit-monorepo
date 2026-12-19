@@ -20,9 +20,23 @@ class MemoryStore implements HitLimitStore {
   private readonly bans: Map<string, BanEntry> = new Map()
   private readonly violations: Map<string, ViolationEntry> = new Map()
   private readonly _result: StoreResult = { count: 0, resetAt: 0 }
-  private readonly sweepInterval: ReturnType<typeof setInterval>
+  private sweepInterval: ReturnType<typeof setInterval> | undefined
 
   constructor() {
+    try {
+      this.startSweep()
+    } catch {
+      // Some runtimes (Cloudflare Workers) refuse timers outside a request.
+      // Start the sweep on the first hit instead, then get out of the way.
+      this.hit = (key, windowMs, limit) => {
+        delete (this as { hit?: unknown }).hit
+        try { this.startSweep() } catch { /* no sweep: entries are still replaced when they expire */ }
+        return this.hit(key, windowMs, limit)
+      }
+    }
+  }
+
+  private startSweep(): void {
     this.sweepInterval = setInterval(() => {
       const now = Date.now()
       for (const [key, entry] of this.hits) {

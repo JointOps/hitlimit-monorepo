@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Redis-family store options** (Redis, Valkey, DragonflyDB, KiviDB; Node.js and Bun) — `redisOptions` is passed to the ioredis constructor, and `client` uses an existing ioredis client, which the store does not close on `shutdown()`. ioredis auto-pipelining stays off by default; turn it on with `redisOptions: { enableAutoPipelining: true }`.
 
 ### Fixed
+- **Express adapter** — a rejected promise from an async `skip` or `onStoreError` is now passed to `next(err)`; on Express 4 it used to leave the request hanging
+- **`Bun.serve` adapter** — one limiter shared by several servers could read the client IP from the wrong server when `tiers`, `ban` or `group` were set
+- **Memory store** — no longer fails to construct on runtimes that refuse timers outside a request (e.g. Cloudflare Workers at module scope); the sweep timer starts on the first hit instead
 - **Valkey and Dragonfly stores** (`@joint-ops/hitlimit`) — could not be imported in Node (`ERR_MODULE_NOT_FOUND`) because of an extensionless relative import in the built ESM output
 - **`Bun.serve` adapter** — a handler that threw was treated as a store error and run a second time; handler errors now propagate and the handler runs once
 - **`Bun.serve` adapter** — a `response` formatter function produced an empty 429 body on the fast paths; plain-object responses now also include `limit`, `remaining` and `resetIn` like every other path
