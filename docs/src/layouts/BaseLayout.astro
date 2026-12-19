@@ -3,7 +3,7 @@ import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import SpeedInsights from '@vercel/speed-insights/astro';
-import { bench, formatOps, formatOpsPlus, speedup } from '../data/benchmarks';
+import { bench, pairing, vsText, verdictText, bundleText, topConcurrency, RUN_COMMAND } from '../data/benchmarks';
 
 interface Props {
   title?: string;
@@ -16,14 +16,51 @@ interface Props {
 const siteUrl = 'https://hitlimit.jointops.dev';
 
 const {
-  title = 'hitlimit - The Fastest Rate Limiter for Node.js, Bun, Express, Fastify, Hono & NestJS | express-rate-limit alternative',
-  description = 'Lightning-fast rate limiting middleware for Node.js, Bun, Express, Fastify, Hono, NestJS, and Elysia. A faster, lighter alternative to express-rate-limit, @fastify/rate-limit, hono-rate-limiter, and rate-limiter-flexible. Sub-millisecond performance, memory/SQLite/Redis/Postgres/MongoDB/MySQL stores, zero config.',
+  title = 'hitlimit - Fast Rate Limiter for Node.js, Bun, Express, Fastify, Hono & NestJS | express-rate-limit alternative',
+  description = 'Fast rate limiting middleware for Node.js, Bun, Express, Fastify, Hono, NestJS, and Elysia. A lighter alternative to express-rate-limit, @fastify/rate-limit, hono-rate-limiter, and rate-limiter-flexible, with open, reproducible benchmarks against each. Memory/SQLite/Redis/Postgres/MongoDB/MySQL stores, zero config.',
   keywords = 'rate limit, rate limiter, rate limiting, express rate limit, express-rate-limit, express-rate-limit alternative, fastify rate limit, fastify rate limiter, fastify plugin, @fastify/rate-limit, @fastify/rate-limit alternative, hono rate limit, hono rate limiter, hono middleware, hono-rate-limiter, hono-rate-limiter alternative, rate-limiter-flexible, rate-limiter-flexible alternative, express middleware, nestjs rate limit, nestjs throttler, @nestjs/throttler, bun rate limit, bun rate limiter, elysia rate limit, elysia plugin, nodejs rate limiter, node rate limit, api rate limiting, throttle requests, request throttling, ddos protection, brute force protection, login protection, redis rate limit, sqlite rate limit, postgres rate limit, postgres rate limiter, mongodb rate limit, mongodb rate limiter, mysql rate limit, mysql rate limiter, api throttling, request limiting, npm rate limit, fixed window, api security, request limiter, valkey rate limit, valkey rate limiter, dragonflydb rate limit, dragonfly rate limiter, kividb rate limit, kividb rate limiter, redis alternative rate limit',
   canonical = `${siteUrl}${Astro.url.pathname}`,
   ogType = 'website'
 } = Astro.props;
 
 const ogImage = `${siteUrl}/og-image.png`;
+
+// FAQ answers built from the generated benchmark data (src/data/benchmarks.json).
+// A figure that was not measured in the current run is left out, never filled in.
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const rlfMemory = pairing('node', 'store', 'memory', 'rate-limiter-flexible');
+const rlfRedis = pairing('node', 'store', 'redis', 'rate-limiter-flexible');
+const rlfRedisInFlight = topConcurrency ? pairing('node', 'store', 'redis', 'rate-limiter-flexible', 'multi10k', topConcurrency) : undefined;
+const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
+const nodeBundle = bundleText('node');
+const bunBundle = bundleText('bun');
+const benchCaveat = `Measured ${bench.date} on a ${bench.environment.machine}. Results vary with hardware, runtime versions and workload, so run the benchmarks yourself (${RUN_COMMAND}) and trust your own numbers: ${siteUrl}/docs/benchmarks`;
+
+const faqWhatIs = [
+  'hitlimit is an open-source rate limiting library for Node.js and Bun created by JointOps.',
+  express ? `In our Express benchmark (memory store, 10,000 unique IPs) it handled ${vsText(express)} checks per second against express-rate-limit.` : '',
+  `It has no third-party runtime dependencies${nodeBundle ? `; the Node.js package entry file is ${nodeBundle}${bunBundle ? ` and the Bun one ${bunBundle}` : ''}` : ''}.`,
+  'It supports Express, Fastify, Hono, NestJS, Bun.serve, and Elysia frameworks with 9 storage backends: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, and MySQL.',
+  express ? benchCaveat : '',
+].filter(Boolean).join(' ');
+
+const faqVsExpress = express
+  ? `In our benchmarks on the memory store, ${express.verdict === 'ahead' ? 'yes' : express.verdict === 'tie' ? 'they are within noise of each other' : 'no'}: through Express with 10,000 unique IPs, hitlimit ran ${vsText(express)} operations per second against express-rate-limit (${verdictText(express)}). Neither has third-party runtime dependencies. ${benchCaveat}`
+  : `See the benchmarks page for the current head-to-head results: ${siteUrl}/docs/benchmarks`;
+
+const faqVsRlf = [
+  rlfMemory ? `In the memory store benchmark (store only, 10,000 unique IPs) hitlimit ran ${vsText(rlfMemory)} ops/sec against rate-limiter-flexible (${verdictText(rlfMemory)}).` : '',
+  rlfRedis ? `On Redis, one call at a time, both are bound by the network round-trip (${vsText(rlfRedis)}, ${verdictText(rlfRedis)})${rlfRedisInFlight ? `; with ${topConcurrency} calls in flight hitlimit ran ${vsText(rlfRedisInFlight)} (${verdictText(rlfRedisInFlight)})` : ''}.` : '',
+  'rate-limiter-flexible has more storage backends (14 vs 9) and weighted requests. hitlimit offers simpler configuration, built-in SaaS tier support, 8 adapters across 7 frameworks, and human-readable time windows.',
+  rlfMemory || rlfRedis ? benchCaveat : '',
+].filter(Boolean).join(' ');
+
+const faqBun = [
+  'Yes, hitlimit has a dedicated Bun package (@joint-ops/hitlimit-bun) built for the Bun runtime. It works with Bun.serve(), Elysia, and Hono frameworks.',
+  elysia ? `In our Elysia benchmark (memory store, 10,000 unique IPs) it ran ${vsText(elysia)} ops/sec against elysia-rate-limit.` : '',
+  'It includes native bun:sqlite integration and supports all 9 storage backends.',
+  elysia ? benchCaveat : '',
+].filter(Boolean).join(' ');
 ---
 
 <!DOCTYPE html>
@@ -59,7 +96,7 @@ const ogImage = `${siteUrl}/og-image.png`;
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="3344" />
     <meta property="og:image:height" content="1924" />
-    <meta property="og:image:alt" content="hitlimit - The fastest rate limiting library for Node.js and Bun" />
+    <meta property="og:image:alt" content="hitlimit - Fast rate limiting for Node.js and Bun" />
     <meta property="og:site_name" content="hitlimit" />
     <meta property="og:locale" content="en_US" />
 
@@ -69,7 +106,7 @@ const ogImage = `${siteUrl}/og-image.png`;
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
-    <meta name="twitter:image:alt" content="hitlimit - The fastest rate limiting library for Node.js and Bun" />
+    <meta name="twitter:image:alt" content="hitlimit - Fast rate limiting for Node.js and Bun" />
 
     <!-- JSON-LD Structured Data -->
     <script type="application/ld+json" set:html={JSON.stringify({
@@ -84,11 +121,6 @@ const ogImage = `${siteUrl}/og-image.png`;
         "@type": "Offer",
         "price": "0",
         "priceCurrency": "USD"
-      },
-      "aggregateRating": {
-        "@type": "AggregateRating",
-        "ratingValue": "5",
-        "ratingCount": "1"
       },
       "author": {
         "@type": "Organization",
@@ -123,7 +155,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "What is hitlimit?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": `hitlimit is an open-source rate limiting library for Node.js and Bun created by JointOps. It provides sub-millisecond performance with ${formatOps(bench.node.memory.singleIp.opsPerSec)} ops/sec (Node.js) and ${formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec (Bun), over 4x faster than express-rate-limit. It has a ${bench.bundleSize.node.core} bundle (Node.js) or ${bench.bundleSize.bun.core} (Bun) with no third-party runtime dependencies. It supports Express, Fastify, Hono, NestJS, Bun.serve, and Elysia frameworks with 9 storage backends: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, and MySQL.`
+            "text": faqWhatIs
           }
         },
         {
@@ -131,7 +163,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "Is hitlimit faster than express-rate-limit?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": `Yes, hitlimit is over 4x faster than express-rate-limit in high-traffic benchmarks. It achieves ${formatOps(bench.node.memory.multi10k.opsPerSec)} operations per second compared to ${formatOps(bench.competitors.expressRateLimit.memory.multi10k.opsPerSec)} for express-rate-limit (10K unique IPs, memory store, Node.js). Neither has third-party runtime dependencies.`
+            "text": faqVsExpress
           }
         },
         {
@@ -155,7 +187,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "Can I use hitlimit with Express?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes, hitlimit works as Express middleware. Install @joint-ops/hitlimit, then use app.use(hitlimit({ limit: 100, window: '1m' })). It is an alternative to express-rate-limit with a similar one-line setup and better performance."
+            "text": "Yes, hitlimit works as Express middleware. Install @joint-ops/hitlimit, then use app.use(hitlimit({ limit: 100, window: '1m' })). It is an alternative to express-rate-limit with a similar one-line setup; see the benchmarks page for how the two compare."
           }
         },
         {
@@ -171,7 +203,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "What is the difference between hitlimit and rate-limiter-flexible?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": `hitlimit is faster in memory benchmarks (${formatOps(bench.node.memory.multi10k.opsPerSec)} ops/sec vs ${formatOps(bench.competitors.rateLimiterFlexible.memory.multi10k.opsPerSec)} at 10K IPs). hitlimit also wins in Redis and Postgres benchmarks. rate-limiter-flexible has more storage backends (14 vs 9) and weighted requests. hitlimit offers simpler configuration, built-in SaaS tier support, 8 adapters across 7 frameworks, and human-readable time windows.`
+            "text": faqVsRlf
           }
         },
         {
@@ -179,7 +211,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "Does hitlimit work with Bun?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": `Yes, hitlimit has a dedicated Bun package (@joint-ops/hitlimit-bun) optimized for Bun runtime. It works with Bun.serve(), Elysia, and Hono frameworks, achieving ${formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec peak performance. It includes native bun:sqlite integration and supports all 9 storage backends.`
+            "text": faqBun
           }
         },
         {
@@ -195,7 +227,7 @@ const ogImage = `${siteUrl}/og-image.png`;
           "name": "Does hitlimit support DragonflyDB?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes, hitlimit has a dedicated DragonflyDB store for high-throughput distributed rate limiting. DragonflyDB is a multi-threaded Redis-compatible in-memory store. Import dragonflyStore from '@joint-ops/hitlimit/stores/dragonfly' — it uses the same ioredis client and benefits from DragonflyDB's parallel Lua script execution across different keys."
+            "text": "Yes, hitlimit has a dedicated DragonflyDB store for distributed rate limiting. DragonflyDB is a multi-threaded Redis-compatible in-memory store. Import dragonflyStore from '@joint-ops/hitlimit/stores/dragonfly' — it uses the same ioredis client and benefits from DragonflyDB's parallel Lua script execution across different keys."
           }
         },
         {
@@ -312,7 +344,7 @@ const ogImage = `${siteUrl}/og-image.png`;
       "name": "hitlimit",
       "alternateName": ["hitlimit rate limiter", "joint-ops hitlimit", "@joint-ops/hitlimit"],
       "url": siteUrl,
-      "description": "The fastest rate limiting library for Node.js and Bun",
+      "description": "Fast, framework-agnostic rate limiting for Node.js and Bun",
       "publisher": {
         "@type": "Organization",
         "name": "JointOps",

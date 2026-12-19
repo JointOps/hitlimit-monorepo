@@ -7,12 +7,15 @@ import CodeComparison from '../components/CodeComparison.astro';
 import Features from '../components/Features.astro';
 import ComparisonTable from '../components/ComparisonTable.astro';
 import UseCases from '../components/UseCases.astro';
-import { bench, formatOps, speedup } from '../data/benchmarks';
+import { pairing, vsText } from '../data/benchmarks';
+
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const benchLine = express ? ` ${vsText(express)} ops/sec against express-rate-limit through Express in our open benchmarks (memory store, 10K unique IPs).` : '';
 ---
 
 <BaseLayout
-  title="hitlimit - Fastest Rate Limiter for Node.js & Bun | Express, Fastify, Hono, NestJS | express-rate-limit Alternative"
-  description={`High-performance rate limiting middleware for Express, Fastify, Hono, NestJS, Bun & Elysia. ${speedup(bench.node.memory.multi10k.opsPerSec, bench.competitors.expressRateLimit.memory.multi10k.opsPerSec)} faster than express-rate-limit at scale (${formatOps(bench.node.memory.multi10k.opsPerSec)} vs ${formatOps(bench.competitors.expressRateLimit.memory.multi10k.opsPerSec)} ops/sec). Zero dependencies, tiered limits, Redis/SQLite/Postgres/MongoDB/MySQL stores, zero config. The modern alternative to express-rate-limit, @fastify/rate-limit, hono-rate-limiter, and rate-limiter-flexible.`}
+  title="hitlimit - Fast Rate Limiter for Node.js & Bun | Express, Fastify, Hono, NestJS | express-rate-limit Alternative"
+  description={`Fast rate limiting middleware for Express, Fastify, Hono, NestJS, Bun & Elysia.${benchLine} No third-party runtime dependencies, tiered limits, Redis/SQLite/Postgres/MongoDB/MySQL stores, zero config. The modern alternative to express-rate-limit, @fastify/rate-limit, hono-rate-limiter, and rate-limiter-flexible.`}
   keywords="rate limit, rate limiter, express-rate-limit alternative, @fastify/rate-limit alternative, hono-rate-limiter alternative, fastify rate limit, fastify rate limiter, fastify plugin, hono rate limit, hono rate limiter, hono middleware, rate-limiter-flexible alternative, nodejs rate limit, bun rate limit, express rate limit, nestjs throttler, elysia rate limit, api rate limiting, ddos protection, brute force protection, postgres rate limit, redis rate limiter, mongodb rate limiter, mysql rate limiter"
 >
   <Hero />

@@ -3,7 +3,7 @@
 > Rate limiting built for Bun. Not ported — built.
 
 <!-- BENCH:BUN_HERO -->
-**7.73M ops/sec** at single IP. **5.57M at 10K unique IPs**. Native bun:sqlite. Atomic Lua. Postgres via Bun SQL. Zero dependencies.
+**515K ops/sec on Elysia** (memory store, 10K unique IPs), against 242K for elysia-rate-limit in the same benchmark. Native bun:sqlite. Atomic Lua. Postgres via Bun SQL. No third-party runtime dependencies. <sub>Measured 2026-12-19 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
 <!-- /BENCH:BUN_HERO -->
 
 ```bash
@@ -79,14 +79,36 @@ One line to swap. Your rate limiting logic stays exactly the same.
 ```
 
 <!-- BENCH:BUN_STORE_TABLE -->
-| Store | Ops/sec | Latency | When to use |
-|-------|---------|---------|-------------|
-| Memory | 5,574,103 | 179ns | Single server, maximum speed |
-| bun:sqlite | 372,247 | 2.7μs | Single server, need persistence |
-| MongoDB | 2,132 | 469μs | Multi-server / NoSQL infrastructure |
+| Store | 1 call at a time | 64 calls in flight | When to use |
+|-------|------------------|------------------|-------------|
+| Memory | ~11M | n/a (in-process) | Single server, no persistence needed |
+| bun:sqlite | 601K | n/a (in-process) | Single server, need persistence |
+| Redis | ~11K | ~140K | Multi-server / distributed |
+| Valkey | 12.5K | 160K | Multi-server / Redis-compatible, open source |
+| DragonflyDB | not re-measured for v1.5.0 | | Multi-server / Redis-compatible, multi-threaded |
+| KiviDB | not measured yet | | Multi-server / Redis-compatible |
+| Postgres | not measured in this run | | Multi-server / already using Postgres |
+| MongoDB | not re-measured for v1.5.0 | | Multi-server / NoSQL infrastructure |
+| MySQL | not measured yet | | Multi-server / existing MySQL |
+
+Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
 <!-- /BENCH:BUN_STORE_TABLE -->
 
-> Redis, Valkey, DragonflyDB, Postgres, and MySQL are network-bound. Full numbers at [hitlimit.jointops.dev/docs/benchmarks](https://hitlimit.jointops.dev/docs/benchmarks).
+Head to head on the memory store:
+
+<!-- BENCH:BUN_COMPETITOR_TABLE -->
+| Framework | hitlimit | Competitor | Result |
+|-----------|----------|------------|--------|
+| Store only | ~11M | rate-limiter-flexible: ~1.9M | hitlimit 5.7x |
+| Elysia | 515K | elysia-rate-limit: 242K | hitlimit 2.1x |
+| Hono | 403K | hono-rate-limiter: 356K | hitlimit 1.1x |
+
+Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
+<!-- /BENCH:BUN_COMPETITOR_TABLE -->
+
+<!-- BENCH:NOTE -->
+> **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+<!-- /BENCH:NOTE -->
 
 ### Memory — default, zero config, no driver needed
 

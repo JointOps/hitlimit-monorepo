@@ -5,9 +5,9 @@
 [![GitHub](https://img.shields.io/github/license/JointOps/hitlimit-monorepo)](https://github.com/JointOps/hitlimit-monorepo)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Ready-blue.svg)](https://www.typescriptlang.org/)
 
-> The fastest rate limiter for Node.js & Bun | express-rate-limit alternative
+> Fast rate limiting for Node.js & Bun | express-rate-limit alternative
 
-High-performance, framework-agnostic rate limiting for Node.js and Bun. A faster, lighter alternative to express-rate-limit and rate-limiter-flexible.
+High-performance, framework-agnostic rate limiting for Node.js and Bun. A lighter alternative to express-rate-limit and rate-limiter-flexible, with open benchmarks against both.
 
 **[Documentation](https://hitlimit.jointops.dev)** | **[GitHub](https://github.com/JointOps/hitlimit-monorepo)** | **[Discussions](https://github.com/JointOps/hitlimit-monorepo/discussions)**
 
@@ -83,13 +83,22 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 
 ## Why hitlimit
 
-- **4M+ ops/sec** on Node.js, **5.5M+ on Bun** — memory store, 10K unique IPs
+<!-- BENCH:ROOT_SUMMARY -->
+- **~5.3M vs ~870K ops/sec** against express-rate-limit through Express (memory store, 10K unique IPs), about 6.1x the throughput
+- **515K vs 242K ops/sec** against elysia-rate-limit on Elysia (Bun, memory store, 10K unique IPs), about 2.1x the throughput
+- **Redis:** 134K vs 75.2K ops/sec against rate-limiter-flexible with 64 calls in flight, about 1.8x the throughput (one call at a time, both are bound by the network round-trip)
+- Every framework, store and competitor, including where hitlimit ties or trails: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks)
+<!-- /BENCH:ROOT_SUMMARY -->
 - **9 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL
 - **No third-party runtime dependencies** — one internal package (`@joint-ops/hitlimit-types`); store drivers are optional peer dependencies
 - **Tiered limits** — Free, Pro, Enterprise in one config
 - **Auto-ban** — Block repeat offenders without custom code
 - **Every framework** — Express, Fastify, Hono, NestJS, Bun.serve, Elysia
 - **TypeScript-first** — Full type safety across both packages
+
+<!-- BENCH:NOTE -->
+> **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+<!-- /BENCH:NOTE -->
 
 ## 9 Storage Backends
 

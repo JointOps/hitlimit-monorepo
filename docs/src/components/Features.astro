@@ -1,14 +1,21 @@
 ---
-import { bench, formatOps } from '../data/benchmarks';
+import BenchmarkNote from './BenchmarkNote.astro';
+import { pairing, vsText, bundleText } from '../data/benchmarks';
 
-const nodeOps = formatOps(bench.node.memory.singleIp.opsPerSec);
-const bunOps = formatOps(bench.bun.memory.singleIp.opsPerSec);
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
+const nodeBundle = bundleText('node');
+
+const benchFigures = [
+  express && `${vsText(express)} ops/sec against express-rate-limit through Express.`,
+  elysia && `${vsText(elysia)} against elysia-rate-limit on Elysia.`,
+].filter(Boolean).join(' ');
 
 const features = [
   {
     icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
     title: 'Benchmarked, Not Claimed',
-    description: `${nodeOps} ops/sec on Node.js. ${bunOps} ops/sec on Bun. Single-core, reproducible benchmarks you can run yourself.`,
+    description: `${benchFigures ? `${benchFigures} ` : ''}Every framework, store and competitor, measured with open benchmarks you can run yourself.`,
     color: 'cyan',
   },
   {
@@ -20,7 +27,7 @@ const features = [
   {
     icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/></svg>`,
     title: 'Ships Nothing Extra',
-    description: `${bench.bundleSize.node.core} core bundle. No third-party runtime dependencies. Tree-shakeable — you only pay for what you import.`,
+    description: `${nodeBundle ? `Entry file ${nodeBundle}. ` : ''}No third-party runtime dependencies. Tree-shakeable — you only pay for what you import.`,
     color: 'cyan',
   },
   {
@@ -52,7 +59,7 @@ const features = [
         Why teams <span class="gradient-text">switch to hitlimit</span>
       </h2>
       <p class="text-lg text-[var(--color-text-secondary)] max-w-2xl mx-auto">
-        Less code, faster throughput, and every store from memory to Postgres. Here's what you get out of the box.
+        Less code, measured throughput, and every store from memory to Postgres. Here's what you get out of the box.
       </p>
     </div>
 
@@ -79,6 +86,11 @@ const features = [
         </div>
       ))}
     </div>
+    {benchFigures && (
+      <div class="max-w-3xl mx-auto mt-8 text-center">
+        <BenchmarkNote variant="compact" />
+      </div>
+    )}
   </div>
 </section>
 

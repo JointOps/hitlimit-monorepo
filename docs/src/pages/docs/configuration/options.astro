@@ -1,7 +1,19 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps } from '../../../data/benchmarks';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
+import { storeResult, storeInfo, formatOpsMeasured, notMeasuredText, topConcurrency, type Runtime } from '../../../data/benchmarks';
+
+/** Store-only throughput at 10K unique IPs from the generated data, or why there is none */
+function throughput(runtime: Runtime, store: string): string {
+  const m = storeResult(runtime, store);
+  if (!m) return notMeasuredText(store, runtime);
+  const c = topConcurrency ? m.concurrent?.[String(topConcurrency)] : undefined;
+  if (storeInfo(store)?.network) {
+    return `${formatOpsMeasured(m)} ops/s one at a time${c ? `, ${formatOpsMeasured(c)} with ${topConcurrency} in flight` : ''}`;
+  }
+  return `${formatOpsMeasured(m)} ops/s`;
+}
 ---
 
 <DocsLayout
@@ -99,23 +111,23 @@ import { bench, formatOps } from '../../../data/benchmarks';
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit supports nine storage backends. Memory is the default and fastest option:</p>
+  <p>hitlimit supports nine storage backends. Memory is the default and the fastest of them:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Best For</th><th>Throughput</th></tr>
+        <tr><th>Store</th><th>Best For</th><th>Throughput (store only, 10K IPs)</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{formatOps(bench.node.memory.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts</td><td>{formatOps(bench.node.sqlite.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>Network-bound</td></tr>
-        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>Network-bound</td></tr>
-        <tr><td><code>dragonflyStore()</code></td><td>High-throughput distributed</td><td>Network-bound</td></tr>
-        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>Network-bound</td></tr>
-        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres</td><td>Network-bound</td></tr>
-        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>Network-bound</td></tr>
-        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>Network-bound</td></tr>
+        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{throughput('node', 'memory')}</td></tr>
+        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts</td><td>{throughput('node', 'sqlite')}</td></tr>
+        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>{throughput('node', 'redis')}</td></tr>
+        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>{throughput('node', 'valkey')}</td></tr>
+        <tr><td><code>dragonflyStore()</code></td><td>Distributed, multi-threaded Redis-compatible</td><td>{throughput('node', 'dragonfly')}</td></tr>
+        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>{throughput('node', 'kividb')}</td></tr>
+        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres</td><td>{throughput('node', 'postgres')}</td></tr>
+        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>{throughput('node', 'mongodb')}</td></tr>
+        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>{throughput('node', 'mysql')}</td></tr>
       </tbody>
     </table>
   </div>
@@ -123,21 +135,23 @@ import { bench, formatOps } from '../../../data/benchmarks';
   <div data-runtime-content="bun">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Best For</th><th>Throughput</th></tr>
+        <tr><th>Store</th><th>Best For</th><th>Throughput (store only, 10K IPs)</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{formatOps(bench.bun.memory.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts (bun:sqlite)</td><td>{formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>Network-bound</td></tr>
-        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>Network-bound</td></tr>
-        <tr><td><code>dragonflyStore()</code></td><td>High-throughput distributed</td><td>Network-bound</td></tr>
-        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>Network-bound</td></tr>
-        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres (Bun native)</td><td>Network-bound</td></tr>
-        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>Network-bound</td></tr>
-        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>Network-bound</td></tr>
+        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{throughput('bun', 'memory')}</td></tr>
+        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts (bun:sqlite)</td><td>{throughput('bun', 'sqlite')}</td></tr>
+        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>{throughput('bun', 'redis')}</td></tr>
+        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>{throughput('bun', 'valkey')}</td></tr>
+        <tr><td><code>dragonflyStore()</code></td><td>Distributed, multi-threaded Redis-compatible</td><td>{throughput('bun', 'dragonfly')}</td></tr>
+        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>{throughput('bun', 'kividb')}</td></tr>
+        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres (Bun native)</td><td>{throughput('bun', 'postgres')}</td></tr>
+        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>{throughput('bun', 'mongodb')}</td></tr>
+        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>{throughput('bun', 'mysql')}</td></tr>
       </tbody>
     </table>
   </div>
+
+  <BenchmarkNote variant="compact" />
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cmt">// Memory (default) — no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cmt">// SQLite — persistent storage</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cmt">// Redis — distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})'

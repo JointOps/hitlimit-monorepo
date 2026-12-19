@@ -285,4 +285,50 @@ describe('RedisStore Lua Scripts', () => {
       expect(overLimit.length).toBe(9)
     })
   })
+  describe('connection options', () => {
+    it('uses an existing ioredis client and leaves it open on shutdown', async () => {
+      if (!isRedisAvailable) return
+      const { default: Redis } = await import('ioredis')
+      const client = new Redis(REDIS_URL)
+      const shared = redisStore({ client, keyPrefix: `hitlimit:test:client:${Date.now()}:` })
+
+      expect((await shared.hit('a', 60000, 10)).count).toBe(1)
+      expect((await shared.hit('a', 60000, 10)).count).toBe(2)
+      await shared.reset('a')
+      await shared.shutdown?.()
+
+      // still usable after the store shut down
+      expect(await client.ping()).toBe('PONG')
+      await client.quit()
+    })
+
+    it('passes redisOptions to the connection it creates', async () => {
+      if (!isRedisAvailable) return
+      const custom = redisStore({
+        url: REDIS_URL,
+        keyPrefix: `hitlimit:test:opts:${Date.now()}:`,
+        redisOptions: { enableAutoPipelining: false, connectionName: 'hitlimit-test' }
+      })
+      expect((await custom.hit('a', 60000, 10)).count).toBe(1)
+      const redis = (custom as any).redis
+      expect(redis.options.enableAutoPipelining).toBe(false)
+      expect(redis.options.connectionName).toBe('hitlimit-test')
+      await custom.reset('a')
+      await custom.shutdown?.()
+    })
+
+    it('keeps counts exact with auto-pipelining turned on through redisOptions', async () => {
+      if (!isRedisAvailable) return
+      const piped = redisStore({
+        url: REDIS_URL,
+        keyPrefix: `hitlimit:test:piped:${Date.now()}:`,
+        redisOptions: { enableAutoPipelining: true }
+      })
+      const results = await Promise.all(Array.from({ length: 200 }, () => piped.hit('pipelined', 60000, 1000)))
+      const counts = results.map(r => r.count).sort((a, b) => a - b)
+      expect(counts).toEqual(Array.from({ length: 200 }, (_, i) => i + 1))
+      await piped.reset('pipelined')
+      await piped.shutdown?.()
+    })
+  })
 })

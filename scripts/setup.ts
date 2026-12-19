@@ -59,7 +59,7 @@ ${c.cyan}${c.bold}
   ╠═╣║ ║ ║  ║║║║║ ║
   ╩ ╩╩ ╩ ╩═╝╩╩ ╩╩ ╩
 ${c.reset}
-  ${c.dim}The fastest way to say no${c.reset}
+  ${c.dim}Say no, fast.${c.reset}
   ${c.dim}Development Environment Setup${c.reset}
 `)
 }

@@ -12,7 +12,7 @@ export interface BunHitLimitOptions extends HitLimitOptions<Request> {
   /**
    * @deprecated Use `store: sqliteStore({ path })` instead.
    *
-   * Starting with v1.1.0, the default store is Memory for 15.7x better performance.
+   * Starting with v1.1.0, the default store is Memory, which is faster than SQLite (see the benchmarks page for current numbers).
    * If you need SQLite persistence:
    *
    * ```typescript

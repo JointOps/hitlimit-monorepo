@@ -1,17 +1,19 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
   title="DragonflyDB Rate Limiting Store - hitlimit | High-Performance Redis Alternative Rate Limiter"
-  description="DragonflyDB store for hitlimit distributed rate limiting. Drop-in Redis replacement with 25x higher throughput. ioredis compatible, parallel Lua execution, and multi-threaded architecture. The fastest distributed store for rate limiting."
+  description="DragonflyDB store for hitlimit distributed rate limiting. Drop-in Redis replacement: ioredis compatible, parallel Lua execution, and multi-threaded architecture."
   keywords="dragonflydb rate limit, dragonfly rate limiter, dragonflydb distributed rate limiting, dragonfly throttle, redis alternative rate limit, high throughput rate limiter, dragonflydb ioredis, dragonfly lua scripts, multi-threaded redis rate limit, bun dragonfly rate limit, dragonflydb api protection, fast distributed rate limiter"
 >
   <h1>DragonflyDB Store</h1>
 
   <p>
-    The DragonflyDB store enables high-throughput distributed rate limiting using <strong>DragonflyDB</strong> — a
+    The DragonflyDB store enables distributed rate limiting using <strong>DragonflyDB</strong> — a
     modern, multi-threaded, Redis-compatible in-memory store. It's a drop-in replacement for the Redis store,
     using the same <code>ioredis</code> client and atomic Lua scripts.
   </p>
@@ -19,7 +21,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="what-is-dragonfly">What is DragonflyDB?</h2>
 
   <p>
-    DragonflyDB is a C++ rewrite of Redis claiming 25x throughput improvement. It uses a multi-threaded,
+    DragonflyDB is a C++ rewrite of Redis whose authors report much higher throughput than Redis on multi-core machines (we have not verified that). It uses a multi-threaded,
     shared-nothing architecture that scales vertically across all available CPU cores. Licensed under
     BSL 1.1 (converts to Apache 2.0 in 2029). It maintains full wire compatibility with Redis — same
     protocol, same commands, same Lua scripting.
@@ -82,12 +84,13 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <ul>
     <li><strong>Architecture:</strong> Multi-threaded, shared-nothing design scaling across all CPU cores</li>
-    <li><strong>Speed:</strong> Same as Redis store for rate limiting (network-bound)</li>
+    <li><strong>Speed:</strong> <StoreSpeed store="dragonfly" /></li>
     <li><strong>License:</strong> BSL 1.1 (converts to Apache 2.0 in 2029)</li>
     <li><strong>Persistence:</strong> Configurable via DragonflyDB persistence settings</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> Lua scripts ensure race-condition-free increments with parallel execution across keys</li>
   </ul>
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 

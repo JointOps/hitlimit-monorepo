@@ -1,12 +1,9 @@
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 import { RedisStore } from './redis.js'
+import type { RedisStoreOptions } from './redis.js'
 
-export interface KiviDBStoreOptions {
-  /** KiviDB connection URL. Default: 'redis://localhost:6379' (KiviDB itself listens on 6380 by default) */
-  url?: string
-  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
-  keyPrefix?: string
-}
+/** Same options as the Redis store: `url`, `keyPrefix`, `redisOptions`, `client`. */
+export type KiviDBStoreOptions = RedisStoreOptions
 
 /**
  * KiviDB store. KiviDB speaks the Redis protocol, so this reuses the Redis store.

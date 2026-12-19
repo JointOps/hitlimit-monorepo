@@ -1,16 +1,20 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
+import BenchmarkNote from '../../components/BenchmarkNote.astro';
+import { pairing, vsText } from '../../data/benchmarks';
+
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
 ---
 
-<DocsLayout title="Documentation - hitlimit" description="Get started with hitlimit — the fastest rate limiter for Node.js and Bun.">
+<DocsLayout title="Documentation - hitlimit" description="Get started with hitlimit — fast, framework-agnostic rate limiting for Node.js and Bun.">
   <div class="max-w-4xl mx-auto">
     <!-- Welcome -->
     <h1 class="text-4xl font-bold tracking-tight mb-4">
       Welcome to <span class="gradient-text">hitlimit</span>
     </h1>
     <p class="text-lg text-[var(--color-text-secondary)] mb-12">
-      The fastest rate limiting library for JavaScript. One API that works everywhere.
+      Fast rate limiting for JavaScript. One API that works everywhere.
     </p>
 
     <!-- Runtime Picker -->
@@ -35,7 +39,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
           </div>
         </div>
         <p class="text-sm text-[var(--color-text-secondary)] mb-4">
-          Express, Fastify, Hono, NestJS, and raw Node.js HTTP. {formatOpsPlus(bench.node.memory.singleIp.opsPerSec)} ops/sec.
+          Express, Fastify, Hono, NestJS, and raw Node.js HTTP.{express && <> {vsText(express)} ops/sec against express-rate-limit through Express (memory store).</>}
         </p>
         <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--color-bg-elevated)] font-mono text-xs text-[var(--color-text-muted)] mb-4">
           <span>$</span> npm i @joint-ops/hitlimit
@@ -66,7 +70,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
           </div>
         </div>
         <p class="text-sm text-[var(--color-text-secondary)] mb-4">
-          Bun.serve, Elysia, and Hono on Bun. {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec (memory store). Native bun:sqlite store included.
+          Bun.serve, Elysia, and Hono on Bun.{elysia && <> {vsText(elysia)} ops/sec against elysia-rate-limit on Elysia (memory store).</>} Native bun:sqlite store included.
         </p>
         <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--color-bg-elevated)] font-mono text-xs text-[var(--color-text-muted)] mb-4">
           <span>$</span> bun add @joint-ops/hitlimit-bun
@@ -83,11 +87,16 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
     <p class="text-sm text-[var(--color-text-muted)] text-center mb-12">
       Not sure? Both share the same options; the entry points differ per runtime. Start with your runtime and switch anytime.
     </p>
+    {(express || elysia) && (
+      <div class="-mt-8 mb-12 text-center">
+        <BenchmarkNote variant="compact" />
+      </div>
+    )}
 
     <!-- What is hitlimit -->
     <h2 class="text-2xl font-semibold mb-4">What is hitlimit?</h2>
     <p class="text-[var(--color-text-secondary)] mb-6">
-      hitlimit is a high-performance rate limiting library for JavaScript. It provides sub-millisecond
+      hitlimit is a high-performance rate limiting library for JavaScript. It provides
       request throttling with built-in support for tiered limits, multiple storage backends (Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL),
       and 8 framework adapters across Node.js and Bun.
     </p>
@@ -96,7 +105,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
     <ul class="space-y-2 text-[var(--color-text-secondary)] mb-8">
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">Blazing fast</strong> — {formatOps(bench.node.memory.singleIp.opsPerSec)} ops/sec (Node.js) to {formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec (Bun)</span>
+        <span><strong class="text-white">Built for speed</strong> — synchronous fast path for in-process stores, measured against each framework's own limiter on the <a href="/docs/benchmarks" class="text-[var(--color-accent)] hover:underline">benchmarks page</a></span>
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>

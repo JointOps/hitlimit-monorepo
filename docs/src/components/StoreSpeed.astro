@@ -1,0 +1,54 @@
+---
+/**
+ * Inline, data-driven "Speed" text for a store page, e.g.
+ *   <li><strong>Speed:</strong> <StoreSpeed store="redis" /></li>
+ * Pair it with <BenchmarkNote variant="compact" /> on the page.
+ * Every figure comes from src/data/benchmarks.json; a store without results
+ * says so instead of showing a number.
+ */
+import {
+  bench,
+  storeResult,
+  storeInfo,
+  formatOpsMeasured,
+  formatLatency,
+  notMeasuredText,
+  topConcurrency,
+  BENCH_PAGE,
+  type Runtime,
+} from '../data/benchmarks';
+
+interface Props {
+  store: string;
+  /** Limit to one runtime (default: both, where measured) */
+  runtime?: Runtime;
+}
+
+const { store, runtime } = Astro.props;
+const info = storeInfo(store);
+const runtimes: Runtime[] = runtime ? [runtime] : ['node', 'bun'];
+const label = (r: Runtime) => (r === 'node' ? 'Node.js' : 'Bun');
+
+const parts = runtimes
+  .map((r) => {
+    const m = storeResult(r, store);
+    if (!m) return undefined;
+    const c = topConcurrency ? m.concurrent?.[String(topConcurrency)] : undefined;
+    if (!info?.network) return `${formatOpsMeasured(m)} ops/sec on ${label(r)}`;
+    return `${formatOpsMeasured(m)} ops/sec one call at a time (p50 round-trip ${formatLatency(m.latencyP50Ns)})${c ? ` and ${formatOpsMeasured(c)} with ${topConcurrency} calls in flight` : ''} on ${label(r)}`;
+  })
+  .filter(Boolean);
+
+const missing = runtimes.filter((r) => !storeResult(r, store));
+---
+
+{info?.network && <>Network-bound: throughput depends on the round-trip to the server. </>}
+{parts.length > 0 ? (
+  <>
+    Store only, {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs{info?.network ? ', server on the same machine' : ''}: {parts.join('; ')}.
+    {missing.length > 0 && <> {missing.map(label).join(' and ')}: {notMeasuredText(store, missing[0]).toLowerCase()}.</>}
+  </>
+) : (
+  <>Benchmark results: {notMeasuredText(store, runtimes[0]).toLowerCase()}.</>
+)}
+{' '}<a href={BENCH_PAGE}>Benchmarks</a>

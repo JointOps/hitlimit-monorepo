@@ -1,0 +1,129 @@
+---
+/**
+ * The caveat that goes with every benchmark figure on the site.
+ *
+ *   <BenchmarkNote />                  full note (pages that show tables or several figures)
+ *   <BenchmarkNote variant="compact" /> one line, for use beside a single figure
+ *
+ * Everything it says about the run (date, machine, runtimes, passes, version)
+ * comes from src/data/benchmarks.json, so it stays true when the data is regenerated.
+ */
+import {
+  bench,
+  environmentText,
+  methodText,
+  RUN_COMMAND,
+  RUN_ALL_COMMAND,
+  BENCH_PAGE,
+  BENCH_SOURCE_URL,
+} from '../data/benchmarks';
+
+interface Props {
+  variant?: 'full' | 'compact';
+  /** Hide the "how we measure" link (use on the benchmarks page itself) */
+  hidePageLink?: boolean;
+  class?: string;
+}
+
+const { variant = 'full', hidePageLink = false, class: className = '' } = Astro.props;
+const version = bench.hitlimitVersion.node ?? bench.hitlimitVersion.bun ?? bench.version;
+---
+
+{variant === 'compact' ? (
+  <p class:list={['bench-note-compact', className]}>
+    Measured {bench.date} on a {bench.environment.machine}. Results vary with hardware, runtime and workload, so
+    {' '}<a href={BENCH_PAGE}>run the benchmarks yourself</a> and trust your own numbers.
+  </p>
+) : (
+  <aside class:list={['bench-note', className]} aria-label="About these benchmark numbers">
+    <p class="bench-note-title">About these numbers</p>
+    <p>
+      Measured on {bench.date} on one machine ({environmentText}), {methodText}, with hitlimit {version}.
+      We work hard to keep these benchmarks fair and accurate, but results vary with hardware, runtime versions and
+      workload. Treat them as a guide, run them yourself, and trust your own numbers.
+    </p>
+    <div class="bench-note-cmd">
+      <code>{RUN_COMMAND}</code>
+    </div>
+    <p class="bench-note-small">
+      That builds the packages and runs the memory and SQLite suite. <code>{RUN_ALL_COMMAND}</code> adds the
+      network stores (needs Docker).
+      {!hidePageLink && <><a href={BENCH_PAGE}>How we measure</a> · </>}
+      <a href={BENCH_SOURCE_URL} target="_blank" rel="noopener noreferrer">Benchmark source and raw results</a>
+    </p>
+  </aside>
+)}
+
+<style>
+  .bench-note {
+    margin: 1.5rem 0;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--color-border);
+    border-left: 3px solid var(--color-runtime-bun);
+    border-radius: 0.75rem;
+    background: rgba(245, 158, 11, 0.04);
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--color-text-secondary);
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: break-word;
+  }
+
+  .bench-note p {
+    margin: 0 0 0.5rem;
+  }
+
+  .bench-note p:last-child {
+    margin-bottom: 0;
+  }
+
+  .bench-note-title {
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
+
+  .bench-note-cmd {
+    margin: 0.5rem 0 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--color-border);
+    background: var(--color-bg-elevated);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+  }
+
+  .bench-note-cmd code {
+    display: block;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--color-text-primary);
+  }
+
+  .bench-note-small {
+    font-size: 0.8125rem;
+    color: var(--color-text-muted);
+  }
+
+  .bench-note-small code {
+    overflow-wrap: anywhere;
+  }
+
+  .bench-note a,
+  .bench-note-compact a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .bench-note-compact {
+    margin: 0.5rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: var(--color-text-muted);
+    overflow-wrap: break-word;
+  }
+</style>

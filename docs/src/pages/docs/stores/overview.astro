@@ -1,7 +1,11 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
+import { storeResult, formatOpsMeasured } from '../../../data/benchmarks';
+
+const bunMemory = storeResult('bun', 'memory');
+const bunSqlite = storeResult('bun', 'sqlite');
 ---
 
 <DocsLayout
@@ -25,7 +29,7 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
         <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes (with a file <code>path</code>)</td><td>No</td><td>Single server, persistence needed</td></tr>
         <tr><td><a href="/docs/stores/redis">Redis</a></td><td>Yes</td><td>Yes</td><td>Distributed systems, high traffic</td></tr>
         <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source Redis alternative</td></tr>
-        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>High-throughput distributed</td></tr>
+        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, multi-threaded Redis-compatible</td></tr>
         <tr><td><a href="/docs/stores/kividb">KiviDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, Rust Redis-compatible (Lua build)</td></tr>
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed, existing Postgres infra</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, NoSQL / MEAN/MERN stacks</td></tr>
@@ -36,8 +40,8 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
 
   <div data-runtime-content="bun">
     <p>
-      hitlimit-bun is <strong>memory-first by default</strong> with {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec performance.
-      Optional persistence available with native bun:sqlite ({formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec), Redis, Postgres, or MongoDB when you need distributed rate limiting.
+      hitlimit-bun is <strong>memory-first by default</strong>{bunMemory && <> ({formatOpsMeasured(bunMemory)} ops/sec in our store-only benchmark with 10,000 unique IPs)</>}.
+      Optional persistence available with native bun:sqlite{bunSqlite && <> ({formatOpsMeasured(bunSqlite)} ops/sec in the same benchmark)</>}, Redis, Postgres, or MongoDB when you need distributed rate limiting.
     </p>
 
     <table class="stores-table">
@@ -45,17 +49,18 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
         <tr><th>Store</th><th>Persistence</th><th>Multi-instance</th><th>Best For</th></tr>
       </thead>
       <tbody>
-        <tr><td><a href="/docs/stores/memory">Memory</a></td><td>No</td><td>No</td><td>Default — {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes (with a file <code>path</code>)</td><td>No</td><td>bun:sqlite, zero deps — {formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec</td></tr>
+        <tr><td><a href="/docs/stores/memory">Memory</a></td><td>No</td><td>No</td><td>Default, highest throughput</td></tr>
+        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes (with a file <code>path</code>)</td><td>No</td><td>bun:sqlite, zero deps</td></tr>
         <tr><td><a href="/docs/stores/redis">Redis</a></td><td>Yes</td><td>Yes</td><td>Distributed (network-bound)</td></tr>
-        <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source — same as Redis</td></tr>
-        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>High-throughput distributed</td></tr>
+        <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source Redis alternative</td></tr>
+        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, multi-threaded Redis-compatible</td></tr>
         <tr><td><a href="/docs/stores/kividb">KiviDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, Rust Redis-compatible (Lua build)</td></tr>
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL, Bun native (no <code>pg</code> required)</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed NoSQL</td></tr>
         <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL — MySQL/MariaDB</td></tr>
       </tbody>
     </table>
+    {bunMemory && <BenchmarkNote variant="compact" />}
   </div>
 
   <h2 id="quick-comparison">Quick Comparison</h2>

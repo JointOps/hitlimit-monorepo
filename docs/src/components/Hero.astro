@@ -1,4 +1,9 @@
 ---
+import BenchmarkNote from './BenchmarkNote.astro';
+import { pairing, vsText, bundleText } from '../data/benchmarks';
+
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const nodeBundle = bundleText('node');
 ---
 
 <section class="relative pt-32 pb-20 px-4 overflow-hidden">
@@ -21,8 +26,19 @@
 
       <!-- Subheading -->
       <p class="text-lg sm:text-xl text-[var(--color-text-secondary)] max-w-2xl mx-auto mb-10 animate-fade-in-up animation-delay-100">
-        <span class="text-white font-medium">7M+ ops/sec</span> on a single core. Express, Fastify, Hono, NestJS, Bun.serve, Elysia — one API across every framework. <span class="text-white font-medium">~8KB</span> core, no third-party runtime dependencies.
+        Express, Fastify, Hono, NestJS, Bun.serve, Elysia — one API across every framework, no third-party runtime dependencies.
+        {express && (
+          <>
+            {' '}<span class="text-white font-medium">{vsText(express)} ops/sec</span> against express-rate-limit through Express, on the memory store.
+          </>
+        )}
+        {nodeBundle && <> Entry file <span class="font-mono text-base">{nodeBundle}</span>.</>}
       </p>
+      {express && (
+        <div class="max-w-2xl mx-auto -mt-8 mb-10 px-2">
+          <BenchmarkNote variant="compact" />
+        </div>
+      )}
 
       <!-- CTA Buttons -->
       <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-6 animate-fade-in-up animation-delay-200">

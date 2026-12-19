@@ -1,9 +1,22 @@
 import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import Redis from 'ioredis'
+import type { RedisOptions } from 'ioredis'
 
 export interface RedisStoreOptions {
+  /** Connection URL. Default: 'redis://localhost:6379'. Ignored when `client` is given. */
   url?: string
+  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
   keyPrefix?: string
+  /**
+   * Extra ioredis options for the connection the store creates (TLS, timeouts,
+   * retry strategy, ...). Ignored when `client` is given.
+   */
+  redisOptions?: RedisOptions
+  /**
+   * An existing ioredis client to use instead of creating one. The store does
+   * not close a client it did not create: `shutdown()` leaves it connected.
+   */
+  client?: Redis
 }
 
 // Lua script: atomic hit (no ban) — INCR + PEXPIRE + PTTL in 1 call
@@ -62,12 +75,24 @@ return {count, ttl, banned, violations}
 
 export class RedisStore implements HitLimitStore {
   private redis: Redis
+  private ownsClient: boolean
   private prefix: string
   private banPrefix: string
   private violationPrefix: string
 
   constructor(options: RedisStoreOptions = {}) {
-    this.redis = new Redis(options.url ?? 'redis://localhost:6379')
+    if (options.client) {
+      this.redis = options.client
+      this.ownsClient = false
+    } else {
+      // ioredis auto-pipelining is deliberately left off: measured against a local
+      // Redis it was slower at every concurrency level (1, 16, 64 and 256 in flight).
+      // Callers who want it can pass redisOptions: { enableAutoPipelining: true }.
+      this.redis = options.redisOptions
+        ? new Redis(options.url ?? 'redis://localhost:6379', options.redisOptions)
+        : new Redis(options.url ?? 'redis://localhost:6379')
+      this.ownsClient = true
+    }
     this.prefix = options.keyPrefix ?? 'hitlimit:'
     this.banPrefix = (options.keyPrefix ?? 'hitlimit:') + 'ban:'
     this.violationPrefix = (options.keyPrefix ?? 'hitlimit:') + 'violations:'
@@ -147,7 +172,7 @@ export class RedisStore implements HitLimitStore {
   }
 
   async shutdown(): Promise<void> {
-    await this.redis.quit()
+    if (this.ownsClient) await this.redis.quit()
   }
 }
 

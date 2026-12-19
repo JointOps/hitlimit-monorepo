@@ -1,7 +1,8 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
@@ -11,7 +12,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 >
   <h1>Memory Store</h1>
 
-  <p>The memory store is the default storage backend. It keeps rate limit data in memory, making it the fastest option available.</p>
+  <p>The memory store is the default storage backend. It keeps rate limit data in memory, making it the fastest of hitlimit's stores.</p>
 
   <h2 id="usage">Usage</h2>
 
@@ -33,7 +34,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <div data-runtime-content="node">
     <ul>
-      <li><strong>Speed:</strong> Fastest option — {formatOps(bench.node.memory.singleIp.opsPerSec)} ops/sec peak, no I/O overhead</li>
+      <li><strong>Speed:</strong> The fastest of the stores, with no I/O. <StoreSpeed store="memory" runtime="node" /></li>
       <li><strong>Persistence:</strong> Data is lost on restart</li>
       <li><strong>Scalability:</strong> Not shared between instances</li>
       <li><strong>Memory:</strong> Grows with unique keys; auto-cleanup removes expired entries</li>
@@ -42,13 +43,15 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <div data-runtime-content="bun">
     <ul>
-      <li><strong>Speed:</strong> {formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec ({formatLatencyApprox(bench.bun.memory.singleIp.latencyAvgNs)} latency) — the fastest store available</li>
+      <li><strong>Speed:</strong> The fastest of the stores, with no I/O. <StoreSpeed store="memory" runtime="bun" /></li>
       <li><strong>Zero dependencies:</strong> Built into the runtime</li>
       <li><strong>Persistence:</strong> None — data is lost on restart</li>
       <li><strong>Scalability:</strong> Single instance only — not shared between processes</li>
       <li><strong>Memory:</strong> Grows with unique keys; auto-cleanup via internal sweep timer</li>
     </ul>
   </div>
+
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 

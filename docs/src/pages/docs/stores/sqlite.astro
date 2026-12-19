@@ -1,7 +1,8 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
@@ -72,7 +73,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <div data-runtime-content="node">
     <ul>
-      <li><strong>Speed:</strong> Fast — local file I/O with WAL mode (~{formatOps(bench.node.sqlite.multi10k.opsPerSec)} ops/sec)</li>
+      <li><strong>Speed:</strong> Local file I/O with WAL mode. <StoreSpeed store="sqlite" runtime="node" /></li>
       <li><strong>Persistence:</strong> Data survives restarts when <code>path</code> points to a file</li>
       <li><strong>Scalability:</strong> Single server only</li>
       <li><strong>Dependencies:</strong> Requires <code>better-sqlite3</code></li>
@@ -81,12 +82,14 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <div data-runtime-content="bun">
     <ul>
-      <li><strong>Speed:</strong> {formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec ({formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs)} latency) — near-memory performance</li>
+      <li><strong>Speed:</strong> Synchronous local file I/O. <StoreSpeed store="sqlite" runtime="bun" /></li>
       <li><strong>Zero dependencies:</strong> Uses native <code>bun:sqlite</code>, no packages to install</li>
       <li><strong>WAL mode:</strong> Write-Ahead Logging enabled automatically for concurrent read/write performance</li>
       <li><strong>Synchronous operations:</strong> Uses <code>isSync = true</code> for maximum Bun performance</li>
     </ul>
   </div>
+
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 

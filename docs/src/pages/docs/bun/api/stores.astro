@@ -1,7 +1,22 @@
 ---
 import DocsLayout from '../../../../layouts/DocsLayout.astro';
 import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmarks';
+import BenchmarkNote from '../../../../components/BenchmarkNote.astro';
+import { bench, storeResult, formatOpsMeasured, notMeasuredText, topConcurrency } from '../../../../data/benchmarks';
+
+// Throughput from the generated data (store only, 10K unique IPs); stores without results say so.
+const storeRows = bench.stores.map((s) => {
+  const m = storeResult('bun', s.key);
+  const c = topConcurrency ? m?.concurrent?.[String(topConcurrency)] : undefined;
+  return {
+    label: s.label,
+    serial: m ? `${formatOpsMeasured(m)} ops/sec` : notMeasuredText(s.key, 'bun'),
+    inFlight: c ? `${formatOpsMeasured(c)} ops/sec` : m && !s.network ? 'n/a (in-process)' : '—',
+    persistent: s.key === 'memory' ? 'No' : 'Yes',
+    distributed: s.network ? 'Yes' : 'No',
+    sync: s.network ? 'No' : 'Yes',
+  };
+});
 ---
 
 <DocsLayout
@@ -780,96 +795,38 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <h2 id="store-comparison">Store Comparison</h2>
 
+  <p>Throughput is hitlimit-bun calling the store directly, {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs. Network stores ran against a server on the same machine; one call at a time is bound by the round-trip.</p>
+
   <table>
     <thead>
       <tr>
         <th>Store</th>
-        <th>Throughput</th>
-        <th>Latency</th>
+        <th>1 at a time</th>
+        <th>{topConcurrency ? `${topConcurrency} in flight` : 'In flight'}</th>
         <th>Persistent</th>
         <th>Distributed</th>
         <th>Sync</th>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <td><strong>Memory</strong></td>
-        <td>{formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec</td>
-        <td>{formatLatencyApprox(bench.bun.memory.singleIp.latencyAvgNs)}</td>
-        <td>No</td>
-        <td>No</td>
-        <td>Yes</td>
-      </tr>
-      <tr>
-        <td><strong>SQLite</strong></td>
-        <td>{formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec</td>
-        <td>{formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs)}</td>
-        <td>Yes</td>
-        <td>No</td>
-        <td>Yes</td>
-      </tr>
-      <tr>
-        <td><strong>Redis</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>Valkey</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>DragonflyDB</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>KiviDB</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>Postgres</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>MongoDB</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>MySQL</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
+      {storeRows.map((r) => (
+        <tr>
+          <td><strong>{r.label}</strong></td>
+          <td>{r.serial}</td>
+          <td>{r.inFlight}</td>
+          <td>{r.persistent}</td>
+          <td>{r.distributed}</td>
+          <td>{r.sync}</td>
+        </tr>
+      ))}
     </tbody>
   </table>
 
+  <BenchmarkNote variant="compact" />
+
   <p>
     Memory and SQLite stores run synchronously on Bun's main thread, avoiding
-    Promise overhead entirely. Redis and Postgres require network I/O, so they return Promises.
+    Promise overhead entirely. The network stores (Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL) require network I/O, so they return Promises.
     Choose based on whether you need persistence or distribution.
   </p>
 </DocsLayout>

@@ -3,7 +3,7 @@
 > Rate limiting for Node.js. Serious one.
 
 <!-- BENCH:NODE_HERO -->
-**4.08M ops/sec** at 10K unique IPs. Zero dependencies. One line to protect any Node.js API.
+**~5.3M ops/sec through Express** (memory store, 10K unique IPs), against ~870K for express-rate-limit in the same benchmark. No third-party runtime dependencies. One line to protect any Node.js API. <sub>Measured 2026-12-19 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
 <!-- /BENCH:NODE_HERO -->
 
 ```bash
@@ -109,14 +109,39 @@ One line to swap. Your rate limiting logic stays exactly the same.
 ```
 
 <!-- BENCH:NODE_STORE_TABLE -->
-| Store | Ops/sec | Latency | When to use |
-|-------|---------|---------|-------------|
-| Memory | 4,082,874 | 245ns | Single server, no persistence needed |
-| SQLite | 404,135 | 2.5μs | Single server, need persistence |
-| MongoDB | 2,161 | 462.8μs | Multi-server / NoSQL infrastructure |
+| Store | 1 call at a time | 64 calls in flight | When to use |
+|-------|------------------|------------------|-------------|
+| Memory | ~13M | n/a (in-process) | Single server, no persistence needed |
+| SQLite | 481K | n/a (in-process) | Single server, need persistence |
+| Redis | 11.1K | 134K | Multi-server / distributed |
+| Valkey | 11.2K | ~140K | Multi-server / Redis-compatible, open source |
+| DragonflyDB | not re-measured for v1.5.0 | | Multi-server / Redis-compatible, multi-threaded |
+| KiviDB | not measured yet | | Multi-server / Redis-compatible |
+| Postgres | not measured in this run | | Multi-server / already using Postgres |
+| MongoDB | not re-measured for v1.5.0 | | Multi-server / NoSQL infrastructure |
+| MySQL | not measured yet | | Multi-server / existing MySQL |
+
+Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
 <!-- /BENCH:NODE_STORE_TABLE -->
 
-> Redis, Valkey, DragonflyDB, Postgres, and MySQL are network-bound. Full numbers at [hitlimit.jointops.dev/docs/benchmarks](https://hitlimit.jointops.dev/docs/benchmarks).
+Head to head on the memory store:
+
+<!-- BENCH:NODE_COMPETITOR_TABLE -->
+| Framework | hitlimit | Competitor | Result |
+|-----------|----------|------------|--------|
+| Store only | ~13M | rate-limiter-flexible: ~1.8M | hitlimit 6.9x |
+| Express | ~5.3M | express-rate-limit: ~870K | hitlimit 6.1x |
+| Express | ~5.3M | rate-limiter-flexible: ~1.4M | hitlimit 3.7x |
+| Fastify | 58.1K | @fastify/rate-limit: 58.1K | within noise |
+| Hono | 239K | hono-rate-limiter: 200K | hitlimit 1.2x |
+| NestJS | 604K | @nestjs/throttler: ~130K | hitlimit 4.5x |
+
+Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
+<!-- /BENCH:NODE_COMPETITOR_TABLE -->
+
+<!-- BENCH:NOTE -->
+> **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+<!-- /BENCH:NOTE -->
 
 ### Memory — default, zero config, no driver needed
 

@@ -1,10 +1,16 @@
 ---
-import { bench, formatOpsPlus } from '../data/benchmarks';
+import BenchmarkNote from './BenchmarkNote.astro';
+import { bench, formatOpsMeasured, formatBytes, result } from '../data/benchmarks';
 
-const nodeOpsPlus = formatOpsPlus(bench.node.memory.singleIp.opsPerSec);
-const bunOpsPlus = formatOpsPlus(bench.bun.memory.singleIp.opsPerSec);
-const nodeBundleSize = bench.bundleSize.node.core;
-const bunBundleSize = bench.bundleSize.bun.core;
+// hitlimit through a framework, memory store, 10K unique IPs ("—" if not measured)
+const expressOps = result('node', 'express', 'hitlimit', 'memory');
+const elysiaOps = result('bun', 'elysia', 'hitlimit', 'memory');
+const nodeOps = expressOps ? formatOpsMeasured(expressOps) : '—';
+const bunOps = elysiaOps ? formatOpsMeasured(elysiaOps) : '—';
+const nodeBundle = bench.bundleSize.node;
+const bunBundle = bench.bundleSize.bun;
+const nodeBundleSize = nodeBundle ? formatBytes(nodeBundle.indexJs.gzipBytes) : '—';
+const bunBundleSize = bunBundle ? formatBytes(bunBundle.indexJs.gzipBytes) : '—';
 ---
 
 <section class="py-24 px-4 section-divider">
@@ -48,8 +54,8 @@ const bunBundleSize = bench.bundleSize.bun.core;
           <!-- Stats -->
           <div class="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
             <div>
-              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-node)]">{nodeOpsPlus}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">ops/sec</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-node)]">{nodeOps}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">ops/sec, Express</div>
             </div>
             <div>
               <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">5</div>
@@ -57,7 +63,7 @@ const bunBundleSize = bench.bundleSize.bun.core;
             </div>
             <div>
               <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">{nodeBundleSize}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">core bundle</div>
+              <div class="text-xs text-[var(--color-text-muted)]">index.js, gzipped</div>
             </div>
           </div>
 
@@ -104,8 +110,8 @@ const bunBundleSize = bench.bundleSize.bun.core;
           <!-- Stats -->
           <div class="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
             <div>
-              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-bun)]">{bunOpsPlus}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">ops/sec</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-bun)]">{bunOps}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">ops/sec, Elysia</div>
             </div>
             <div>
               <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">3</div>
@@ -113,7 +119,7 @@ const bunBundleSize = bench.bundleSize.bun.core;
             </div>
             <div>
               <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">{bunBundleSize}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">core bundle</div>
+              <div class="text-xs text-[var(--color-text-muted)]">index.js, gzipped</div>
             </div>
           </div>
 
@@ -137,6 +143,12 @@ const bunBundleSize = bench.bundleSize.bun.core;
     <p class="text-center text-sm text-[var(--color-text-muted)] mt-8">
       Not sure which to use? Both share the same API. Start with your runtime and switch anytime.
     </p>
+    <div class="max-w-2xl mx-auto mt-4 text-center">
+      <p class="text-xs text-[var(--color-text-muted)]">
+        ops/sec: hitlimit on the memory store with {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs, through Express (Node.js) and Elysia (Bun). Size: <code>dist/index.js</code> of each package, gzipped; it imports other files from <code>dist/</code>.
+      </p>
+      <BenchmarkNote variant="compact" />
+    </div>
   </div>
 </section>
 
