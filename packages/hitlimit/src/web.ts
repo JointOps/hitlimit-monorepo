@@ -1,0 +1,369 @@
+import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import { resolveConfig } from './core/config.js'
+import { checkLimit } from './core/limiter.js'
+import { memoryStore } from './stores/memory.js'
+
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+export { memoryStore } from './stores/memory.js'
+
+/**
+ * Options for the Web-standard adapter. Same as {@link HitLimitOptions}, except that
+ * `key`, `skip`, `tier`, `group` and `onStoreError` also receive the optional
+ * `context` passed to `check()` / `limit()` (with {@link withHitLimit}: the second
+ * argument your platform passes to the handler, such as Deno's `ServeHandlerInfo`,
+ * a Cloudflare Worker's `env` or a Next.js route's `{ params }`).
+ */
+export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request>
+  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError'> {
+  /**
+   * Returns the key to count requests by. Defaults to the first `X-Forwarded-For`
+   * entry, then `X-Real-IP`, then `'unknown'`. A client can set those headers itself,
+   * so supply a `key` unless a proxy you trust overwrites them.
+   */
+  key?: (request: TRequest, context: TContext) => string | Promise<string>
+  /** Return true to let the request through without counting it. Errors thrown here propagate. */
+  skip?: (request: TRequest, context: TContext) => boolean | Promise<boolean>
+  /** Returns the name of the entry in `tiers` that applies to this request. */
+  tier?: (request: TRequest, context: TContext) => string | Promise<string>
+  /** Group identifier for shared rate limits: a static string or a function that resolves per request. */
+  group?: string | ((request: TRequest, context: TContext) => string | Promise<string>)
+  /** Called when the key function, the store or the response formatter fails. Default: allow. */
+  onStoreError?: (error: Error, request: TRequest, context: TContext) => 'allow' | 'deny' | Promise<'allow' | 'deny'>
+}
+
+/** The outcome of {@link WebHitLimiter.limit}. */
+export interface WebHitLimitDecision {
+  /** The ready 429 `Response` when the request is blocked, `null` when it may continue. */
+  response: Response | null
+  /**
+   * The rate limit headers for this request (`RateLimit-*`, `X-RateLimit-*` and, when
+   * blocked, `Retry-After`, as configured by `headers`). Set them on your own response
+   * when the request is allowed; a blocked `response` already carries them.
+   * Empty when the request was skipped or the store failed.
+   */
+  headers: Record<string, string>
+  /** Limit details for this request, or `null` when it was skipped or the store failed. */
+  info: HitLimitInfo | null
+}
+
+type ContextArg<TContext> = undefined extends TContext ? [context?: TContext] : [context: TContext]
+
+/** A rate limiter for code that handles a `Request` and returns a `Response`. */
+export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Request> {
+  /**
+   * Counts the request. Returns `null` when it may continue, or the 429 `Response` to
+   * return. Synchronous when key, skip and store are (the memory store, for instance).
+   */
+  check(request: TRequest, ...context: ContextArg<TContext>): Response | null | Promise<Response | null>
+  /**
+   * Like `check()`, but also returns the headers to add to an allowed response and
+   * the limit info.
+   */
+  limit(request: TRequest, ...context: ContextArg<TContext>): WebHitLimitDecision | Promise<WebHitLimitDecision>
+  /** Clears the count for a key. */
+  reset(key: string): Promise<void> | void
+}
+
+interface WebEvent<TContext, TRequest> {
+  request: TRequest
+  context: TContext
+}
+
+function getDefaultKey(request: Request): string {
+  const headers = request.headers
+  const forwarded = headers.get('x-forwarded-for')
+  if (forwarded) {
+    const comma = forwarded.indexOf(',')
+    const first = (comma === -1 ? forwarded : forwarded.slice(0, comma)).trim()
+    if (first) return first
+  }
+  return headers.get('x-real-ip') || 'unknown'
+}
+
+// Same body shape as the full path (core buildBody) and the other adapters
+function buildResponseBody(
+  response: ResponseConfig | ResponseFormatter,
+  info: HitLimitInfo
+): Record<string, any> {
+  if (typeof response === 'function') {
+    return response(info)
+  }
+  return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
+}
+
+function jsonResponse(body: Record<string, any>, headers: Record<string, string>): Response {
+  return new Response(JSON.stringify(body), {
+    status: 429,
+    headers: { 'Content-Type': 'application/json', ...headers }
+  })
+}
+
+const errorDecision = (action: 'allow' | 'deny'): WebHitLimitDecision => ({
+  response: action === 'deny'
+    ? new Response('{"hitlimit":true,"message":"Rate limit error"}', {
+        status: 429,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    : null,
+  headers: {},
+  info: null
+})
+
+const skippedDecision = (): WebHitLimitDecision => ({ response: null, headers: {}, info: null })
+
+const isThenable = <T>(value: T | Promise<T>): value is Promise<T> =>
+  typeof (value as Promise<T> | null)?.then === 'function'
+
+/**
+ * Creates a rate limiter for anything that handles a Web `Request` and returns a
+ * `Response`: Next.js route handlers and middleware, Remix, SvelteKit and Astro
+ * endpoints, Deno, Cloudflare Workers, Bun.
+ *
+ * - `check(request, context?)` returns `null` when the request may continue, or the
+ *   ready 429 `Response` (JSON body plus `RateLimit-*`, `X-RateLimit-*` and
+ *   `Retry-After` headers, the same as the other adapters).
+ * - `limit(request, context?)` returns `{ response, headers, info }`: use it when you
+ *   want to put the `RateLimit-*` headers on your own successful response.
+ * - {@link withHitLimit} wraps a handler and does both for you.
+ *
+ * **Default key.** The Web API has no socket, so there is no peer address to key on.
+ * The default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then
+ * `'unknown'`. Clients can send those headers themselves, so this is only safe
+ * behind a proxy you trust to overwrite them. Otherwise supply a `key`, for example
+ * the platform's client address (`request.headers.get('cf-connecting-ip')` on
+ * Cloudflare, `info.remoteAddr.hostname` on Deno via the context argument), a user
+ * id or an API key. Requests that resolve to `'unknown'` share one counter.
+ *
+ * With no tiers, ban or group, and a key, skip and store that return plain values,
+ * `check()` and `limit()` return synchronously. Errors from the key function, the
+ * store or the response formatter go to `onStoreError` (default: allow); errors
+ * thrown by `skip` propagate to the caller.
+ *
+ * @example
+ * ```ts
+ * // app/api/hello/route.ts (Next.js)
+ * import { createHitLimit } from '@joint-ops/hitlimit/web'
+ *
+ * const limiter = createHitLimit({ limit: 10, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
+ *
+ * export async function GET(request: Request) {
+ *   const { response, headers } = await limiter.limit(request)
+ *   if (response) return response
+ *   return Response.json({ hello: 'world' }, { headers })
+ * }
+ * ```
+ */
+export function createHitLimit<TContext = unknown, TRequest extends Request = Request>(
+  options: WebHitLimitOptions<TContext, TRequest> = {}
+): WebHitLimiter<TContext, TRequest> {
+  type Event = WebEvent<TContext, TRequest>
+
+  const store = options.store ?? memoryStore()
+  const keyFn = options.key
+  const skipFn = options.skip
+  const tierFn = options.tier
+  const groupOpt = options.group
+  const onStoreError = options.onStoreError ?? (() => 'allow' as const)
+
+  // Core works on a single request value; the full path passes { request, context }.
+  const coreOptions: HitLimitOptions<Event> = {
+    ...options,
+    key: keyFn ? (e: Event) => keyFn(e.request, e.context) : undefined,
+    tier: tierFn ? (e: Event) => tierFn(e.request, e.context) : undefined,
+    group: typeof groupOpt === 'function' ? (e: Event) => groupOpt(e.request, e.context) : groupOpt,
+    skip: undefined,
+    onStoreError: undefined
+  }
+  const config = resolveConfig(coreOptions, store, (e: Event) => getDefaultKey(e.request))
+
+  const hasTiers = !!(config.tier && config.tiers)
+  const hasBan = !!config.ban
+  const hasGroup = !!config.group
+  const standardHeaders = config.headers.standard
+  const legacyHeaders = config.headers.legacy
+  const retryAfterHeader = config.headers.retryAfter
+  const limit = config.limit
+  const windowMs = config.windowMs
+  const responseConfig = config.response
+
+  // Errors from the key function, the store or the response formatter
+  const fail = (error: unknown, request: TRequest, context: TContext): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
+    const action = onStoreError(error as Error, request, context)
+    if (typeof action === 'string') return errorDecision(action)
+    return action.then(errorDecision)
+  }
+
+  let decide: (request: TRequest, context: TContext) => WebHitLimitDecision | Promise<WebHitLimitDecision>
+
+  if (!hasTiers && !hasBan && !hasGroup) {
+    // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
+    // function, skip function and store all return plain values, the decision is
+    // returned synchronously. Anything that returns a promise (async key, async skip,
+    // network store) is awaited from that point on.
+    const build = (key: string, result: StoreResult): WebHitLimitDecision => {
+      // Read everything now: sync stores may reuse one result object across calls.
+      const count = result.count
+      const resetAt = result.resetAt
+      const remaining = Math.max(0, limit - count)
+      const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      const resetSec = String(Math.ceil(resetAt / 1000))
+      const headers: Record<string, string> = {}
+
+      if (standardHeaders) {
+        headers['RateLimit-Limit'] = String(limit)
+        headers['RateLimit-Remaining'] = String(remaining)
+        headers['RateLimit-Reset'] = resetSec
+      }
+      if (legacyHeaders) {
+        headers['X-RateLimit-Limit'] = String(limit)
+        headers['X-RateLimit-Remaining'] = String(remaining)
+        headers['X-RateLimit-Reset'] = resetSec
+      }
+
+      const info: HitLimitInfo = { limit, remaining, resetIn, resetAt, key }
+      if (count <= limit) return { response: null, headers, info }
+
+      if (retryAfterHeader) {
+        headers['Retry-After'] = String(resetIn)
+      }
+      const body = buildResponseBody(responseConfig, info)
+      return { response: jsonResponse(body, headers), headers, info }
+    }
+
+    const withKey = (request: TRequest, context: TContext, key: string): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
+      try {
+        const result = store.hit(key, windowMs, limit)
+        if (isThenable(result)) {
+          return result
+            .then(resolved => build(key, resolved))
+            .then(undefined, error => fail(error, request, context))
+        }
+        return build(key, result)
+      } catch (error) {
+        return fail(error, request, context)
+      }
+    }
+
+    const afterSkip = (request: TRequest, context: TContext): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
+      if (!keyFn) {
+        return withKey(request, context, getDefaultKey(request))
+      }
+      let key: string | Promise<string>
+      try {
+        key = keyFn(request, context)
+      } catch (error) {
+        return fail(error, request, context)
+      }
+      if (typeof key === 'string') return withKey(request, context, key)
+      return Promise.resolve(key).then(
+        resolved => withKey(request, context, resolved),
+        error => fail(error, request, context)
+      )
+    }
+
+    decide = !skipFn
+      ? afterSkip
+      // Errors thrown by skip propagate to the caller (not through onStoreError)
+      : (request, context) => {
+          const skipped = skipFn(request, context)
+          if (skipped === true) return skippedDecision()
+          if (skipped === false) return afterSkip(request, context)
+          return Promise.resolve(skipped).then(resolved => resolved ? skippedDecision() : afterSkip(request, context))
+        }
+  } else {
+    // Full path: tiers, ban or group — delegates to core checkLimit
+    decide = async (request, context) => {
+      if (skipFn && await skipFn(request, context)) return skippedDecision()
+
+      try {
+        const result = await checkLimit(config, { request, context })
+        return {
+          response: result.allowed ? null : jsonResponse(result.body, result.headers),
+          headers: result.headers,
+          info: result.info
+        }
+      } catch (error) {
+        return errorDecision(await onStoreError(error as Error, request, context))
+      }
+    }
+  }
+
+  const toResponse = (decision: WebHitLimitDecision) => decision.response
+
+  return {
+    check(request: TRequest, context?: TContext): Response | null | Promise<Response | null> {
+      const decision = decide(request, context as TContext)
+      return isThenable(decision) ? decision.then(toResponse) : decision.response
+    },
+    limit(request: TRequest, context?: TContext) {
+      return decide(request, context as TContext)
+    },
+    reset(key: string) {
+      return store.reset(key)
+    }
+  } as WebHitLimiter<TContext, TRequest>
+}
+
+// Sets the headers in place; responses with immutable headers (Response.redirect(),
+// a fetch() result) are copied first.
+function withHeaders(response: Response, headers: Record<string, string>): Response {
+  try {
+    for (const name in headers) response.headers.set(name, headers[name])
+    return response
+  } catch {
+    const copy = new Headers(response.headers)
+    for (const name in headers) copy.set(name, headers[name])
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: copy
+    })
+  }
+}
+
+/**
+ * Wraps a `(request, ...rest) => Response` handler with rate limiting. Over the limit
+ * it returns the 429 without calling the handler; otherwise it calls the handler and
+ * adds the `RateLimit-*` / `X-RateLimit-*` headers to its response (in place, or on a
+ * copy when the response's headers are immutable). The first extra argument is passed
+ * to `key`, `skip`, `tier`, `group` and `onStoreError` as `context`, and every argument
+ * is passed through to the handler. Errors thrown by the handler propagate; they are
+ * not sent to `onStoreError`. See {@link createHitLimit} for the default key, which
+ * should be replaced unless a trusted proxy sets `X-Forwarded-For`.
+ *
+ * Returns a plain `Response` when both the limiter and the handler are synchronous.
+ *
+ * @example
+ * ```ts
+ * // Cloudflare Worker
+ * import { withHitLimit } from '@joint-ops/hitlimit/web'
+ *
+ * export default {
+ *   fetch: withHitLimit(
+ *     { limit: 100, window: '1m', key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown' },
+ *     (req, env, ctx) => new Response('Hello')
+ *   )
+ * }
+ * ```
+ */
+export function withHitLimit<TRequest extends Request = Request, TArgs extends unknown[] = unknown[]>(
+  options: WebHitLimitOptions<TArgs[0], TRequest>,
+  handler: (request: TRequest, ...rest: TArgs) => Response | Promise<Response>
+): (request: TRequest, ...rest: TArgs) => Response | Promise<Response> {
+  const limiter = createHitLimit<TArgs[0], TRequest>(options)
+  const limitFn = limiter.limit as (request: TRequest, context: TArgs[0]) => WebHitLimitDecision | Promise<WebHitLimitDecision>
+
+  const respond = (decision: WebHitLimitDecision, request: TRequest, rest: TArgs): Response | Promise<Response> => {
+    if (decision.response) return decision.response
+    const headers = decision.headers
+    const res = handler(request, ...rest)
+    if (isThenable(res)) return res.then(resolved => withHeaders(resolved, headers))
+    return withHeaders(res, headers)
+  }
+
+  return (request: TRequest, ...rest: TArgs): Response | Promise<Response> => {
+    const decision = limitFn(request, rest[0])
+    if (isThenable(decision)) return decision.then(resolved => respond(resolved, request, rest))
+    return respond(decision, request, rest)
+  }
+}
