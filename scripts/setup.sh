@@ -67,24 +67,13 @@ echo -e "  ${GREEN}✓${NC} Node.js dependencies installed"
 echo ""
 
 # ============================================================
-# STEP 3: Install Bun dependencies (bun)
+# STEP 3: Build Node.js packages
 # ============================================================
+# Must run before the Bun install: hitlimit-bun depends on
+# @joint-ops/hitlimit-types via "file:../types", and bun copies that
+# folder at install time, so its dist/ has to exist already.
 
-echo -e "${CYAN}Step 3: Installing Bun dependencies (bun)...${NC}"
-
-echo "  Installing packages/hitlimit-bun..."
-cd packages/hitlimit-bun
-bun install
-cd ../..
-
-echo -e "  ${GREEN}✓${NC} Bun dependencies installed"
-echo ""
-
-# ============================================================
-# STEP 4: Build packages
-# ============================================================
-
-echo -e "${CYAN}Step 4: Building packages...${NC}"
+echo -e "${CYAN}Step 3: Building Node.js packages...${NC}"
 
 echo "  Building @joint-ops/hitlimit-types..."
 pnpm --filter @joint-ops/hitlimit-types build
@@ -92,12 +81,23 @@ pnpm --filter @joint-ops/hitlimit-types build
 echo "  Building hitlimit..."
 pnpm --filter @joint-ops/hitlimit build
 
-echo "  Building hitlimit-bun..."
+echo -e "  ${GREEN}✓${NC} Node.js packages built"
+echo ""
+
+# ============================================================
+# STEP 4: Install Bun dependencies and build hitlimit-bun
+# ============================================================
+
+echo -e "${CYAN}Step 4: Installing Bun dependencies and building hitlimit-bun...${NC}"
+
 cd packages/hitlimit-bun
+echo "  Installing packages/hitlimit-bun..."
+bun install
+echo "  Building hitlimit-bun..."
 bun run build
 cd ../..
 
-echo -e "  ${GREEN}✓${NC} All packages built"
+echo -e "  ${GREEN}✓${NC} hitlimit-bun installed and built"
 echo ""
 
 # ============================================================

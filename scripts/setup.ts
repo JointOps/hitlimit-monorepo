@@ -244,22 +244,18 @@ function setupBunPackage(): boolean {
   return runCommand('cd packages/hitlimit-bun && bun install', 'bun install')
 }
 
-function buildPackages(): boolean {
-  log.step('Building packages')
-
-  // Build Node.js packages first
+// Must run before setupBunPackage: hitlimit-bun depends on
+// @joint-ops/hitlimit-types via "file:../types", and bun copies that folder
+// at install time, so its dist/ has to exist already.
+function buildNodePackages(): boolean {
+  log.step('Building Node.js packages')
   log.info('Building @joint-ops/hitlimit-types and @joint-ops/hitlimit...')
-  if (!runCommand('pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit', 'build Node.js packages')) {
-    return false
-  }
+  return runCommand('pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit', 'build Node.js packages')
+}
 
-  // Build Bun package
-  log.info('Building hitlimit-bun...')
-  if (!runCommand('cd packages/hitlimit-bun && bun run build', 'build hitlimit-bun')) {
-    return false
-  }
-
-  return true
+function buildBunPackage(): boolean {
+  log.step('Building hitlimit-bun')
+  return runCommand('cd packages/hitlimit-bun && bun run build', 'build hitlimit-bun')
 }
 
 function runTests(): boolean {
@@ -310,8 +306,9 @@ async function main() {
   // Run setup steps
   const steps = [
     { fn: setupNodePackages, name: 'Node.js dependencies' },
+    { fn: buildNodePackages, name: 'Build Node.js packages' },
     { fn: setupBunPackage, name: 'Bun dependencies' },
-    { fn: buildPackages, name: 'Build packages' },
+    { fn: buildBunPackage, name: 'Build hitlimit-bun' },
   ]
 
   for (const step of steps) {
