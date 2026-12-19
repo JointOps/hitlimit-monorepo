@@ -28,7 +28,8 @@ describe('Bun.serve fast paths', () => {
 
   it('returns the same 429 body and reset header on the fast and full paths', async () => {
     const fast = hitlimit({ limit: 1 }, () => new Response('ok'))
-    const full = hitlimit({ limit: 1, skip: () => false }, () => new Response('ok'))
+    // tiers force the full (checkLimit) path; skip alone now stays on the simple path
+    const full = hitlimit({ tier: () => 'free', tiers: { free: { limit: 1 } } }, () => new Response('ok'))
     await fast(req(), server)
     await full(req(), server)
     const a = await fast(req(), server)
@@ -44,8 +45,9 @@ describe('Bun.serve fast paths', () => {
   })
 
   for (const [name, options] of [
-    ['async fast path', { limit: 10, key: () => 'k' }],
-    ['full path', { limit: 10, skip: () => false }]
+    ['simple path, custom key', { limit: 10, key: () => 'k' }],
+    ['simple path, skip', { limit: 10, skip: () => false }],
+    ['full path', { tier: () => 'free', tiers: { free: { limit: 10 } } }]
   ] as const) {
     it(`calls a throwing handler once and propagates its error (${name})`, async () => {
       let calls = 0

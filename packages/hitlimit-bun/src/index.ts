@@ -1,7 +1,8 @@
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { memoryStore } from './stores/memory.js'
+import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
@@ -27,20 +28,8 @@ type BunServer = { requestIP(req: Request): { address: string } | null }
 
 type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Response>
 
-// Same body shape as the full path (core buildBody) and the other adapters
-function buildResponseBody(
-  response: ResponseConfig | ResponseFormatter,
-  info: HitLimitInfo
-): Record<string, any> {
-  if (typeof response === 'function') {
-    return response(info)
-  }
-  return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
-}
-
-function getDefaultKey(req: Request, server: BunServer): string {
-  return server.requestIP(req)?.address || 'unknown'
-}
+const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
+  !!value && typeof (value as PromiseLike<T>).then === 'function'
 
 export function hitlimit(
   options: BunHitLimitOptions,
@@ -73,185 +62,114 @@ export function hitlimit(
   const hasGroup = !!config.group
   const standardHeaders = config.headers.standard
   const legacyHeaders = config.headers.legacy
-  const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
   const windowMs = config.windowMs
-  const response = config.response
-  const customKey = options.key
 
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !customKey
+  // Simple path: no tiers, ban or group. Everything runs synchronously when it can:
+  // a key or skip function that returns a plain value and a store that returns a plain
+  // result cost no promise and no microtask, and the fetch handler returns whatever the
+  // user's handler returned (a Response or a Promise). Anything that returns a promise
+  // (async key, async skip, network store) is awaited from that point on.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+    const blocked = createBlockedResponder(limit, config.response, config.headers)
+    const addHeaders = standardHeaders || legacyHeaders
+    const limitText = String(limit)
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  // Pure synchronous execution — no async, no await, no microtask scheduling
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    return (req: Request, server: BunServer) => {
-      const ip = server.requestIP(req)?.address || 'unknown'
-      const result = store.hit(ip, windowMs, limit) as import('@joint-ops/hitlimit-types').StoreResult
-      const allowed = result.count <= limit
-
-      if (!allowed) {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-        const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-
-        if (standardHeaders) {
-          headers['RateLimit-Limit'] = String(limit)
-          headers['RateLimit-Remaining'] = '0'
-          headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
-        }
-        if (legacyHeaders) {
-          headers['X-RateLimit-Limit'] = String(limit)
-          headers['X-RateLimit-Remaining'] = '0'
-          headers['X-RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
-        }
-        if (retryAfterHeader) {
-          headers['Retry-After'] = String(resetIn)
-        }
-
-        const body = buildResponseBody(response, {
-          limit, remaining: 0, resetIn, resetAt: result.resetAt, key: ip
-        })
-        return new Response(JSON.stringify(body), { status: 429, headers })
+    const withRateLimitHeaders = (res: Response, remaining: string, resetAtSec: string): Response => {
+      const headers = new Headers(res.headers)
+      if (standardHeaders) {
+        headers.set('RateLimit-Limit', limitText)
+        headers.set('RateLimit-Remaining', remaining)
+        headers.set('RateLimit-Reset', resetAtSec)
       }
-
-      // Snapshot now: sync stores may reuse one result object across calls,
-      // so `result` can describe another request by the time an async handler resolves.
-      const remaining = Math.max(0, limit - result.count)
-      const resetAtSec = String(Math.ceil(result.resetAt / 1000))
-
-      const res = handler(req, server)
-
-      // If handler returns a Promise, wrap with headers asynchronously
-      if (res instanceof Promise) {
-        return res.then(response => {
-          if (standardHeaders || legacyHeaders) {
-            const newHeaders = new Headers(response.headers)
-
-            if (standardHeaders) {
-              newHeaders.set('RateLimit-Limit', String(limit))
-              newHeaders.set('RateLimit-Remaining', String(remaining))
-              newHeaders.set('RateLimit-Reset', resetAtSec)
-            }
-            if (legacyHeaders) {
-              newHeaders.set('X-RateLimit-Limit', String(limit))
-              newHeaders.set('X-RateLimit-Remaining', String(remaining))
-              newHeaders.set('X-RateLimit-Reset', resetAtSec)
-            }
-
-            return new Response(response.body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers: newHeaders
-            })
-          }
-          return response
-        })
+      if (legacyHeaders) {
+        headers.set('X-RateLimit-Limit', limitText)
+        headers.set('X-RateLimit-Remaining', remaining)
+        headers.set('X-RateLimit-Reset', resetAtSec)
       }
-
-      // Handler returned synchronously — add headers inline
-      if (standardHeaders || legacyHeaders) {
-        const newHeaders = new Headers(res.headers)
-
-        if (standardHeaders) {
-          newHeaders.set('RateLimit-Limit', String(limit))
-          newHeaders.set('RateLimit-Remaining', String(remaining))
-          newHeaders.set('RateLimit-Reset', resetAtSec)
-        }
-        if (legacyHeaders) {
-          newHeaders.set('X-RateLimit-Limit', String(limit))
-          newHeaders.set('X-RateLimit-Remaining', String(remaining))
-          newHeaders.set('X-RateLimit-Reset', resetAtSec)
-        }
-
-        return new Response(res.body, {
-          status: res.status,
-          statusText: res.statusText,
-          headers: newHeaders
-        })
-      }
-
-      return res
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
-  }
 
-  // Async fast path: no skip, no tiers, no ban, no group (async store or custom key)
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup) {
-    return async (req: Request, server: BunServer) => {
-      // Only key resolution and the store call are guarded by onStoreError.
-      // The handler runs outside the try so its own errors propagate and it is never re-run.
-      let result: import('@joint-ops/hitlimit-types').StoreResult
+    // Errors from the key function, the store or the response formatter. On 'allow' the
+    // handler runs here, outside any try, so its own errors propagate and it runs once.
+    const fail = (error: unknown, req: Request, server: BunServer): Response | Promise<Response> => {
+      const action = onStoreError(error as Error, req)
+      if (isThenable<'allow' | 'deny'>(action)) {
+        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse() : handler(req, server))
+      }
+      return action === 'deny' ? storeErrorResponse() : handler(req, server)
+    }
+
+    const finish = (req: Request, server: BunServer, key: string, result: StoreResult): Response | Promise<Response> => {
+      if (result.count <= limit) {
+        if (!addHeaders) return handler(req, server)
+        // Snapshot now: sync stores may reuse one result object across calls, so
+        // `result` can describe another request by the time an async handler resolves.
+        const remaining = String(Math.max(0, limit - result.count))
+        const resetAtSec = String(Math.ceil(result.resetAt / 1000))
+        const res = handler(req, server)
+        if (isThenable<Response>(res)) {
+          return Promise.resolve(res).then(resolved => withRateLimitHeaders(resolved, remaining, resetAtSec))
+        }
+        return withRateLimitHeaders(res, remaining, resetAtSec)
+      }
+      let response: Response
       try {
-        const key = customKey ? await customKey(req) : getDefaultKey(req, server)
-        result = await store.hit(key, windowMs, limit)
-        const allowed = result.count <= limit
+        response = blocked(result.resetAt, key)
+      } catch (error) {
+        return fail(error, req, server)
+      }
+      return response
+    }
 
-        if (!allowed) {
-          const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-          const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
-
-          if (standardHeaders) {
-            headers['RateLimit-Limit'] = String(limit)
-            headers['RateLimit-Remaining'] = '0'
-            headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
-          }
-          if (legacyHeaders) {
-            headers['X-RateLimit-Limit'] = String(limit)
-            headers['X-RateLimit-Remaining'] = '0'
-            headers['X-RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
-          }
-          if (retryAfterHeader) {
-            headers['Retry-After'] = String(resetIn)
-          }
-
-          const body = buildResponseBody(response, {
-            limit, remaining: 0, resetIn, resetAt: result.resetAt, key
-          })
-          return new Response(JSON.stringify(body), { status: 429, headers })
+    const withKey = (req: Request, server: BunServer, key: string): Response | Promise<Response> => {
+      let result: StoreResult | Promise<StoreResult>
+      try {
+        result = store.hit(key, windowMs, limit)
+        if (isThenable<StoreResult>(result)) {
+          return Promise.resolve(result).then(
+            resolved => finish(req, server, key, resolved),
+            error => fail(error, req, server)
+          )
         }
       } catch (error) {
-        const action = await config.onStoreError(error as Error, req)
-        if (action === 'deny') {
-          return new Response('{"hitlimit":true,"message":"Rate limit error"}', {
-            status: 429,
-            headers: { 'Content-Type': 'application/json' }
-          })
-        }
-        return handler(req, server)
+        return fail(error, req, server)
       }
+      return finish(req, server, key, result)
+    }
 
-      // Snapshot before awaiting the handler: sync stores may reuse one result object.
-      const remaining = Math.max(0, limit - result.count)
-      const resetAtSec = String(Math.ceil(result.resetAt / 1000))
-
-      const res = await handler(req, server)
-
-      // Add headers to allowed response
-      if (standardHeaders || legacyHeaders) {
-        const newHeaders = new Headers(res.headers)
-
-        if (standardHeaders) {
-          newHeaders.set('RateLimit-Limit', String(limit))
-          newHeaders.set('RateLimit-Remaining', String(remaining))
-          newHeaders.set('RateLimit-Reset', resetAtSec)
-        }
-        if (legacyHeaders) {
-          newHeaders.set('X-RateLimit-Limit', String(limit))
-          newHeaders.set('X-RateLimit-Remaining', String(remaining))
-          newHeaders.set('X-RateLimit-Reset', resetAtSec)
-        }
-
-        return new Response(res.body, {
-          status: res.status,
-          statusText: res.statusText,
-          headers: newHeaders
-        })
+    const afterSkip = (req: Request, server: BunServer): Response | Promise<Response> => {
+      if (!keyFn) {
+        return withKey(req, server, server.requestIP(req)?.address || 'unknown')
       }
+      let key: string | Promise<string>
+      try {
+        key = keyFn(req)
+      } catch (error) {
+        return fail(error, req, server)
+      }
+      if (typeof key === 'string') return withKey(req, server, key)
+      return Promise.resolve(key).then(
+        resolved => withKey(req, server, resolved),
+        error => fail(error, req, server)
+      )
+    }
 
-      return res
+    if (!skipFn) return afterSkip
+
+    // Errors thrown by skip propagate (not through onStoreError)
+    return (req: Request, server: BunServer): Response | Promise<Response> => {
+      const skipped = skipFn(req)
+      if (skipped === true) return handler(req, server)
+      if (skipped === false) return afterSkip(req, server)
+      return Promise.resolve(skipped).then(resolved => resolved ? handler(req, server) : afterSkip(req, server))
     }
   }
 
-  // Full path: with skip, tiers, ban, or group — delegates to core checkLimit
+  // Full path: tiers, ban or group — delegates to core checkLimit
   return async (req: Request, server: BunServer) => {
     activeServer = server
 
@@ -263,7 +181,7 @@ export function hitlimit(
     }
 
     // The handler runs outside the try so its own errors propagate and it is never re-run.
-    let result: import('@joint-ops/hitlimit-types').HitLimitResult
+    let result: HitLimitResult
     try {
       result = await checkLimit(config, req)
 
@@ -276,10 +194,7 @@ export function hitlimit(
     } catch (error) {
       const action = await config.onStoreError(error as Error, req)
       if (action === 'deny') {
-        return new Response('{"hitlimit":true,"message":"Rate limit error"}', {
-          status: 429,
-          headers: { 'Content-Type': 'application/json' }
-        })
+        return storeErrorResponse()
       }
       return handler(req, server)
     }
@@ -329,6 +244,87 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, options.key ?? defaultKey)
 
+  const hasTiers = !!(config.tier && config.tiers)
+  const hasBan = !!config.ban
+  const hasGroup = !!config.group
+  const reset = (key: string) => store.reset(key)
+
+  // Simple path: no tiers, ban or group. Same rules as hitlimit(): check() returns
+  // `Response | null` directly when the key function, skip function and store all return
+  // plain values, and a Promise once one of them returns a promise.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+    const limit = config.limit
+    const windowMs = config.windowMs
+    const blocked = createBlockedResponder(limit, config.response, config.headers)
+
+    // Errors from the key function, the store or the response formatter
+    const fail = (error: unknown, req: Request): Response | null | Promise<Response | null> => {
+      const action = onStoreError(error as Error, req)
+      if (isThenable<'allow' | 'deny'>(action)) {
+        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse() : null)
+      }
+      return action === 'deny' ? storeErrorResponse() : null
+    }
+
+    const finish = (req: Request, key: string, result: StoreResult): Response | null | Promise<Response | null> => {
+      if (result.count <= limit) return null
+      try {
+        return blocked(result.resetAt, key)
+      } catch (error) {
+        return fail(error, req)
+      }
+    }
+
+    const withKey = (req: Request, key: string): Response | null | Promise<Response | null> => {
+      try {
+        const result = store.hit(key, windowMs, limit)
+        if (isThenable<StoreResult>(result)) {
+          return Promise.resolve(result).then(
+            resolved => finish(req, key, resolved),
+            error => fail(error, req)
+          )
+        }
+        return finish(req, key, result)
+      } catch (error) {
+        return fail(error, req)
+      }
+    }
+
+    const afterSkip = (req: Request, server: BunServer): Response | null | Promise<Response | null> => {
+      if (!keyFn) {
+        return withKey(req, server?.requestIP(req)?.address || 'unknown')
+      }
+      let key: string | Promise<string>
+      try {
+        key = keyFn(req)
+      } catch (error) {
+        return fail(error, req)
+      }
+      if (typeof key === 'string') return withKey(req, key)
+      return Promise.resolve(key).then(
+        resolved => withKey(req, resolved),
+        error => fail(error, req)
+      )
+    }
+
+    if (!skipFn) return { check: afterSkip, reset }
+
+    return {
+      // Errors thrown by skip propagate to the caller (not through onStoreError)
+      check(req: Request, server: BunServer): Response | null | Promise<Response | null> {
+        const skipped = skipFn(req)
+        if (skipped === true) return null
+        if (skipped === false) return afterSkip(req, server)
+        return Promise.resolve(skipped).then(resolved => resolved ? null : afterSkip(req, server))
+      },
+      reset
+    }
+  }
+
+  // Full path: tiers, ban or group — delegates to core checkLimit
   return {
     async check(req: Request, server: BunServer): Promise<Response | null> {
       activeServer = server
@@ -354,17 +350,12 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       } catch (error) {
         const action = await config.onStoreError(error as Error, req)
         if (action === 'deny') {
-          return new Response('{"hitlimit":true,"message":"Rate limit error"}', {
-            status: 429,
-            headers: { 'Content-Type': 'application/json' }
-          })
+          return storeErrorResponse()
         }
         return null
       }
     },
 
-    reset(key: string) {
-      return store.reset(key)
-    }
+    reset
   }
 }

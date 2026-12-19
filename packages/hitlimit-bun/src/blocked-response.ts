@@ -1,0 +1,113 @@
+import type { ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
+
+/** Returns the JSON text of a 429 body for one blocked request. */
+export type BlockedBody = (resetIn: number, resetAt: number, key: string) => string
+
+const isPrecomputable = (response: object, base: Record<string, unknown>): boolean => {
+  // `resetIn` already in the object would keep its original position after the spread,
+  // and an own `toJSON` or getter makes the output depend on more than limit and resetIn.
+  if (Object.prototype.propertyIsEnumerable.call(response, 'resetIn')) return false
+  if ('toJSON' in base) return false
+  const descriptors = Object.getOwnPropertyDescriptors(response)
+  for (const name in descriptors) {
+    if (descriptors[name].get) return false
+  }
+  return true
+}
+
+/**
+ * Builds the 429 body text. Same output as
+ * `JSON.stringify({ ...response, limit, remaining: 0, resetIn })` for an object response
+ * and `JSON.stringify(response(info))` for a formatter.
+ *
+ * For an object response the part before `resetIn` never changes, so it is serialized
+ * once here and each blocked request only appends `resetIn`.
+ */
+export function compileBlockedBody(
+  response: ResponseConfig | ResponseFormatter,
+  limit: number
+): BlockedBody {
+  if (typeof response === 'function') {
+    return (resetIn, resetAt, key) => JSON.stringify(response({ limit, remaining: 0, resetIn, resetAt, key }))
+  }
+
+  const base: Record<string, unknown> = { ...response, limit, remaining: 0 }
+  let prefix: string | undefined
+  if (isPrecomputable(response, base)) {
+    try {
+      prefix = JSON.stringify(base).slice(0, -1) + ',"resetIn":'
+    } catch {
+      // Not serializable (BigInt, cycle): keep failing per request, as before
+    }
+  }
+
+  if (prefix === undefined) {
+    return (resetIn) => JSON.stringify({ ...response, limit, remaining: 0, resetIn })
+  }
+  const head = prefix
+  // JSON writes non-finite numbers as null; finite ones the same way String() does
+  return (resetIn) => head + (Number.isFinite(resetIn) ? resetIn : 'null') + '}'
+}
+
+export interface BlockedHeadersConfig {
+  standard: boolean
+  legacy: boolean
+  retryAfter: boolean
+}
+
+/**
+ * Returns a function that builds the full 429 Response for the Bun.serve adapter:
+ * the body from compileBlockedBody and, in this order, Content-Type, RateLimit-*,
+ * X-RateLimit-* and Retry-After.
+ *
+ * The Headers object and the init object are created once per limiter and only the
+ * values that change are set before each Response is built. `new Response()` copies
+ * the headers, so a Response never shares them with the next one.
+ */
+export function createBlockedResponder(
+  limit: number,
+  response: ResponseConfig | ResponseFormatter,
+  config: BlockedHeadersConfig
+): (resetAt: number, key: string) => Response {
+  const body = compileBlockedBody(response, limit)
+  const { standard, legacy, retryAfter } = config
+  const limitText = String(limit)
+
+  const initial: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (standard) {
+    initial['RateLimit-Limit'] = limitText
+    initial['RateLimit-Remaining'] = '0'
+    initial['RateLimit-Reset'] = ''
+  }
+  if (legacy) {
+    initial['X-RateLimit-Limit'] = limitText
+    initial['X-RateLimit-Remaining'] = '0'
+    initial['X-RateLimit-Reset'] = ''
+  }
+  if (retryAfter) initial['Retry-After'] = ''
+
+  const headers = new Headers(initial)
+  const init = { status: 429, headers }
+
+  return (resetAt, key) => {
+    const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+    // Build the body first: a formatter that throws leaves the shared headers untouched
+    const text = body(resetIn, resetAt, key)
+    if (standard || legacy) {
+      const reset = String(Math.ceil(resetAt / 1000))
+      if (standard) headers.set('RateLimit-Reset', reset)
+      if (legacy) headers.set('X-RateLimit-Reset', reset)
+    }
+    if (retryAfter) headers.set('Retry-After', String(resetIn))
+    return new Response(text, init)
+  }
+}
+
+export const STORE_ERROR_BODY = '{"hitlimit":true,"message":"Rate limit error"}'
+
+export function storeErrorResponse(): Response {
+  return new Response(STORE_ERROR_BODY, {
+    status: 429,
+    headers: { 'Content-Type': 'application/json' }
+  })
+}

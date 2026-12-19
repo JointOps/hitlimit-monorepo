@@ -1,10 +1,22 @@
 import { Elysia } from 'elysia'
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
 import { memoryStore } from './stores/memory.js'
+import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 
-export interface ElysiaHitLimitOptions extends HitLimitOptions<{ request: Request }> {
+type ElysiaServer = { requestIP(request: Request): { address: string } | null }
+
+/**
+ * What `key`, `skip`, `tier`, `group` and `onStoreError` receive: the request, and the
+ * server Elysia is listening with (null when the app is called through `app.handle()`).
+ */
+export interface ElysiaHitLimitContext {
+  request: Request
+  server?: ElysiaServer | null
+}
+
+export interface ElysiaHitLimitOptions extends HitLimitOptions<ElysiaHitLimitContext> {
   /**
    * @deprecated Use `store: sqliteStore({ path })` instead.
    *
@@ -20,20 +32,25 @@ export interface ElysiaHitLimitOptions extends HitLimitOptions<{ request: Reques
   name?: string
 }
 
+type SetContext = { headers: Record<string, unknown>, status?: unknown }
+
 let instanceCounter = 0
 
-function getDefaultKey(_ctx: { request: Request }): string {
-  return 'unknown'
+// Client IP from the server Elysia is listening with; 'unknown' when there is none
+// (app.handle() without listen) or it has no address for the request.
+function getDefaultKey(ctx: ElysiaHitLimitContext): string {
+  return ctx.server?.requestIP(ctx.request)?.address || 'unknown'
 }
 
-function buildResponseBody(
-  response: ResponseConfig | ResponseFormatter,
-  info: HitLimitInfo
-): Record<string, any> {
-  if (typeof response === 'function') {
-    return response(info)
-  }
-  return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
+const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
+  !!value && typeof (value as PromiseLike<T>).then === 'function'
+
+function storeErrorResponse(set: SetContext): Response {
+  set.status = 429
+  return new Response(STORE_ERROR_BODY, {
+    status: 429,
+    headers: { 'Content-Type': 'application/json' }
+  })
 }
 
 export function hitlimit(options: ElysiaHitLimitOptions = {}) {
@@ -52,7 +69,6 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, getDefaultKey)
 
-  const hasSkip = !!config.skip
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
@@ -61,52 +77,133 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
   const windowMs = config.windowMs
-  const responseConfig = config.response
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !options.key
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    return new Elysia({ name: pluginName })
-      .onBeforeHandle({ as: 'scoped' }, ({ set }) => {
-        const key = 'unknown'
-        const result = store.hit(key, windowMs, limit) as StoreResult
-        const allowed = result.count <= limit
-        const remaining = Math.max(0, limit - result.count)
-        const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+  // Simple path: no tiers, ban or group.
+  if (!hasTiers && !hasBan && !hasGroup) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+    const blockedBody = compileBlockedBody(config.response, limit)
+    const limitText = String(limit)
 
+    // Writes the rate limit headers and, when over the limit, builds the 429.
+    // Returns undefined when the request may continue.
+    const apply = (set: SetContext, key: string, result: StoreResult): Response | undefined => {
+      const remaining = Math.max(0, limit - result.count)
+      const resetAt = result.resetAt
+
+      if (standardHeaders || legacyHeaders) {
+        const remainingText = String(remaining)
+        const resetText = String(Math.ceil(resetAt / 1000))
         if (standardHeaders) {
-          set.headers['RateLimit-Limit'] = String(limit)
-          set.headers['RateLimit-Remaining'] = String(remaining)
-          set.headers['RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
+          set.headers['RateLimit-Limit'] = limitText
+          set.headers['RateLimit-Remaining'] = remainingText
+          set.headers['RateLimit-Reset'] = resetText
         }
         if (legacyHeaders) {
-          set.headers['X-RateLimit-Limit'] = String(limit)
-          set.headers['X-RateLimit-Remaining'] = String(remaining)
-          set.headers['X-RateLimit-Reset'] = String(Math.ceil(result.resetAt / 1000))
+          set.headers['X-RateLimit-Limit'] = limitText
+          set.headers['X-RateLimit-Remaining'] = remainingText
+          set.headers['X-RateLimit-Reset'] = resetText
         }
+      }
 
-        if (!allowed) {
-          if (retryAfterHeader) {
-            set.headers['Retry-After'] = String(resetIn)
+      if (result.count <= limit) return undefined
+
+      const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      if (retryAfterHeader) {
+        set.headers['Retry-After'] = String(resetIn)
+      }
+      const text = blockedBody(resetIn, resetAt, key)
+      set.status = 429
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      for (const name in set.headers) {
+        const value = set.headers[name]
+        if (value != null) headers[name] = String(value)
+      }
+      return new Response(text, { status: 429, headers })
+    }
+
+    // Errors from the key function, the store or the response formatter
+    const fail = (error: unknown, ctx: ElysiaHitLimitContext, set: SetContext): Response | undefined | Promise<Response | undefined> => {
+      const action = onStoreError(error as Error, ctx)
+      if (isThenable<'allow' | 'deny'>(action)) {
+        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse(set) : undefined)
+      }
+      return action === 'deny' ? storeErrorResponse(set) : undefined
+    }
+
+    // Elysia decides when it builds a route whether to await a hook, from the hook's
+    // source (an `async` function, or a body that calls and returns another function),
+    // not from what the hook returns. A hook it treats as synchronous must therefore
+    // never return a promise. That is only certain with the default key, no skip, a store
+    // that declares itself synchronous (isSync) and the default onStoreError, so only that
+    // case gets a hook written to be compiled as synchronous. Everything else uses a hook
+    // Elysia awaits, which itself still returns plain values whenever the key, skip and
+    // store do, and only waits on what actually returns a promise.
+    if (!keyFn && !skipFn && store.isSync === true && !options.onStoreError) {
+      return new Elysia({ name: pluginName })
+        .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => {
+          const key = server?.requestIP(request)?.address || 'unknown'
+          let blocked: Response | undefined
+          try {
+            blocked = apply(set as SetContext, key, store.hit(key, windowMs, limit) as StoreResult)
+          } catch {
+            // A store or formatter error: the default onStoreError allows the request
           }
-          const body = buildResponseBody(responseConfig, {
-            limit, remaining: 0, resetIn, resetAt: result.resetAt, key
-          })
-          set.status = 429
-          const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-          for (const [k, v] of Object.entries(set.headers)) {
-            if (v != null) headers[k] = String(v)
-          }
-          return new Response(JSON.stringify(body), { status: 429, headers })
+          return blocked
+        })
+    }
+
+    const withKey = (ctx: ElysiaHitLimitContext, set: SetContext, key: string): Response | undefined | Promise<Response | undefined> => {
+      try {
+        const result = store.hit(key, windowMs, limit)
+        if (isThenable<StoreResult>(result)) {
+          return Promise.resolve(result)
+            .then(resolved => apply(set, key, resolved))
+            .then(undefined, error => fail(error, ctx, set))
         }
-      })
+        return apply(set, key, result)
+      } catch (error) {
+        return fail(error, ctx, set)
+      }
+    }
+
+    const afterSkip = (ctx: ElysiaHitLimitContext, set: SetContext): Response | undefined | Promise<Response | undefined> => {
+      if (!keyFn) return withKey(ctx, set, getDefaultKey(ctx))
+      let key: string | Promise<string>
+      try {
+        key = keyFn(ctx)
+      } catch (error) {
+        return fail(error, ctx, set)
+      }
+      if (typeof key === 'string') return withKey(ctx, set, key)
+      return Promise.resolve(key).then(
+        resolved => withKey(ctx, set, resolved),
+        error => fail(error, ctx, set)
+      )
+    }
+
+    // Errors thrown by skip propagate to Elysia's error handling (not through onStoreError)
+    const check = (request: Request, server: ElysiaServer | null, set: SetContext): Response | undefined | Promise<Response | undefined> => {
+      const ctx: ElysiaHitLimitContext = { request, server }
+      if (skipFn) {
+        const skipped = skipFn(ctx)
+        if (skipped === true) return undefined
+        if (skipped !== false) {
+          return Promise.resolve(skipped).then(resolved => resolved ? undefined : afterSkip(ctx, set))
+        }
+      }
+      return afterSkip(ctx, set)
+    }
+
+    return new Elysia({ name: pluginName })
+      .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => check(request, server, set as SetContext))
   }
 
-  // Full path: async with checkLimit
+  // Full path: tiers, ban or group — delegates to core checkLimit
   return new Elysia({ name: pluginName })
-    .onBeforeHandle({ as: 'scoped' }, async ({ request, set }) => {
-      const ctx = { request }
+    .onBeforeHandle({ as: 'scoped' }, async ({ request, server, set }) => {
+      const ctx: ElysiaHitLimitContext = { request, server }
 
       if (config.skip) {
         const shouldSkip = await config.skip(ctx)
@@ -133,11 +230,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
       } catch (error) {
         const action = await config.onStoreError(error as Error, ctx)
         if (action === 'deny') {
-          set.status = 429
-          return new Response(JSON.stringify({ hitlimit: true, message: 'Rate limit error' }), {
-            status: 429,
-            headers: { 'Content-Type': 'application/json' }
-          })
+          return storeErrorResponse(set as SetContext)
         }
       }
     })
