@@ -35,6 +35,26 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 5
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      dragonfly:
+        image: docker.dragonflydb.io/dragonflydb/dragonfly
+        ports:
+          - 6382:6379
+        options: >-
+          --ulimit memlock=-1
+      # The -lua build is required: the plain image has no scripting
+      kividb:
+        image: kividb/kividb:v1.3.0-lua
+        ports:
+          - 6383:6380
       mongodb:
         image: mongo:7-jammy
         ports:
@@ -62,7 +82,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
+      - uses: pnpm/action-setup@v4
         with:
           version: 9
 
@@ -81,6 +101,9 @@ jobs:
         run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
         env:
           REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
           POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
           MONGODB_URL: mongodb://localhost:27017
           MYSQL_HOST: localhost
@@ -104,6 +127,39 @@ jobs:
         image: redis:7
         ports:
           - 6379:6379
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      dragonfly:
+        image: docker.dragonflydb.io/dragonflydb/dragonfly
+        ports:
+          - 6382:6379
+        options: >-
+          --ulimit memlock=-1
+      # The -lua build is required: the plain image has no scripting
+      kividb:
+        image: kividb/kividb:v1.3.0-lua
+        ports:
+          - 6383:6380
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: hitlimit_test
+          POSTGRES_USER: hitlimit
+          POSTGRES_PASSWORD: hitlimit
+        options: >-
+          --health-cmd "pg_isready -U hitlimit -d hitlimit_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
       mongodb:
         image: mongo:7-jammy
         ports:
@@ -131,12 +187,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: oven-sh/setup-bun@v1
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ matrix.bun-version }}
 
       # Need pnpm/node to build @joint-ops/hitlimit-types dependency
-      - uses: pnpm/action-setup@v2
+      - uses: pnpm/action-setup@v4
         with:
           version: 9
 
@@ -164,6 +220,10 @@ jobs:
         run: bun test
         env:
           REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
+          POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
           MONGODB_URL: mongodb://localhost:27017
           MYSQL_HOST: localhost
           MYSQL_PORT: 3306
@@ -181,7 +241,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
+      - uses: pnpm/action-setup@v4
         with:
           version: 9
 
@@ -190,7 +250,7 @@ jobs:
           node-version: 20
           cache: 'pnpm'
 
-      - uses: oven-sh/setup-bun@v1
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
@@ -218,7 +278,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
+      - uses: pnpm/action-setup@v4
         with:
           version: 9
 

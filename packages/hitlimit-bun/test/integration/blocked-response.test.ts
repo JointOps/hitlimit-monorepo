@@ -130,7 +130,7 @@ describe('Bun.serve 429 response bytes', () => {
           }
         })
       })
-      const lines = raw.split('\r\n').filter(l => !/^(Date|Retry-After):/.test(l))
+      const lines = raw.split('\r\n').filter(l => !/^(Date|Retry-After|Connection):/.test(l))
       const resetIn = /Retry-After: (-?\d+)/.exec(raw)![1]
       const body = `{"hitlimit":true,"message":"Whoa there! Rate limit exceeded.","limit":4,"remaining":0,"resetIn":${resetIn}}`
       expect(lines).toEqual([
