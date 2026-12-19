@@ -226,6 +226,29 @@ router.<span class="fn">post</span>(<span class="str">'/token/refresh'</span>, l
     <li><strong>5 2FA attempts:</strong> Allows human error but prevents brute forcing 6-digit codes</li>
   </ul>
 
+  <h2 id="failed-only">Count Only Failed Logins</h2>
+
+  <p>With the limits above, a user who logs in successfully five times in 15 minutes (several devices, expiring sessions) is locked out like an attacker. <code>skipSuccessfulRequests: true</code> counts only failed attempts: each login is counted on the way in, and refunded once a 2xx or 3xx response has been sent. <code>reset()</code> clears a client's remaining failures, for instance after a password reset.</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Failed logins only</span></div>
+    <pre><code>{`export const loginLimit = hitlimit({
+  store: redis,
+  limit: 5,
+  window: '15m',
+  key: (req) => 'login:' + req.body.email?.toLowerCase() + ':' + req.ip,
+  skipSuccessfulRequests: true,   // 401s count, successful logins are refunded
+  onStoreError: () => 'deny'
+})
+
+app.post('/login', loginLimit, authController.login)
+
+// After the user resets their password, forget their failed attempts
+await loginLimit.reset('login:' + email + ':' + ip)`}</code></pre>
+  </div>
+
+  <p>Your login handler must answer failures with a 4xx status (401, 403) for this to work; any status of 400 and above counts as a failure unless you pass <code>isFailure</code>. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="auto-ban">Auto-Ban Repeat Offenders</h2>
 
   <p>For enhanced protection, automatically ban keys that keep hitting the limit. The ban applies to the rate limit key

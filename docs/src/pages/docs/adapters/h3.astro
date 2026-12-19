@@ -4,15 +4,13 @@ import Tabs from '../../../components/Tabs.astro';
 ---
 
 <DocsLayout
-  title="h3 v2 Rate Limit Middleware | hitlimit"
-  description="h3 v2 rate limiting with hitlimit: global or per-route handlers, custom keys, tiers, bans and shared stores. h3 v1, and so Nuxt 3 and 4, is not supported."
-  keywords="h3 rate limit, h3 rate limiter, h3 middleware rate limiting, h3 v2 rate limit, unjs h3 rate limit, nitro rate limit, h3 api throttle"
+  title="h3 Rate Limit Middleware (v1 and v2) | hitlimit"
+  description="h3 rate limiting with hitlimit, for h3 v1 (Nuxt 3 and 4, Nitro 2) and h3 v2: global or per-route handlers, custom keys, tiers, bans and shared stores."
+  keywords="h3 rate limit, h3 rate limiter, h3 middleware rate limiting, h3 v1 rate limit, h3 v2 rate limit, unjs h3 rate limit, nitro rate limit, nuxt rate limit, h3 api throttle"
 >
   <h1>h3 Adapter</h1>
 
-  <p>The h3 adapter, exported from <code>@joint-ops/hitlimit/h3</code>, returns an h3 event handler that works as global middleware or as route middleware. It is written for <strong>h3 v2</strong> (<code>event.req</code>, <code>event.res</code>); the peer dependency is <code>h3 &gt;=2.0.0</code>.</p>
-
-  <p><strong>h3 v1 is not supported, and neither are Nuxt 3 and Nuxt 4</strong>, which ship h3 v1.</p>
+  <p>The h3 adapter, exported from <code>@joint-ops/hitlimit/h3</code>, returns an h3 event handler that works as global middleware or as route middleware. It works with <strong>h3 v2</strong> (<code>event.req</code>, <code>event.res</code>) and <strong>h3 v1</strong> from 1.8 (<code>event.node</code>), which Nuxt 3, Nuxt 4 and Nitro 2 ship; the peer dependency is <code>h3 &gt;=1.8.0</code>. The adapter does not import h3 itself: it uses the event it is given, so it runs on whichever major your app installed. For Nuxt, see <a href="/docs/adapters/nuxt">Nuxt and Nitro</a>.</p>
 
   <h2 id="installation">Installation</h2>
 
@@ -66,11 +64,33 @@ app.<span class="fn">post</span>(<span class="str">'/login'</span>, <span class=
 app.<span class="fn">get</span>(<span class="str">'/public'</span>, () =&gt; <span class="str">'not limited'</span>)</code></pre>
   </div>
 
-  <p>The source also describes use as the default export of a Nitro v3 <code>server/middleware/*.ts</code> file (<code>defineHandler(hitlimit(...))</code>). That has not been tested inside Nitro.</p>
+  <p>The same handler works as the default export of a Nitro <code>server/middleware/*.ts</code> file; see <a href="/docs/adapters/nuxt">Nuxt and Nitro</a>.</p>
+
+  <h2 id="h3-v1">h3 v1</h2>
+
+  <p>With h3 v1, register the handler with <code>app.use()</code> as above (<code>createApp()</code>, <code>toNodeListener(app)</code>). On an allowed request it sets the headers on <code>event.node.res</code> and returns <code>undefined</code>; on a blocked one it sets status 429 and returns the body. The handler is marked as an h3 handler, so v1 does not warn about an implicit event handler.</p>
+
+  <p>v1's per-route <code>onRequest</code> hooks ignore what they return, so they cannot end a request. To limit a single route on v1, call the limiter from the route:</p>
+
+  <div class="code-block">
+    <pre><code>{`import { createApp, createRouter, defineEventHandler } from 'h3'
+import { hitlimit } from '@joint-ops/hitlimit/h3'
+
+const loginLimit = hitlimit({ limit: 5, window: '15m' })
+const router = createRouter()
+
+router.post('/login', defineEventHandler(async (event) => {
+  const blocked = await loginLimit(event)   // the 429 body, or undefined
+  if (blocked) return blocked
+  return { ok: true }
+}))`}</code></pre>
+  </div>
+
+  <p>The default key on v1 is the connection address (<code>event.context.clientAddress</code>, else <code>event.node.req.socket.remoteAddress</code>), as <code>getRequestIP(event)</code> returns it.</p>
 
   <h2 id="default-key">Default Key and Proxies</h2>
 
-  <p>The default key is <code>getRequestIP(event)</code>: the address the server runtime resolved for the connection. <code>X-Forwarded-For</code> is not read, because clients can set it. When no address is known, the key is <code>'unknown'</code>, shared by every such request.</p>
+  <p>The default key is what <code>getRequestIP(event)</code> returns: the address the server runtime resolved for the connection. <code>X-Forwarded-For</code> is not read, because clients can set it. When no address is known, the key is <code>'unknown'</code>, shared by every such request.</p>
 
   <p>Behind a reverse proxy, every request arrives from the proxy's address. Set <code>trustProxy</code> to what runs in front of your app and hitlimit reads the client address from that proxy's header, ignoring entries the client wrote:</p>
 
@@ -93,6 +113,8 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   key: (event) =&gt; event.req.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) || <span class="str">'anonymous'</span>
 {"}"}))</code></pre>
   </div>
+
+  <p>The <code>key</code>, <code>skip</code>, <code>tier</code> and <code>group</code> functions receive the event of the major you run: on h3 v1 read headers with <code>getRequestHeader(event, 'x-api-key')</code> (or <code>event.node.req.headers</code>).</p>
 
   <h2 id="skip-requests">Skipping Requests</h2>
 
@@ -147,11 +169,26 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
 {"}"}))</code></pre>
   </div>
 
-  <p>With no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the handler returns synchronously. Anything that returns a promise, such as a network store, is awaited.</p>
+  <p>With no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the handler returns synchronously. Anything that returns a promise, such as a network store, is awaited.</p>
+
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p>The handler also has <code>get(keyOrEvent)</code> and <code>reset(keyOrEvent)</code>, on both majors: pass the event to reach the handler's counter, or the string your <code>key</code> returns. With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, a request is refunded by its response status: on v2 the returned <code>Response</code> or <code>event.res.status</code> after the route handler ran (a thrown error counts as its status, else 500); on v1 the Node.js response once it has finished (an aborted response is not refunded).</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+app.use(loginLimit)
+
+app.get('/login/status', (event) => loginLimit.get(event))
+await loginLimit.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>
+    <li><a href="/docs/adapters/nuxt">Nuxt and Nitro</a> - server middleware for Nuxt 3 and 4</li>
     <li><a href="/docs/configuration/options">Configuration Options</a> - All available options</li>
     <li><a href="/docs/stores/overview">Stores</a> - Memory, SQLite, Redis and more</li>
     <li><a href="/docs/adapters/web">Web Request/Response Adapter</a> - Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers</li>

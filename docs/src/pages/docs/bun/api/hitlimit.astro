@@ -20,8 +20,8 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
     The <code>@joint-ops/hitlimit-bun</code> package exports two main functions for rate limiting (it also exports <code>memoryStore</code>, <code>checkLimit</code>, the <code>DEFAULT_*</code> constants and types; other stores are imported from <code>@joint-ops/hitlimit-bun/stores/*</code>):
   </p>
   <ul>
-    <li><code>hitlimit(options, handler)</code> — wraps a request handler, returns a Bun-compatible fetch function</li>
-    <li><code>createHitLimit(options)</code> — returns a <code>{"{"} check, reset {"}"}</code> object for manual control</li>
+    <li><code>hitlimit(options, handler)</code> — wraps a request handler, returns a Bun-compatible fetch function that also has <code>get</code> and <code>reset</code></li>
+    <li><code>createHitLimit(options)</code> — returns a <code>{"{"} check, get, reset, refund {"}"}</code> object for manual control</li>
   </ul>
 
   <h2 id="hitlimit">hitlimit(options, handler)</h2>
@@ -60,12 +60,27 @@ Bun.<span class="fn">serve</span>({"{"}
   <div class="code-block">
     <pre><code><span class="kw">function</span> <span class="fn">createHitLimit</span>(options: HitLimitOptions): {"{"}
   <span class="fn">check</span>(req: Request, server: BunServer): Promise&lt;Response | <span class="kw">null</span>&gt;
-  <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">get</span>(keyOrRequest: <span class="kw">string</span> | Request, server?: BunServer): Promise&lt;HitLimitInfo | <span class="kw">null</span>&gt;
+  <span class="fn">reset</span>(keyOrRequest: <span class="kw">string</span> | Request, server?: BunServer): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">refund</span>(req: Request, status?: <span class="kw">number</span>): Promise&lt;<span class="kw">void</span>&gt;
 {"}"}</code></pre>
   </div>
 
   <p>Returns an object for manual rate limit control. <code>check()</code> returns a 429 <code>Response</code> if rate limited, or <code>null</code> if the request should proceed.</p>
-  <p><code>reset(key)</code> clears everything stored for the key: its counter, both windows of <code>algorithm: 'sliding-window'</code>, its token bucket and every rule of <code>limits</code>.</p>
+  <p><code>reset(keyOrRequest)</code> clears everything stored for the key: its counter, both windows of <code>algorithm: 'sliding-window'</code>, its token bucket, every rule of <code>limits</code> and, on the built-in stores, its ban and violation count. <code>get(keyOrRequest)</code> reads the same state without counting (<code>null</code> when nothing is stored). A request goes through your <code>key</code>, <code>tier</code> and <code>group</code> like <code>check()</code>; with the default key pass the <code>server</code> too, so the client address can be read. A string is what your <code>key</code> returns (a static <code>group</code> prefix is added). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for the details, which are the same in both packages.</p>
+  <p><code>refund(req, status?)</code> works with <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>: <code>check()</code> never sees your response, so report its status and the request is refunded if it should not count. Without a status it is refunded unconditionally; without either option it throws a <code>ConfigError</code>. See <a href="/docs/configuration/skip-responses#refund">refund() for check()</a>.</p>
+
+  <h3 id="get-reset">get() and reset() on hitlimit()</h3>
+
+  <div class="code-block">
+    <pre><code>{`const fetch = hitlimit({ limit: 5, window: '15m' }, handler)
+
+Bun.serve({ port: 3000, fetch })
+
+// Elsewhere, e.g. an admin route: clear a client by IP (the default key)
+await fetch.reset('203.0.113.7')
+const info = await fetch.get('203.0.113.7')   // null: nothing stored`}</code></pre>
+  </div>
 
   <div class="code-block">
     <div class="code-header">
@@ -107,6 +122,9 @@ Bun.<span class="fn">serve</span>({"{"}
       <tr><td><code>limits</code></td><td>Array&lt;{"{"} limit, window, name? {"}"}&gt;</td><td>-</td><td>Several limits on one route; use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
       <tr><td><code>cost</code></td><td>number | (req: Request) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
       <tr><td><code>skip</code></td><td>(req: Request) =&gt; boolean | Promise&lt;boolean&gt;</td><td>-</td><td>Skip rate limiting for certain requests</td></tr>
+      <tr><td><code>skipSuccessfulRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response fails (logins). See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a></td></tr>
+      <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Cannot be combined with <code>skipSuccessfulRequests</code></td></tr>
+      <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>What counts as a failed response for the two options above</td></tr>
       <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. Ignored when <code>key</code> is set. See <a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object bodies also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code>; a function's return value is sent as-is</td></tr>

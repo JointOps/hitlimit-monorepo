@@ -1,8 +1,10 @@
 import type { IncomingMessage } from 'http'
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
-import { resetKey, simpleCounter } from './core/strategy.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { refundControl } from './core/refund.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
@@ -24,9 +26,18 @@ function defaultKeyFor(options: HitLimitOptions<IncomingMessage>): (req: Incomin
   return (req) => resolve(req, req.socket?.remoteAddress)
 }
 
-export interface HitLimiter {
+export type { LimiterControls }
+
+export interface HitLimiter extends LimiterControls<IncomingMessage> {
   check(req: IncomingMessage): HitLimitResult | Promise<HitLimitResult>
-  reset(key: string): Promise<void> | void
+  /**
+   * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how the request
+   * that `check(req)` let through ended. With a `status`, it is refunded when the option says
+   * so; without one it is refunded unconditionally. Requests that were blocked, skipped or
+   * never counted have nothing to refund. Never rejects (store errors go to `logger.warn`).
+   * Throws a `ConfigError` when neither option is set.
+   */
+  refund(req: IncomingMessage, status?: number): Promise<void>
 }
 
 export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): HitLimiter {
@@ -42,6 +53,11 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   const limit = config.limit
   const windowMs = config.windowMs
   const logger = config.logger
+
+  // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
+  const refunds = refundControl<IncomingMessage>(config)
+  // get(keyOrReq) / reset(keyOrReq)
+  const { get, reset } = limiterControls(config)
 
   const skippedResult = (): HitLimitResult => ({
     allowed: true,
@@ -137,9 +153,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       )
     }
 
-    const reset = (key: string) => resetKey(config, key)
-
-    if (!skipFn) return { check: afterSkip, reset }
+    if (!skipFn) return { check: afterSkip, get, reset, refund: refunds.refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -149,7 +163,9 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
         if (skipped === false) return afterSkip(req)
         return Promise.resolve(skipped).then(resolved => resolved ? skippedResult() : afterSkip(req))
       },
-      reset
+      get,
+      reset,
+      refund: refunds.refund
     }
   }
 
@@ -164,6 +180,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       try {
         const result = await checkLimit(config, req)
         if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        else refunds.keep(req, result)
         return result
       } catch (error) {
         const action = await config.onStoreError(error as Error, req)
@@ -172,8 +189,8 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       }
     },
 
-    reset(key: string) {
-      return resetKey(config, key)
-    }
+    get,
+    reset,
+    refund: refunds.refund
   }
 }

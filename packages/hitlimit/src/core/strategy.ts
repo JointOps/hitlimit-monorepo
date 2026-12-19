@@ -28,12 +28,15 @@ import { logBan } from './log.js'
 export interface Counter {
   /** True when every call returns a plain value (the store is synchronous). */
   isSync?: boolean
-  /** Count `cost` (default: the static `cost` option) and say whether it fits. Blocked requests count nothing. */
-  hit(key: string, windowMs: number, limit: number, cost?: number): StoreResult | Promise<StoreResult>
+  /**
+   * Count `cost` (default: the static `cost` option) and say whether it fits. Blocked requests
+   * count nothing. `now` (default `Date.now()`) picks the sliding window's slot.
+   */
+  hit(key: string, windowMs: number, limit: number, cost?: number, now?: number): StoreResult | Promise<StoreResult>
   /** What `hit` would answer, without counting. */
   peek(key: string, windowMs: number, limit: number, cost: number): StoreResult | Promise<StoreResult>
-  /** Give back `cost` counted by an earlier `hit`. */
-  refund(key: string, windowMs: number, limit: number, cost: number): unknown
+  /** Give back `cost` counted by an earlier `hit` (made at time `at`, default now). */
+  refund(key: string, windowMs: number, limit: number, cost: number, at?: number): unknown
   /** Every store key `key` uses for this window. */
   keys(key: string, windowMs: number): string[]
 }
@@ -140,8 +143,8 @@ export function slidingCounter(store: HitLimitStore, defaultCost: number, logger
 
   return {
     isSync: store.isSync,
-    hit(key, windowMs, limit, cost = defaultCost) {
-      const now = Date.now()
+    hit(key, windowMs, limit, cost = defaultCost, at) {
+      const now = at ?? Date.now()
       const w = Math.floor(now / windowMs)
       const currentKey = key + ':' + w
       const current = store.hit(currentKey, windowMs * 2, limit, cost)
@@ -171,8 +174,9 @@ export function slidingCounter(store: HitLimitStore, defaultCost: number, logger
       }
       return finish(current as StoreResult | null, previous as StoreResult | null)
     },
-    refund(key, windowMs, limit, cost) {
-      const currentKey = key + ':' + Math.floor(Date.now() / windowMs)
+    refund(key, windowMs, limit, cost, at) {
+      // The slot the request was counted in, even if the window has moved on since
+      const currentKey = key + ':' + Math.floor((at ?? Date.now()) / windowMs)
       return refundSafely(logger, currentKey, () => store.hit(currentKey, windowMs * 2, limit, -cost))
     },
     keys(key, windowMs) {
@@ -249,6 +253,8 @@ export function counterFor(config: ResolvedConfig<any>): Counter {
  * - `null` when the request must take the full path (`limits`, or a `cost` function).
  */
 export function simpleCounter(config: ResolvedConfig<any>): Pick<Counter, 'hit' | 'isSync'> | null {
+  // skipSuccessfulRequests / skipFailedRequests: the full path keeps a receipt for the refund
+  if (config.refundWhen) return null
   if (isDefault(config)) return config.store
   if (config.limits || typeof config.cost === 'function') return null
   return counterFor(config)
@@ -287,7 +293,8 @@ export function resetKey(config: ResolvedConfig<any>, key: string): Promise<void
   if (pending.length > 0) return Promise.all(pending).then(() => undefined)
 }
 
-const ruleKey = (key: string, rule: ResolvedLimitRule) => key + ':' + rule.windowMs
+/** The store key a rule of `limits` counts `key` under. */
+export const ruleKey = (key: string, rule: ResolvedLimitRule) => key + ':' + rule.windowMs
 
 /** The integer a cost function's result counts as: fractions rounded down, anything else invalid is 0. */
 export function normalizeCost(value: unknown): number {
@@ -301,13 +308,43 @@ interface Decision {
   limit: number
   windowMs: number
   policy: string | undefined
+  /** With limits, allowed: what each rule's hit answered (a fixed window's resetAt bounds its refund) */
+  counted?: StoreResult[]
+}
+
+/**
+ * What an allowed request counted, kept for `skipSuccessfulRequests` /
+ * `skipFailedRequests` so the refund gives back exactly that (see core/refund.ts).
+ */
+export interface Receipt {
+  /** The key as stored (group prefix included; with limits, before the rule suffix) */
+  key: string
+  windowMs: number
+  limit: number
+  cost: number
+  /** When it was counted: picks the sliding window's slot */
+  at: number
+  /** Fixed window: when each counted window ends (one per rule with limits). A later refund is dropped. */
+  resetAt: number[]
+}
+
+const receipts = new WeakMap<HitLimitResult, Receipt>()
+
+/** Records what an allowed result counted. Only called when the config refunds. */
+export function attachReceipt(result: HitLimitResult, receipt: Receipt): void {
+  receipts.set(result, receipt)
+}
+
+/** What `result` counted, when the config refunds and the request was allowed and counted. */
+export function receiptOf(result: HitLimitResult): Receipt | undefined {
+  return receipts.get(result)
 }
 
 // `limits`: every rule must allow the request. Rules are read first (peek), so a request
 // blocked by one rule counts against none; only then are they all counted. A rule that
 // turns out full at that point (a concurrent request got there first) blocks the request,
 // and the rules that did count it are refunded.
-async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRule[], cost: number): Promise<Decision> {
+async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRule[], cost: number, at: number): Promise<Decision> {
   const decision = (results: StoreResult[], blocked: boolean): Decision => {
     let pick = -1
     for (let i = 0; i < rules.length; i++) {
@@ -329,11 +366,11 @@ async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRul
 
   const counted = await Promise.all(rules.map(rule => {
     // Copy: sync stores may reuse one result object across calls
-    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost)).then(r => ({ count: r.count, resetAt: r.resetAt }))
+    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)).then(r => ({ count: r.count, resetAt: r.resetAt }))
   }))
   const over = counted.map((result, i) => result.count > rules[i].limit)
-  if (!over.some(Boolean)) return decision(counted, false)
-  await Promise.all(rules.map((rule, i) => over[i] ? undefined : counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost)))
+  if (!over.some(Boolean)) return { ...decision(counted, false), counted }
+  await Promise.all(rules.map((rule, i) => over[i] ? undefined : counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)))
   return decision(counted, true)
 }
 
@@ -373,11 +410,12 @@ export async function checkWithStrategy<TRequest>(
   }
 
   const counter = counterFor(config)
+  const at = Date.now()
   let d: Decision
   if (config.limits) {
-    d = await checkRules(counter, key, config.limits, cost)
+    d = await checkRules(counter, key, config.limits, cost, at)
   } else {
-    const r = await counter.hit(key, windowMs, limit, cost)
+    const r = await counter.hit(key, windowMs, limit, cost, at)
     d = { count: r.count, resetAt: r.resetAt, limit, windowMs, policy: tierName }
   }
 
@@ -406,12 +444,19 @@ export async function checkWithStrategy<TRequest>(
     }
   }
 
-  return {
+  const result: HitLimitResult = {
     allowed,
     info,
     headers: buildHeaders(info, config.headers, allowed, d.windowMs, d.policy),
     body: allowed ? {} : buildBody(config.response, info)
   }
+  if (allowed && cost > 0 && config.refundWhen) {
+    attachReceipt(result, {
+      key, windowMs, limit, cost, at,
+      resetAt: d.counted ? d.counted.map(r => r.resetAt) : [d.resetAt]
+    })
+  }
+  return result
 }
 
 export { isDefault as usesDefaultCounting }

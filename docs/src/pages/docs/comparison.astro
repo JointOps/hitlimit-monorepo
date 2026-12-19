@@ -24,7 +24,7 @@ const libraries = [
     version: '1.5.0',
     license: 'MIT',
     deps: '1 (its own types package)',
-    frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v2, Node.js http, Web Request/Response, Bun.serve, Elysia',
+    frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v1 and v2 (Nuxt), Node.js http, Web Request/Response, Bun.serve, Elysia',
     window: "window: '15m' string or ms",
     stores: 'Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL (built in)',
   },
@@ -161,14 +161,13 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
   <p><strong>What express-rate-limit has that hitlimit does not:</strong></p>
   <ul>
-    <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code>, to stop counting responses by status.</li>
     <li>A <code>limit</code> that can be a function, and <code>handler</code>, <code>statusCode</code>, <code>requestPropertyName</code>, <code>identifier</code> and <code>validate</code> options.</li>
     <li>A much larger user base and community, and a choice of external store packages.</li>
   </ul>
   <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
   <ul>
     <li>The same options on nine other frameworks and on Bun.</li>
-    <li>Nine stores in the package itself (SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and memory).</li>
+    <li>Eleven stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects).</li>
     <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
     <li><code>'15m'</code>-style windows.</li>
   </ul>
@@ -183,7 +182,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
   <p><strong>What rate-limiter-flexible has that hitlimit does not:</strong></p>
   <ul>
-    <li><code>penalty</code>, <code>reward</code>, <code>get</code>, <code>set</code>, <code>block</code> and <code>delete</code> methods. (Both have weighted requests: rate-limiter-flexible's points, hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>.)</li>
+    <li><code>penalty</code>, <code>reward</code>, <code>set</code> and <code>block</code> methods. (Both have weighted requests, rate-limiter-flexible's points and hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>, and both can read and clear a key: its <code>get</code> and <code>delete</code>, hitlimit's <a href="/docs/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a>.)</li>
     <li>More backends: Memcached, DynamoDB, Prisma, and Node.js cluster or PM2 without an external store.</li>
     <li><code>RateLimiterQueue</code>, <code>BurstyRateLimiter</code>, <code>RateLimiterUnion</code> and an allow/deny-list wrapper.</li>
     <li>An insurance strategy (a fallback limiter while the store is down) and in-memory blocking to avoid store round-trips for blocked keys.</li>
@@ -219,7 +218,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li><code>webSocketLimiter</code> for Hono WebSocket handlers.</li>
     <li>A Cloudflare rate limit binding option and an <code>unstorage</code>-backed store (so any unstorage driver).</li>
-    <li><code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, and a <code>limit</code> function.</li>
+    <li>A <code>limit</code> function.</li>
   </ul>
   <p><strong>What hitlimit has that hono-rate-limiter does not:</strong></p>
   <ul>
@@ -235,7 +234,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What elysia-rate-limit has that hitlimit does not:</strong></p>
   <ul>
     <li><code>scoping</code> (<code>'global'</code> or <code>'scoped'</code>) to apply the plugin to one Elysia instance and its descendants.</li>
-    <li>Refunds a request's count when the request errors (<code>countFailedRequest: false</code>, the default), and a <code>max</code> that can be a function.</li>
+    <li>A <code>max</code> that can be a function. (Both can give a request's count back when it fails: elysia-rate-limit by default with <code>countFailedRequest: false</code>, hitlimit when you set <a href="/docs/configuration/skip-responses"><code>skipFailedRequests</code></a>.)</li>
   </ul>
   <p><strong>What hitlimit has that elysia-rate-limit does not:</strong></p>
   <ul>

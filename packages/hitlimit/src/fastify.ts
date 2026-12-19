@@ -4,12 +4,27 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptBook, settle } from './core/refund.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
 import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
+
+export type { LimiterControls }
+
+declare module 'fastify' {
+  interface FastifyInstance {
+    /**
+     * `get(keyOrRequest)` and `reset(keyOrRequest)` for the limiter registered in this scope
+     * (the first one, when several are registered in the same scope): read a client's state
+     * without counting, and clear it. `await app.hitlimit.reset('user:42')`.
+     */
+    hitlimit: LimiterControls<FastifyRequest>
+  }
+}
 
 function getDefaultKey(req: FastifyRequest): string {
   return req.ip || 'unknown'
@@ -45,6 +60,9 @@ async function hitlimitPlugin(
   const config = resolveConfig(options, store, defaultKey)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
+
+  // fastify.hitlimit.get / .reset. A second limiter in the same scope keeps the first one's.
+  if (!fastify.hasDecorator('hitlimit')) fastify.decorate('hitlimit', limiterControls(config))
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -185,6 +203,19 @@ async function hitlimitPlugin(
     return
   }
 
+  // skipSuccessfulRequests / skipFailedRequests: refund in onResponse, which Fastify runs
+  // once the response has been sent. An aborted response does not finish, so it is not refunded.
+  const receipts = config.refundWhen ? receiptBook<FastifyRequest>() : null
+  if (receipts !== null) {
+    fastify.addHook('onResponse', (request: FastifyRequest, reply: FastifyReply, done: HookDone) => {
+      const receipt = receipts.take(request)
+      // Fastify also runs onResponse on a response error; one that was cut off is not refunded
+      const cutOff = reply.raw.destroyed && !reply.raw.writableFinished
+      if (receipt !== undefined && !cutOff) settle(config, receipt, reply.statusCode)
+      done()
+    })
+  }
+
   // Full path: async with checkLimit
   fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     if (config.skip) {
@@ -204,6 +235,7 @@ async function hitlimitPlugin(
         logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
+      if (receipts !== null) receipts.keep(request, result)
     } catch (error) {
       const action = await config.onStoreError(error as Error, request)
       logStoreError(logger, error, action)

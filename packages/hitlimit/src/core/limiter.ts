@@ -3,7 +3,7 @@ import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
-import { checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import { attachReceipt, checkWithStrategy, usesDefaultCounting } from './strategy.js'
 
 // Fast result for optimized path - minimal object creation
 export interface FastResult {
@@ -190,7 +190,11 @@ export async function checkLimit<TRequest>(
       logBan(config.logger, key, r.banExpiresAt)
     }
 
-    return { allowed, info, headers: buildHeaders(info, config.headers, allowed, windowMs, tierName), body: allowed ? {} : buildBody(config.response, info) }
+    const counted: HitLimitResult = { allowed, info, headers: buildHeaders(info, config.headers, allowed, windowMs, tierName), body: allowed ? {} : buildBody(config.response, info) }
+    if (allowed && config.refundWhen) {
+      attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [r.resetAt] })
+    }
+    return counted
   }
 
   // Fallback: separate calls for stores without hitWithBan. isBanned() does not say
@@ -250,10 +254,15 @@ export async function checkLimit<TRequest>(
     }
   }
 
-  return {
+  const counted: HitLimitResult = {
     allowed,
     info,
     headers: buildHeaders(info, config.headers, allowed, windowMs, tierName),
     body: allowed ? {} : buildBody(config.response, info)
   }
+  // skipSuccessfulRequests / skipFailedRequests: remember what to give back
+  if (allowed && config.refundWhen) {
+    attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [result.resetAt] })
+  }
+  return counted
 }

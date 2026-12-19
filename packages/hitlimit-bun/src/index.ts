@@ -1,7 +1,9 @@
-import type { HitLimitOptions, HitLimitResult, StoreResult, TrustProxy } from '@joint-ops/hitlimit-types'
+import type { HitLimitInfo, HitLimitOptions, HitLimitResult, ResolvedConfig, StoreResult, TrustProxy } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
-import { resetKey, simpleCounter } from './core/strategy.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptOf, refundControl, settle, statusOfError } from './core/refund.js'
+import { limiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
@@ -32,6 +34,35 @@ type BunServer = { requestIP(req: Request): { address: string } | null }
 
 type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Response>
 
+/**
+ * `get(keyOrRequest, server?)` and `reset(keyOrRequest, server?)`: read a client's state
+ * without counting anything (`null` when nothing is stored for it), and clear it.
+ *
+ * A string is what your `key` function returns for the client (a static `group` prefix is
+ * added); a request goes through `key`, `tier` and `group` like the limiter. With the default
+ * key, pass the `server` too so the client address can be read. `get` throws a `ConfigError`
+ * when the store has no `peek` (every built-in store has it).
+ */
+export interface BunLimiterControls {
+  get(keyOrRequest: string | Request, server?: BunServer): Promise<HitLimitInfo | null>
+  reset(keyOrRequest: string | Request, server?: BunServer): Promise<void> | void
+}
+
+/** The fetch handler returned by {@link hitlimit}, with `get` and `reset`. */
+export type HitLimitFetch = ((req: Request, server: BunServer) => Response | Promise<Response>) & BunLimiterControls
+
+function bunControls(config: ResolvedConfig<Request>, servers: WeakMap<Request, BunServer>): BunLimiterControls {
+  const controls = limiterControls(config)
+  const withServer = (keyOrRequest: string | Request, server: BunServer | undefined) => {
+    if (typeof keyOrRequest !== 'string' && server !== undefined) servers.set(keyOrRequest, server)
+    return keyOrRequest
+  }
+  return {
+    get: (keyOrRequest, server) => controls.get(withServer(keyOrRequest, server)),
+    reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server))
+  }
+}
+
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
   !!value && typeof (value as PromiseLike<T>).then === 'function'
 
@@ -51,7 +82,15 @@ function addressKeyFor(trustProxy: TrustProxy | undefined): (req: Request, serve
 export function hitlimit(
   options: BunHitLimitOptions,
   handler: FetchHandler
-): (req: Request, server: BunServer) => Response | Promise<Response> {
+): HitLimitFetch {
+  const { fetch, config, servers } = buildFetch(options, handler)
+  return Object.assign(fetch, bunControls(config, servers))
+}
+
+function buildFetch(
+  options: BunHitLimitOptions,
+  handler: FetchHandler
+): { fetch: (req: Request, server: BunServer) => Response | Promise<Response>; config: ResolvedConfig<Request>; servers: WeakMap<Request, BunServer> } {
   // Which server each in-flight request came from, for default key resolution in
   // checkLimit (one limiter may be shared by several servers)
   const servers = new WeakMap<Request, BunServer>()
@@ -187,19 +226,22 @@ export function hitlimit(
       )
     }
 
-    if (!skipFn) return afterSkip
+    if (!skipFn) return { fetch: afterSkip, config, servers }
 
     // Errors thrown by skip propagate (not through onStoreError)
-    return (req: Request, server: BunServer): Response | Promise<Response> => {
+    const fetch = (req: Request, server: BunServer): Response | Promise<Response> => {
       const skipped = skipFn(req)
       if (skipped === true) return handler(req, server)
       if (skipped === false) return afterSkip(req, server)
       return Promise.resolve(skipped).then(resolved => resolved ? handler(req, server) : afterSkip(req, server))
     }
+    return { fetch, config, servers }
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
-  return async (req: Request, server: BunServer) => {
+  const refunds = !!config.refundWhen
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
+  const fetch = async (req: Request, server: BunServer) => {
     servers.set(req, server)
 
     if (hasSkip) {
@@ -230,7 +272,22 @@ export function hitlimit(
       return handler(req, server)
     }
 
-    const res = await handler(req, server)
+    // skipSuccessfulRequests / skipFailedRequests: refund from the handler's Response status
+    // (a handler that throws counts as its error's status, else 500). Nothing is refunded
+    // when the client disconnected meanwhile.
+    const receipt = refunds ? receiptOf(result) : undefined
+    let res: Response
+    if (receipt === undefined) {
+      res = await handler(req, server)
+    } else {
+      try {
+        res = await handler(req, server)
+      } catch (error) {
+        if (!req.signal?.aborted) settle(config, receipt, statusOfError(error))
+        throw error
+      }
+      if (!req.signal?.aborted) settle(config, receipt, res.status)
+    }
 
     // Add rate limit headers to allowed response
     const headerEntries = Object.entries(result.headers)
@@ -248,11 +305,19 @@ export function hitlimit(
 
     return res
   }
+  return { fetch, config, servers }
 }
 
-export interface HitLimiter {
+export interface HitLimiter extends BunLimiterControls {
   check(req: Request, server: BunServer): Response | null | Promise<Response | null>
-  reset(key: string): Promise<void> | void
+  /**
+   * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how a request that
+   * `check()` let through ended. With a `status`, it is refunded when the option says so;
+   * without one it is refunded unconditionally. Blocked, skipped and uncounted requests have
+   * nothing to refund. Never rejects (store errors go to `logger.warn`). Throws a
+   * `ConfigError` when neither option is set.
+   */
+  refund(req: Request, status?: number): Promise<void>
 }
 
 export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
@@ -280,7 +345,10 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const hasBan = !!config.ban
   const hasGroup = !!config.group
   const logger = config.logger
-  const reset = (key: string) => resetKey(config, key)
+  const { get, reset } = bunControls(config, servers)
+  // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
+  const refunds = refundControl<Request>(config)
+  const refund = refunds.refund
 
   // Simple path: no tiers, ban or group. Same rules as hitlimit(): check() returns
   // `Response | null` directly when the key function, skip function and store all return
@@ -347,7 +415,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       )
     }
 
-    if (!skipFn) return { check: afterSkip, reset }
+    if (!skipFn) return { check: afterSkip, get, reset, refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -357,7 +425,9 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
         if (skipped === false) return afterSkip(req, server)
         return Promise.resolve(skipped).then(resolved => resolved ? null : afterSkip(req, server))
       },
-      reset
+      get,
+      reset,
+      refund
     }
   }
 
@@ -384,6 +454,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
           })
         }
 
+        refunds.keep(req, result)
         return null
       } catch (error) {
         const action = await config.onStoreError(error as Error, req)
@@ -395,6 +466,8 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       }
     },
 
-    reset
+    get,
+    reset,
+    refund
   }
 }

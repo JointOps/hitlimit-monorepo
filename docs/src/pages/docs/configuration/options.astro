@@ -18,7 +18,7 @@ function throughput(runtime: Runtime, store: string): string {
 
 <DocsLayout
   title="Rate Limiter Options and Defaults | hitlimit"
-  description="Every hitlimit option and its default: limit, window, key, skip, tiers and tier, ban, group, response, headers, store and onStoreError."
+  description="Every hitlimit option and its default: limit, window, key, skip, skipSuccessfulRequests and skipFailedRequests, tiers and tier, ban, group, response, headers, store and onStoreError."
   keywords="rate limit configuration, hitlimit options, rate limiter settings, api rate limit config, express rate limit options, nodejs rate limit configuration, bun rate limit config, middleware options, throttle settings"
 >
   <h1>Configuration Options</h1>
@@ -51,6 +51,9 @@ function throughput(runtime: Runtime, store: string): string {
     </thead>
     <tbody>
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
+      <tr><td><code>skipSuccessfulRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response fails; successful ones are refunded once the response is sent. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a></td></tr>
+      <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Setting both throws a <code>ConfigError</code></td></tr>
+      <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>Which response statuses are failures for the two options above</td></tr>
       <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. See <a href="#trust-proxy">Trusted proxies</a></td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code> to send that IETF draft's <code>RateLimit</code> / <code>RateLimit-Policy</code> headers. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
@@ -180,7 +183,7 @@ function throughput(runtime: Runtime, store: string): string {
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit supports nine storage backends. Memory is the default and the fastest of them:</p>
+  <p>hitlimit has 11 built-in stores on Node.js (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/upstash">Upstash</a> and <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>) and 10 on Bun (all but Cloudflare Durable Objects). Memory is the default and the fastest of them. The tables list the stores in the current benchmark run:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">

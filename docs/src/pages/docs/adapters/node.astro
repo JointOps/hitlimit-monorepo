@@ -129,6 +129,28 @@ console.<span class="fn">log</span>(result)
 
   <p><code>info.resetAt</code> is a Unix timestamp in milliseconds. The <code>RateLimit-Reset</code> and <code>X-RateLimit-Reset</code> headers carry the same moment in seconds.</p>
 
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p><code>createHitLimit()</code> returns <code>check(req)</code>, <code>get(keyOrReq)</code>, <code>reset(keyOrReq)</code> and <code>refund(req, status?)</code>. <code>check()</code> never sees your response, so with <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> report the status with <code>refund()</code>:</p>
+
+  <div class="code-block">
+    <pre><code>{`const limiter = createHitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+http.createServer(async (req, res) => {
+  const result = await limiter.check(req)
+  if (!result.allowed) { res.writeHead(429, result.headers); return res.end(JSON.stringify(result.body)) }
+
+  const ok = await checkPassword(req)
+  res.writeHead(ok ? 200 : 401).end()
+  await limiter.refund(req, res.statusCode)   // refunded only when the login succeeded
+})
+
+await limiter.get('203.0.113.7')     // the default key is the socket address
+await limiter.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <p>The <code>hitlimit()</code> middleware refunds on its own, when the response finishes. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

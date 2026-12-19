@@ -160,6 +160,22 @@ Bun.<span class="fn">serve</span>({"{"}
 {"}"})</code></pre>
   </div>
 
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p>The fetch handler <code>hitlimit()</code> returns has <code>get(keyOrRequest, server?)</code> and <code>reset(keyOrRequest, server?)</code>; <code>createHitLimit()</code> has them too, plus <code>refund(req, status?)</code>. With the default key, pass <code>server</code> along with a request so the client address can be read. With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>hitlimit()</code> refunds by the status of the <code>Response</code> your handler returns (a thrown error counts as its status, else 500; an aborted request is not refunded).</p>
+
+  <div class="code-block">
+    <pre><code>{`const fetch = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }, async (req, server) => {
+  const url = new URL(req.url)
+  if (url.pathname === '/login/status') return Response.json(await fetch.get(req, server))
+  return (await checkPassword(req)) ? new Response('ok') : new Response('no', { status: 401 })
+})
+
+Bun.serve({ port: 3000, fetch })`}</code></pre>
+  </div>
+
+  <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

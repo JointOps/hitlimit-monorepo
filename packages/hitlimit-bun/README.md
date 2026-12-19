@@ -66,7 +66,7 @@ Bun.serve({ port: 3000, fetch: app.fetch })
 
 ---
 
-## 9 Storage Backends
+## 10 Storage Backends
 
 One line to swap. Your rate limiting logic stays exactly the same.
 
@@ -303,6 +303,27 @@ hitlimit({
 }, handler)
 ```
 
+### Count only failed (or only successful) requests
+
+```typescript
+// 5 failed logins per 15 minutes; a successful login is refunded once its response is sent
+hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }, handler)
+```
+
+`skipFailedRequests: true` does the opposite; `isFailure: (status) => status >= 500` changes what counts as a failure (default `status >= 400`). [Docs](https://hitlimit.jointops.dev/docs/configuration/skip-responses)
+
+### Read or reset a client — `get()` and `reset()`
+
+```typescript
+const fetch = hitlimit({ limit: 5, window: '15m' }, handler)
+Bun.serve({ fetch })
+
+await fetch.get(req, server)      // { limit, remaining, resetIn, ... } or null, without counting
+await fetch.reset('203.0.113.7')  // clears the count, ban and violations
+```
+
+Elysia: the `hitlimit` context decorator (`ctx.hitlimit.get(ctx)`) and `plugin.hitlimit`. [Docs](https://hitlimit.jointops.dev/docs/bun/api/hitlimit)
+
 ### Custom response body
 
 ```typescript
@@ -367,6 +388,8 @@ Bun.serve({
 
 ```typescript
 await limiter.reset('some-key')
+await limiter.get('some-key')           // read without counting, or null
+await limiter.refund(req, res.status)   // with skipSuccessfulRequests / skipFailedRequests
 ```
 
 ---
@@ -405,6 +428,7 @@ hitlimit({
   group: (req) => req.headers.get('x-team-id') || 'default',
 
   skip: (req) => new URL(req.url).pathname === '/health',
+  skipSuccessfulRequests: false,  // true: count only failed responses (or skipFailedRequests: true)
 
   response: (info) => ({ error: 'Too many requests', retryAfter: info.resetIn }),
 

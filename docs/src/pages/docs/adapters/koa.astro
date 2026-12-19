@@ -150,6 +150,18 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
 
   <p>With no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the middleware calls <code>next()</code> without awaiting anything first. Anything that returns a promise, such as a network store, is awaited.</p>
 
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The middleware also has <code>get(keyOrCtx)</code> and <code>reset(keyOrCtx)</code>: pass <code>ctx</code> to reach the middleware's counter, or the string your <code>key</code> returns. With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the request is refunded by <code>ctx.res</code>'s status once the response has finished. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+app.use(loginLimit)
+
+router.get('/login/status', async (ctx) => { ctx.body = await loginLimit.get(ctx) })
+router.post('/admin/unblock/:ip', async (ctx) => { await loginLimit.reset(ctx.params.ip); ctx.status = 204 })`}</code></pre>
+  </div>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

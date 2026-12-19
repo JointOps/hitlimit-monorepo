@@ -181,6 +181,23 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
     bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/hono&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n}))'
   />
 
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The middleware <code>hitlimit()</code> returns (from <code>@joint-ops/hitlimit/hono</code> and <code>@joint-ops/hitlimit-bun/hono</code>) also has <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code>: pass the Hono <code>Context</code> to reach the middleware's counter, or the string your <code>key</code> returns. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+app.post('/login', loginLimit, async (c) => {
+  if (!(await checkPassword(await c.req.json()))) return c.json({ ok: false }, 401)
+  return c.json({ ok: true })   // 2xx: refunded after the handler
+})
+
+app.get('/login/status', async (c) => c.json(await loginLimit.get(c)))`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, the status is read from <code>c.res</code> after <code>await next()</code>; an error thrown by a later handler counts as its <code>status</code>, else 500; a request whose signal was aborted is not refunded. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="migration">Migrating from hono-rate-limiter</h2>
 
   <p>If you're coming from <code>hono-rate-limiter</code>, hitlimit offers a similar API with more features:</p>

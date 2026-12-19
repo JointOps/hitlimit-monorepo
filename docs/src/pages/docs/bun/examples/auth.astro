@@ -161,6 +161,36 @@ Bun.<span class="fn">serve</span>({"{"}
 {"}"})</code></pre>
   </div>
 
+  <h2 id="failed-only">Count Only Failed Logins</h2>
+
+  <p>With <code>skipSuccessfulRequests: true</code>, only failed attempts use up the limit. <code>check()</code> never sees your response, so tell the limiter how the login ended with <code>refund(req, status)</code>; it refunds the request when the status is a success:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Failed logins only</span></div>
+    <pre><code>{`export const loginLimit = createHitLimit({
+  store: redis,
+  limit: 5,
+  window: '15m',
+  key: async (req) => {
+    const body = await req.clone().json()
+    return 'login:' + (body.email?.toLowerCase() ?? '') + ':' + clientIp(req)
+  },
+  skipSuccessfulRequests: true,
+  onStoreError: () => 'deny'
+})
+
+async function handleLogin(req: Request, server: Server) {
+  const blocked = await loginLimit.check(req, server)
+  if (blocked) return blocked
+
+  const res = await login(req)              // 200 or 401
+  await loginLimit.refund(req, res.status)  // refunded only when the login succeeded
+  return res
+}`}</code></pre>
+  </div>
+
+  <p>With <code>hitlimit(options, handler)</code> or the Elysia plugin the refund happens on its own, from the response. <code>loginLimit.reset(key)</code> clears a client's failures, for instance after a password reset. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="key-points">Key Points</h2>
 
   <ul>

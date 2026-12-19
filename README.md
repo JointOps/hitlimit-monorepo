@@ -94,7 +94,7 @@ app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on ctx.ip
 
 ```typescript
 import { hitlimit } from '@joint-ops/hitlimit/h3'
-app.use(hitlimit({ limit: 100, window: '1m' })) // h3 v2 only; Nuxt 3/4 ship h3 v1 and are not supported
+app.use(hitlimit({ limit: 100, window: '1m' })) // h3 v1 (Nuxt 3/4) and v2
 ```
 
 ### Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers)
@@ -120,7 +120,7 @@ export async function GET(request: Request) {
 - **Redis:** 134K vs 75.2K ops/sec against rate-limiter-flexible with 64 calls in flight, about 1.8x the throughput (one call at a time, both are bound by the network round-trip)
 - Every framework, store and competitor, including where hitlimit ties or trails: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks)
 <!-- /BENCH:ROOT_SUMMARY -->
-- **9 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL
+- **11 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects (10 on Bun: all but Cloudflare)
 - **No third-party runtime dependencies** — one internal package (`@joint-ops/hitlimit-types`); store drivers are optional peer dependencies
 - **Tiered limits** — Free, Pro, Enterprise in one config
 - **Auto-ban** — Block repeat offenders without custom code
@@ -131,9 +131,9 @@ export async function GET(request: Request) {
 > **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
-## 9 Storage Backends
+## 11 Storage Backends
 
-Pick the right backend for your deployment. All 9 stores ship in the package. Install the matching driver (`better-sqlite3`, `ioredis`, `pg`, `mongodb` or `mysql2`) as needed.
+Pick the right backend for your deployment. All 11 stores ship in the Node.js package (10 in the Bun package, which has no Cloudflare Durable Objects store). Install the matching driver (`better-sqlite3`, `ioredis`, `pg`, `mongodb` or `mysql2`) as needed.
 
 ```
             Single Server                          Multi-Server

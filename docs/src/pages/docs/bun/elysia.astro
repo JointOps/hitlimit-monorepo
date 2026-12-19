@@ -272,6 +272,27 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
     </tbody>
   </table>
 
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The plugin decorates the context with <code>hitlimit</code>, and the plugin object carries the same controls as <code>plugin.hitlimit</code>. <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code> take the handler's context (anything with <code>request</code> and <code>server</code>) to reach the plugin's counter, or the string your <code>key</code> returns. With several hitlimit plugins on one app, the context decorator belongs to the first; use each plugin's <code>.hitlimit</code> property to reach the others.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+new Elysia()
+  .use(loginLimit)
+  .post('/login', async ({ body, set }) => {
+    if (!(await checkPassword(body))) { set.status = 401; return { ok: false } }
+    return { ok: true }   // refunded in onAfterResponse
+  })
+  .get('/login/status', (ctx) => ctx.hitlimit.get(ctx))
+  .listen(3000)
+
+await loginLimit.hitlimit.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the plugin adds an <code>onAfterResponse</code> hook that reads <code>set.status</code> or the returned <code>Response</code>. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

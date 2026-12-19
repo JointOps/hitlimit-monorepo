@@ -149,6 +149,12 @@ export function resolveConfig<TRequest>(
   if (algorithm === 'sliding-window') requireCapabilities(store, { peek: true, cost: true }, "algorithm: 'sliding-window'")
   if (algorithm === 'token-bucket') requireCapabilities(store, { bucket: true }, "algorithm: 'token-bucket'")
 
+  const refundWhen = resolveRefundWhen(options)
+  if (refundWhen !== null && algorithm !== 'token-bucket') {
+    // Token buckets give tokens back through hitBucket, already required above
+    requireCapabilities(store, { cost: true }, options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests')
+  }
+
   // Bans with any of these features count violations with the store's own ban methods
   if (options.ban && (usesCost || limits || algorithm !== 'fixed-window') &&
       !(typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function')) {
@@ -187,6 +193,40 @@ export function resolveConfig<TRequest>(
     group: options.group ?? null,
     cost: options.cost ?? 1,
     algorithm,
-    limits
+    limits,
+    refundWhen
   }
+}
+
+const defaultIsFailure = (status: number) => status >= 400
+
+/**
+ * `skipSuccessfulRequests` / `skipFailedRequests` / `isFailure` as one predicate: true
+ * when a response with this status gives back what its request counted. null when
+ * neither option is set (requests are never refunded and adapters add no hooks).
+ */
+function resolveRefundWhen(options: HitLimitOptions<any>): ((status: number) => boolean) | null {
+  const { skipSuccessfulRequests: skipSuccessful, skipFailedRequests: skipFailed, isFailure } = options
+  for (const [name, value] of [['skipSuccessfulRequests', skipSuccessful], ['skipFailedRequests', skipFailed]] as const) {
+    if (value !== undefined && typeof value !== 'boolean') {
+      throw new ConfigError(`${name} must be true or false (got ${show(value)})`)
+    }
+  }
+  if (isFailure !== undefined && typeof isFailure !== 'function') {
+    throw new ConfigError(`isFailure must be a function (status) => boolean (got ${show(isFailure)})`)
+  }
+  if (skipSuccessful && skipFailed) {
+    throw new ConfigError(
+      'skipSuccessfulRequests and skipFailedRequests cannot both be true: every response would be refunded, so nothing would ever count. ' +
+      'Keep the one you mean, or use skip to let requests through without counting them.'
+    )
+  }
+  if (!skipSuccessful && !skipFailed) {
+    if (isFailure !== undefined) {
+      throw new ConfigError('isFailure only applies with skipSuccessfulRequests or skipFailedRequests. Add one of them, or remove isFailure.')
+    }
+    return null
+  }
+  const failed = isFailure ?? defaultIsFailure
+  return skipSuccessful ? (status) => !failed(status) : (status) => failed(status)
 }

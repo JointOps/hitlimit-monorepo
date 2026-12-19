@@ -8,7 +8,11 @@ import type { HitLimitOptions, HitLimitStore } from '@joint-ops/hitlimit-types'
 // so the hook can be called directly and its synchronous behaviour observed.
 async function captureHook(options: HitLimitOptions<any>) {
   const hooks: Function[] = []
-  const fake: any = { addHook: (name: string, fn: Function) => { if (name === 'onRequest') hooks.push(fn) } }
+  const fake: any = {
+    addHook: (name: string, fn: Function) => { if (name === 'onRequest') hooks.push(fn) },
+    hasDecorator: () => false,
+    decorate: () => {}
+  }
   await (hitlimit as any)(fake, options)
   expect(hooks).toHaveLength(1)
   return hooks[0] as (req: any, reply: any, done: (err?: unknown) => void) => unknown

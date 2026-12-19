@@ -92,8 +92,12 @@ const faq = [
     a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' or algorithm: 'token-bucket' (with an optional burst). Both work on every built-in store. There is no leaky bucket.",
   },
   {
-    q: 'Does hitlimit work with Redis Cluster or Nuxt?',
-    a: 'No. The Redis store takes a single-node ioredis client, not a Cluster. The h3 adapter supports h3 v2 only, and Nuxt 3 and 4 ship h3 v1.',
+    q: 'Does hitlimit work with Redis Cluster?',
+    a: 'No. The Redis store takes a single-node ioredis client, not a Cluster.',
+  },
+  {
+    q: 'Does hitlimit work with Nuxt?',
+    a: 'Yes. The h3 adapter works with h3 v1 (from 1.8), which Nuxt 3 and 4 ship, and with h3 v2: export it from a Nitro server/middleware file. Its tests run against both h3 majors; Nuxt itself is not part of the test suite.',
   },
 ];
 ---
@@ -283,7 +287,8 @@ const faq = [
     <li>hitlimit sends <code>RateLimit-*</code>, <code>X-RateLimit-*</code> and <code>Retry-After</code> by default (<a href="/docs/configuration/headers">Headers</a>).</li>
     <li>Store failure: fail open by default in hitlimit, fail closed in express-rate-limit (above).</li>
     <li>Stores are not interchangeable: each library has its own store interface.</li>
-    <li>express-rate-limit options with no hitlimit equivalent: <code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code>, a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
+    <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code> keep their names (<a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>); <code>resetKey(key)</code> becomes <code>reset(key)</code> on the middleware.</li>
+    <li>express-rate-limit options with no hitlimit equivalent: a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
   </ul>
 
   <h2 id="limitations">8. Known limitations</h2>
@@ -294,9 +299,8 @@ const faq = [
       fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
       <code>algorithm: 'sliding-window'</code> if that matters. (<a href="/docs/configuration/algorithm">Algorithms</a>)
     </li>
-    <li><strong>No option to stop counting successful or failed responses.</strong> Weighted requests are supported with <a href="/docs/configuration/cost"><code>cost</code></a>.</li>
     <li><strong>No Redis Cluster.</strong> The Redis store takes a single-node ioredis client; Sentinel setups have not been tested. The Valkey, DragonflyDB and KiviDB stores are single-node too. (<a href="/docs/stores/redis">Redis Store</a>)</li>
-    <li><strong>h3 v2 only.</strong> h3 v1 is not supported, so neither are Nuxt 3 and Nuxt 4. Use inside Nitro v3 middleware has not been tested. (<a href="/docs/adapters/h3">h3</a>)</li>
+    <li><strong>Nuxt and Nitro are not in the test suite.</strong> The h3 adapter is tested against h3 v1 and v2; use inside Nuxt 3/4 (Nitro 2) or Nitro 3 server middleware is not tested in place. (<a href="/docs/adapters/nuxt">Nuxt and Nitro</a>)</li>
     <li>
       <strong>The Web adapter's default key trusts a request header.</strong> A Web <code>Request</code> has no connection
       address, so without <code>trustProxy</code> or <code>key</code> the Web adapter keys on the first <code>X-Forwarded-For</code>
@@ -316,10 +320,9 @@ const faq = [
   <ul>
     <li>You need a leaky bucket, a request queue or a store hitlimit does not have (Memcached, DynamoDB, Prisma). rate-limiter-flexible offers a queue and those stores; see the <a href="/docs/comparison">comparison</a>.</li>
     <li>You run Redis Cluster.</li>
-    <li>You use Nuxt 3 or 4, or h3 v1.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>
-    <li>You rely on express-rate-limit's <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, or on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
+    <li>You rely on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
   </ul>
 
   <h2 id="verify">Verify it yourself</h2>

@@ -1,8 +1,10 @@
 import type { Context, Next } from 'koa'
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
+import { receiptOf, settleOnFinish } from './core/refund.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -10,6 +12,10 @@ import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
+export type { LimiterControls }
+
+/** The Koa middleware, plus `get(keyOrCtx)` and `reset(keyOrCtx)` (see {@link LimiterControls}). */
+export type KoaHitLimitMiddleware = ((ctx: Context, next: Next) => Promise<void> | void) & LimiterControls<Context>
 
 function getDefaultKey(ctx: Context): string {
   return ctx.ip || 'unknown'
@@ -66,10 +72,18 @@ function buildResponseBody(
  * app.listen(3000)
  * ```
  */
-export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context, next: Next) => Promise<void> | void {
+export function hitlimit(options: HitLimitOptions<Context> = {}): KoaHitLimitMiddleware {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  return Object.assign(middlewareFor(options, config, defaultKey), limiterControls(config))
+}
+
+function middlewareFor(
+  options: HitLimitOptions<Context>,
+  config: ResolvedConfig<Context>,
+  defaultKey: (ctx: Context) => string
+): (ctx: Context, next: Next) => Promise<void> | void {
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -191,7 +205,9 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
     }
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
+  const refunds = !!config.refundWhen
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return async (ctx: Context, next: Next): Promise<void> => {
     if (config.skip) {
       const shouldSkip = await config.skip(ctx)
@@ -213,6 +229,12 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
         ctx.body = result.body
         logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
+      }
+      // skipSuccessfulRequests / skipFailedRequests: refund when the response has been sent
+      // (Koa writes it after every middleware has run; an aborted one is not refunded)
+      if (refunds) {
+        const receipt = receiptOf(result)
+        if (receipt !== undefined) settleOnFinish(config, receipt, ctx.res)
       }
     } catch (error) {
       const action = await config.onStoreError(error as Error, ctx)

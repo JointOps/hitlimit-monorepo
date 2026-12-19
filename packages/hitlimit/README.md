@@ -106,7 +106,7 @@ app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on ctx.ip (set app.prox
 
 Tested on Koa 3; the peer range is `koa >=2`.
 
-### h3 (v2)
+### h3 (v1 and v2) and Nuxt
 
 ```typescript
 import { H3, serve } from 'h3'
@@ -118,7 +118,7 @@ app.get('/', () => 'Hello')
 serve(app, { port: 3000 })
 ```
 
-h3 v2 only. Nuxt 3 and 4 ship h3 v1 and are not supported.
+Works with h3 v1 (from 1.8) and v2. In Nuxt 3/4, export it from a Nitro server middleware: `export default defineEventHandler(hitlimit({ limit: 100, window: '1m' }))` in `server/middleware/ratelimit.ts`.
 
 ### Web Request/Response (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers)
 
@@ -147,7 +147,7 @@ A `Request` has no socket address: set `trustProxy` (`'cloudflare'`, `'vercel'`,
 
 ---
 
-## 9 Storage Backends
+## 11 Storage Backends
 
 One line to swap. Your rate limiting logic stays exactly the same.
 
@@ -367,6 +367,27 @@ hitlimit({
 })
 ```
 
+### Count only failed (or only successful) requests
+
+```javascript
+// 5 failed logins per 15 minutes; a successful login is refunded once its response is sent
+app.post('/login', hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }), login)
+```
+
+`skipFailedRequests: true` does the opposite; `isFailure: (status) => status >= 500` changes what counts as a failure (default `status >= 400`). [Docs](https://hitlimit.jointops.dev/docs/configuration/skip-responses)
+
+### Read or reset a client — `get()` and `reset()`
+
+```javascript
+const limiter = hitlimit({ limit: 5, window: '15m' })
+app.post('/login', limiter, login)
+
+await limiter.get(req)            // { limit, remaining, resetIn, ... } or null, without counting
+await limiter.reset('203.0.113.7') // clears the count, ban and violations
+```
+
+Fastify: `fastify.hitlimit.get(request)`; NestJS: inject `HitLimitService`. [Docs](https://hitlimit.jointops.dev/docs/api/hitlimit#get-reset)
+
 ### Custom response body
 
 ```javascript
@@ -453,6 +474,7 @@ hitlimit({
   group: (req) => req.user?.teamId,
 
   skip: (req) => req.path === '/health',
+  skipSuccessfulRequests: false,  // true: count only failed responses (or skipFailedRequests: true)
 
   response: (info) => ({ error: 'Too many requests', retryAfter: info.resetIn }),
 

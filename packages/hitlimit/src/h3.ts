@@ -1,9 +1,12 @@
-import { getRequestIP } from 'h3'
+// Type-only import: nothing from h3 is loaded at runtime, so this adapter works with
+// whichever major the app installed (h3 v1 >= 1.8 / Nitro 2 / Nuxt 3-4, or h3 v2 / Nitro 3).
 import type { H3Event } from 'h3'
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptOf, settle, settleOnFinish, statusOfError, type FinishableResponse, type Receipt } from './core/refund.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -18,22 +21,69 @@ export { memoryStore } from './stores/memory.js'
  */
 export type H3HitLimitResult = Record<string, any> | undefined
 
-/** An h3 event handler that works as global middleware, route middleware or a Nitro server middleware. */
-export type H3HitLimitHandler = (event: H3Event) => H3HitLimitResult | Promise<H3HitLimitResult>
+export type { LimiterControls }
 
-function getDefaultKey(event: H3Event): string {
-  return getRequestIP(event) || 'unknown'
+/**
+ * An h3 event handler that works as global middleware, route middleware or a Nitro server
+ * middleware, with `get(keyOrEvent)` and `reset(keyOrEvent)` (see {@link LimiterControls}).
+ */
+export type H3HitLimitHandler = ((event: H3Event) => H3HitLimitResult | Promise<H3HitLimitResult>) & LimiterControls<H3Event>
+
+// The parts of each major's event this adapter uses.
+// h3 v2: `event.req` is a Web Request, `event.res` holds the status and headers.
+interface V2Event {
+  req: Request & { ip?: string; context?: { clientAddress?: string } }
+  res: { status?: number; headers: Headers }
+  context?: Record<string, any>
+}
+// h3 v1 (>= 1.8): `event.node.req` / `event.node.res` (real Node objects, or h3's mocks
+// for web requests), `event.headers` the request headers.
+interface V1Event {
+  node: { req: { headers: Record<string, string | string[] | undefined>; socket?: { remoteAddress?: string } }; res: FinishableResponse & { setHeader(name: string, value: string): unknown } }
+  headers?: Headers
+  context?: { clientAddress?: string }
 }
 
-const readHeader = (event: H3Event, name: string) => event.req.headers.get(name)
-const setHeader: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
+const isV2 = (event: unknown): boolean => typeof (event as V2Event).req?.headers?.get === 'function'
 
-// Without trustProxy the key is getRequestIP(event): the address the server runtime
-// resolved, X-Forwarded-For not read. With it, hitlimit reads the header itself.
+// getRequestIP(event) of either major, without importing h3
+function requestIP(event: H3Event): string | undefined {
+  if (isV2(event)) {
+    const req = (event as unknown as V2Event).req
+    return req.context?.clientAddress || req.ip || undefined
+  }
+  const v1 = event as unknown as V1Event
+  return v1.context?.clientAddress || v1.node?.req?.socket?.remoteAddress || undefined
+}
+
+function readHeader(event: H3Event, name: string): string | null | undefined {
+  if (isV2(event)) return (event as unknown as V2Event).req.headers.get(name)
+  const v1 = event as unknown as V1Event
+  if (v1.headers !== undefined) return v1.headers.get(name)
+  const value = v1.node.req.headers[name]
+  return Array.isArray(value) ? value.join(', ') : value
+}
+
+// Where response headers go: event.res.headers (v2) or the Node response (v1)
+type HeaderTarget = Headers | V1Event['node']['res']
+const setWebHeader: HeaderSink<HeaderTarget> = (headers, name, value) => { (headers as Headers).set(name, value) }
+const setNodeHeader: HeaderSink<HeaderTarget> = (res, name, value) => { (res as V1Event['node']['res']).setHeader(name, value) }
+
+function setStatus(event: H3Event, status: number): void {
+  if (isV2(event)) (event as unknown as V2Event).res.status = status
+  else (event as unknown as V1Event).node.res.statusCode = status
+}
+
+function getDefaultKey(event: H3Event): string {
+  return requestIP(event) || 'unknown'
+}
+
+// Without trustProxy the key is the address the server runtime resolved (h3's
+// getRequestIP(event)), X-Forwarded-For not read. With it, hitlimit reads the header itself.
 function defaultKeyFor(options: HitLimitOptions<H3Event>): (event: H3Event) => string {
   if (options.trustProxy === undefined) return getDefaultKey
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (event) => resolve(event, getRequestIP(event))
+  return (event) => resolve(event, requestIP(event))
 }
 
 // Same body shape as the full path (core buildBody) and the other adapters
@@ -47,22 +97,36 @@ function buildResponseBody(
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
 }
 
+// The status h3 will answer with for what the next handler returned
+function statusOfValue(value: unknown, event: H3Event): number {
+  if (value instanceof Response) return value.status
+  if (typeof value === 'symbol') return 404 // h3's "not found" marker
+  return (event as unknown as V2Event).res.status ?? 200
+}
+
 const ERROR_BODY = { hitlimit: true, message: 'Rate limit error' } as const
 
+type H3Fn = (event: H3Event) => H3HitLimitResult | Promise<H3HitLimitResult>
+
 /**
- * Rate limiting for h3 v2 (and Nitro v3 / frameworks built on h3 v2).
+ * Rate limiting for h3 v1 (>= 1.8: Nitro 2, Nuxt 3 and 4) and h3 v2 (Nitro 3). The
+ * adapter does not import h3; it reads whichever event shape it is given.
  *
  * Returns a plain event handler `(event) => body | undefined`:
  * - when the request is allowed it sets the `RateLimit-*` / `X-RateLimit-*` headers
- *   on `event.res.headers` and returns `undefined`, so h3 continues with the next
- *   middleware or the route handler (h3 merges those headers into whatever the
- *   handler returns, including a raw `Response`);
- * - when the request is blocked it sets `event.res.status = 429`, the headers and
+ *   (v2: on `event.res.headers`; v1: on `event.node.res`) and returns `undefined`, so h3
+ *   continues with the next middleware or the route handler;
+ * - when the request is blocked it sets the status to 429, the headers and
  *   `Retry-After`, and returns the JSON body, which ends the request.
  *
- * Use it with `app.use(...)`, in a route's `middleware` array
- * (`defineHandler({ middleware: [limiter], handler })`) or as the default export of a
- * Nitro `server/middleware/*.ts` file (`defineHandler(hitlimit(...))`).
+ * Use it with `app.use(...)`, in a route's `middleware` array (v2:
+ * `defineHandler({ middleware: [limiter], handler })`) or as the default export of a
+ * Nitro `server/middleware/*.ts` file (`defineEventHandler(hitlimit(...))`).
+ *
+ * The returned handler also has `get(keyOrEvent)` and `reset(keyOrEvent)` to read and clear
+ * a client's state. With `skipSuccessfulRequests` / `skipFailedRequests` the refund happens
+ * once the response status is known (v2: after the rest of the chain, through `next()`;
+ * v1: when the Node response finishes; an aborted request is not refunded).
  *
  * The default key is `getRequestIP(event)`: the address the server runtime resolved
  * (the socket address, or the client address if the server is configured to trust a
@@ -76,8 +140,6 @@ const ERROR_BODY = { hitlimit: true, message: 'Rate limit error' } as const
  * `onStoreError` (default: allow); errors thrown by `skip` propagate to h3.
  * With no tiers, ban or group, and a key, skip and store that return plain values
  * (the memory store, for instance), the handler returns synchronously.
- *
- * Written against h3 v2 (`event.req`, `event.res`); h3 v1 is not supported.
  *
  * @example
  * ```ts
@@ -94,6 +156,16 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // `__is_handler__` is what h3 v1's defineEventHandler sets: it keeps v1 from warning about
+  // an implicit handler conversion when the limiter is passed to app.use() directly
+  return Object.assign(handlerFor(options, config, defaultKey), limiterControls(config), { __is_handler__: true })
+}
+
+function handlerFor(
+  options: HitLimitOptions<H3Event>,
+  config: ResolvedConfig<H3Event>,
+  defaultKey: (event: H3Event) => string
+): H3Fn {
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -108,8 +180,22 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
   const responseConfig = config.response
   const logger = config.logger
 
+  // skipSuccessfulRequests / skipFailedRequests: run the rest of the chain, then refund from
+  // its status (a thrown error counts as its own status, else 500). An aborted request is not refunded.
+  const settleAfter = async (event: H3Event, next: () => unknown, receipt: Receipt): Promise<any> => {
+    let value: unknown
+    try {
+      value = await next()
+    } catch (error) {
+      if (!event.req.signal?.aborted) settle(config, receipt, statusOfError(error))
+      throw error
+    }
+    if (!event.req.signal?.aborted) settle(config, receipt, statusOfValue(value, event))
+    return value
+  }
+
   const deny = (event: H3Event): H3HitLimitResult => {
-    event.res.status = 429
+    setStatus(event, 429)
     return { ...ERROR_BODY }
   }
 
@@ -140,29 +226,31 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
     const apply = (event: H3Event, key: string, result: StoreResult): H3HitLimitResult => {
       const remaining = Math.max(0, limit - result.count)
       const resetAt = result.resetAt
-      const headers = event.res.headers
+      const v2 = isV2(event)
+      const target: HeaderTarget = v2 ? (event as unknown as V2Event).res.headers : (event as unknown as V1Event).node.res
+      const set = v2 ? setWebHeader : setNodeHeader
 
       if (standardHeaders) {
-        headers.set('RateLimit-Limit', String(limit))
-        headers.set('RateLimit-Remaining', String(remaining))
-        headers.set('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+        set(target, 'RateLimit-Limit', String(limit))
+        set(target, 'RateLimit-Remaining', String(remaining))
+        set(target, 'RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       } else if (draft !== null) {
-        draft(headers, setHeader, remaining, resetAt)
+        draft(target, set, remaining, resetAt)
       }
       if (legacyHeaders) {
-        headers.set('X-RateLimit-Limit', String(limit))
-        headers.set('X-RateLimit-Remaining', String(remaining))
-        headers.set('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+        set(target, 'X-RateLimit-Limit', String(limit))
+        set(target, 'X-RateLimit-Remaining', String(remaining))
+        set(target, 'X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       }
 
       if (result.count <= limit) return undefined
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
       if (retryAfterHeader) {
-        headers.set('Retry-After', String(resetIn))
+        set(target, 'Retry-After', String(resetIn))
       }
       const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
-      event.res.status = 429
+      setStatus(event, 429)
       logBlocked(logger, key, limit, resetIn)
       return body
     }
@@ -209,31 +297,47 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
     }
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
-  return async (event: H3Event): Promise<H3HitLimitResult> => {
+  const refunds = !!config.refundWhen
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
+  return async (event: H3Event, next?: () => unknown): Promise<H3HitLimitResult> => {
     if (config.skip) {
       const shouldSkip = await config.skip(event)
       if (shouldSkip) return undefined
     }
 
+    let receipt: Receipt | undefined
     try {
       const result = await checkLimit(config, event)
 
-      const headers = event.res.headers
+      const v2 = isV2(event)
+      const target: HeaderTarget = v2 ? (event as unknown as V2Event).res.headers : (event as unknown as V1Event).node.res
+      const set = v2 ? setWebHeader : setNodeHeader
       for (const [key, value] of Object.entries(result.headers)) {
-        headers.set(key, value)
+        set(target, key, value)
       }
 
       if (!result.allowed) {
-        event.res.status = 429
+        setStatus(event, 429)
         logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return result.body
       }
-      return undefined
+      if (refunds) receipt = receiptOf(result)
     } catch (error) {
       const action = await config.onStoreError(error as Error, event)
       logStoreError(logger, error, action)
       return action === 'deny' ? deny(event) : undefined
     }
+
+    if (receipt === undefined) return undefined
+    // skipSuccessfulRequests / skipFailedRequests
+    if (isV2(event)) {
+      // v2 passes next(): run the rest of the chain here and refund from its result
+      if (typeof next === 'function') return settleAfter(event, next, receipt)
+      return undefined
+    }
+    // v1: refund when the Node response (or h3's mock of one) finishes; not when it is aborted
+    settleOnFinish(config, receipt, (event as unknown as V1Event).node.res)
+    return undefined
   }
 }

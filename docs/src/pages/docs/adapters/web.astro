@@ -200,6 +200,24 @@ export default {
 
   <p>The network stores (Redis, Postgres, MySQL, MongoDB and the Redis-compatible stores) use Node.js drivers such as <code>ioredis</code>, <code>pg</code>, <code>mysql2</code> and <code>mongodb</code>. Whether they run on your platform depends on its Node.js compatibility, which has not been tested. A <a href="/docs/stores/custom">custom store</a> can wrap the storage your platform provides.</p>
 
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p>The object <code>createHitLimit()</code> returns also has <code>get(keyOrRequest, context?)</code>, <code>reset(keyOrRequest, context?)</code> and <code>refund(request, status?)</code>. Pass the context when your <code>key</code>, <code>tier</code> or <code>group</code> reads it. <code>withHitLimit</code> refunds by the <code>Response</code> your handler returns (a thrown error counts as its status, else 500; an aborted request is not refunded); after <code>check()</code> or <code>limit()</code> call <code>refund()</code> yourself:</p>
+
+  <div class="code-block">
+    <pre><code>{`const limiter = createHitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true, trustProxy: 'vercel' })
+
+export async function POST(request: Request) {
+  const blocked = await limiter.check(request)   // the 429 Response, or null
+  if (blocked) return blocked
+  const res = await login(request)
+  await limiter.refund(request, res.status)
+  return res
+}`}</code></pre>
+  </div>
+
+  <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

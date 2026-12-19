@@ -3,6 +3,8 @@ import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, 
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptOf, settleOnFinish } from './core/refund.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -12,6 +14,13 @@ export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, Stor
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
+export type { LimiterControls }
+
+/**
+ * The Express middleware, plus `get(keyOrReq)` and `reset(keyOrReq)` to read and clear a
+ * client's state: `const limiter = hitlimit(opts); app.use(limiter); await limiter.reset('user:42')`.
+ */
+export type HitLimitMiddleware = ((req: Request, res: Response, next: NextFunction) => void | Promise<void>) & LimiterControls<Request>
 
 function getDefaultKey(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown'
@@ -39,10 +48,14 @@ function buildResponseBody(
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
 }
 
-export function hitlimit(options: HitLimitOptions<Request> = {}) {
+export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddleware {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  // limiter.get / limiter.reset, on whichever middleware is returned
+  const controls = limiterControls(config)
+  const withControls = (middleware: (req: Request, res: Response, next: NextFunction) => void | Promise<void>): HitLimitMiddleware =>
+    Object.assign(middleware, controls)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -154,9 +167,9 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       ).catch(next)
     }
 
-    if (!skipFn) return afterSkip
+    if (!skipFn) return withControls(afterSkip)
 
-    return (req: Request, res: Response, next: NextFunction): void | Promise<void> => {
+    return withControls((req: Request, res: Response, next: NextFunction): void | Promise<void> => {
       const skipped = skipFn(req)
       if (skipped === true) { next(); return }
       if (skipped === false) return afterSkip(req, res, next)
@@ -164,10 +177,12 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
         if (resolved) { next(); return }
         return afterSkip(req, res, next)
       }).catch(next)
-    }
+    })
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit.
+  const refunds = !!config.refundWhen
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests — delegates to core checkLimit.
   // Express 4 ignores a rejected promise, so a rejection (an async skip or
   // onStoreError that fails) is handed to next() instead of hanging the request.
   const full = async (req: Request, res: Response, next: NextFunction) => {
@@ -191,6 +206,11 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
         return
       }
 
+      // skipSuccessfulRequests / skipFailedRequests: refund once the status is known
+      if (refunds) {
+        const receipt = receiptOf(result)
+        if (receipt !== undefined) settleOnFinish(config, receipt, res)
+      }
       next()
     } catch (error) {
       const action = await config.onStoreError(error as Error, req)
@@ -202,5 +222,5 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       next()
     }
   }
-  return (req: Request, res: Response, next: NextFunction) => full(req, res, next).catch(next)
+  return withControls((req: Request, res: Response, next: NextFunction) => full(req, res, next).catch(next))
 }

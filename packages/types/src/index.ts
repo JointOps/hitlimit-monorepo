@@ -74,6 +74,31 @@ export interface HitLimitOptions<TRequest = any> {
    * Default: `limit`. The refill rate stays `limit` per `window`.
    */
   burst?: number
+  /**
+   * Count only requests whose response is a failure (see `isFailure`). Default `false`.
+   *
+   * The classic use is a login route: `hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })`
+   * allows five failed attempts, and successful logins never use up the limit.
+   *
+   * Every request is counted when it arrives (so concurrent requests are still limited)
+   * and refunded when its response turns out to be a success. A response that never
+   * finishes (the client disconnects first) is not refunded. Blocked (429) responses
+   * from hitlimit are never refunded. Needs a store with `supportsCost` (every built-in store).
+   */
+  skipSuccessfulRequests?: boolean
+  /**
+   * Count only requests whose response is a success (see `isFailure`). Default `false`.
+   * Requests that fail (5xx from a broken dependency, 4xx from bad input) are refunded
+   * when their response is sent, so they do not use up the client's limit.
+   * Cannot be combined with `skipSuccessfulRequests` (nothing would ever count).
+   */
+  skipFailedRequests?: boolean
+  /**
+   * Decides whether a response counts as a failure for `skipSuccessfulRequests` and
+   * `skipFailedRequests`. Receives the response status code. Default: `status >= 400`.
+   * An error thrown by the handler counts as status 500.
+   */
+  isFailure?: (status: number) => boolean
 }
 
 /** See {@link HitLimitOptions.algorithm}. */
@@ -307,6 +332,12 @@ export interface ResolvedConfig<TRequest = any> {
   algorithm?: Algorithm
   /** The `limits` rules, or null/missing when `limit` and `window` (or `tiers`) are used. */
   limits?: ResolvedLimitRule[] | null
+  /**
+   * From `skipSuccessfulRequests` / `skipFailedRequests` / `isFailure`: returns true when a
+   * response with this status should give back what its request counted. Missing or null
+   * when neither option is set.
+   */
+  refundWhen?: ((status: number) => boolean) | null
 }
 
 export type KeyGenerator<TRequest = any> = (req: TRequest) => string | Promise<string>

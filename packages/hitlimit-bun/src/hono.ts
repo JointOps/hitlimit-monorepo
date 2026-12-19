@@ -2,11 +2,13 @@ import { createMiddleware } from 'hono/factory'
 // Namespace import: getConnInfo appeared in hono 4.2, and a named import of a missing
 // export would fail to load on older 4.x releases.
 import * as honoBun from 'hono/bun'
-import type { Context } from 'hono'
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { Context, MiddlewareHandler } from 'hono'
+import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
+import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -67,11 +69,24 @@ function buildResponseBody(
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
 }
 
-export function hitlimit(options: HitLimitOptions<Context> = {}) {
+export type { LimiterControls }
+
+/** The Hono middleware, plus `get(keyOrContext)` and `reset(keyOrContext)` (see {@link LimiterControls}). */
+export type HonoHitLimitMiddleware = MiddlewareHandler & LimiterControls<Context>
+
+export function hitlimit(options: HitLimitOptions<Context> = {}): HonoHitLimitMiddleware {
   const store = options.store ?? memoryStore()
   // Built only when no key is given, so a custom key never triggers the warning
   const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
   const config = resolveConfig(options, store, getDefaultKey)
+  return Object.assign(middlewareFor(options, config, getDefaultKey), limiterControls(config))
+}
+
+function middlewareFor(
+  options: HitLimitOptions<Context>,
+  config: ResolvedConfig<Context>,
+  getDefaultKey: (c: Context) => string
+): MiddlewareHandler {
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -163,7 +178,9 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
     })
   }
 
-  // Full path: async with checkLimit
+  const refunds = !!config.refundWhen
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return createMiddleware(async (c, next) => {
     if (config.skip) {
       const shouldSkip = await config.skip(c)
@@ -173,6 +190,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       }
     }
 
+    let receipt: Receipt | undefined
     try {
       const result = await checkLimit(config, c)
 
@@ -184,6 +202,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
         logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return c.json(result.body, 429)
       }
+      if (refunds) receipt = receiptOf(result)
     } catch (error) {
       const action = await config.onStoreError(error as Error, c)
       logStoreError(logger, error, action)
@@ -192,6 +211,18 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       }
     }
 
-    await next()
+    if (receipt === undefined) {
+      await next()
+      return
+    }
+    // skipSuccessfulRequests / skipFailedRequests: refund once the handler's status is known.
+    // A request the client aborted meanwhile is not refunded.
+    try {
+      await next()
+    } catch (error) {
+      if (!c.req.raw.signal?.aborted) settle(config, receipt, statusOfError(error))
+      throw error
+    }
+    if (!c.req.raw.signal?.aborted) settle(config, receipt, c.res.status)
   })
 }

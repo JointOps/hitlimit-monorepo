@@ -1,7 +1,9 @@
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
-import { resetKey, simpleCounter } from './core/strategy.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { refundControl, statusOfError } from './core/refund.js'
+import { limiterControls } from './core/controls.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -71,8 +73,26 @@ export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Re
    * the limit info.
    */
   limit(request: TRequest, ...context: ContextArg<TContext>): WebHitLimitDecision | Promise<WebHitLimitDecision>
-  /** Clears the count for a key. */
-  reset(key: string): Promise<void> | void
+  /**
+   * The client's current state without counting anything, or `null` when nothing is stored
+   * for it. Pass the request (and context) to resolve `key`, `tier` and `group` as `check()`
+   * does, or a string: what your `key` function returns (a static `group` prefix is added).
+   * Throws a `ConfigError` when the store has no `peek` (every built-in store has it).
+   */
+  get(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<HitLimitInfo | null>
+  /**
+   * Clears everything stored for the key: every window and rule, the token bucket and, on
+   * the built-in stores, the ban and violation count. Same key rules as `get`.
+   */
+  reset(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<void> | void
+  /**
+   * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how a request that
+   * `check()` / `limit()` let through ended. With a `status`, it is refunded when the option says
+   * so; without one it is refunded unconditionally. Blocked, skipped and uncounted requests have
+   * nothing to refund. Never rejects (store errors go to `logger.warn`). {@link withHitLimit}
+   * does this for you. Throws a `ConfigError` when neither option is set.
+   */
+  refund(request: TRequest, status?: number): Promise<void>
 }
 
 interface WebEvent<TContext, TRequest> {
@@ -244,6 +264,9 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   }
 
   let decide: (request: TRequest, context: TContext) => WebHitLimitDecision | Promise<WebHitLimitDecision>
+  // skipSuccessfulRequests / skipFailedRequests: a receipt per allowed request, for refund()
+  const refunds = refundControl<TRequest>(config)
+  const controls = limiterControls(config)
 
   if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
@@ -334,6 +357,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
       try {
         const result = await checkLimit(config, { request, context })
         if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        else refunds.keep(request, result)
         return {
           response: result.allowed ? null : jsonResponse(result.body, result.headers),
           headers: result.headers,
@@ -357,9 +381,13 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     limit(request: TRequest, context?: TContext) {
       return decide(request, context as TContext)
     },
-    reset(key: string) {
-      return resetKey(config, key)
-    }
+    get(keyOrRequest: string | TRequest, context?: TContext) {
+      return controls.get(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: context as TContext })
+    },
+    reset(keyOrRequest: string | TRequest, context?: TContext) {
+      return controls.reset(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: context as TContext })
+    },
+    refund: refunds.refund
   } as WebHitLimiter<TContext, TRequest>
 }
 
@@ -411,12 +439,29 @@ export function withHitLimit<TRequest extends Request = Request, TArgs extends u
 ): (request: TRequest, ...rest: TArgs) => Response | Promise<Response> {
   const limiter = createHitLimit<TArgs[0], TRequest>(options)
   const limitFn = limiter.limit as (request: TRequest, context: TArgs[0]) => WebHitLimitDecision | Promise<WebHitLimitDecision>
+  const refunds = !!(options.skipSuccessfulRequests || options.skipFailedRequests)
 
   const respond = (decision: WebHitLimitDecision, request: TRequest, rest: TArgs): Response | Promise<Response> => {
     if (decision.response) return decision.response
     const headers = decision.headers
+    if (refunds) return respondAndSettle(request, rest, headers)
     const res = handler(request, ...rest)
     if (isThenable(res)) return res.then(resolved => withHeaders(resolved, headers))
+    return withHeaders(res, headers)
+  }
+
+  // skipSuccessfulRequests / skipFailedRequests: refund from the handler's Response status
+  // (a handler that throws counts as its error's status, else 500). Nothing is refunded
+  // when the client aborted the request meanwhile.
+  const respondAndSettle = async (request: TRequest, rest: TArgs, headers: Record<string, string>): Promise<Response> => {
+    let res: Response
+    try {
+      res = await handler(request, ...rest)
+    } catch (error) {
+      if (!request.signal?.aborted) limiter.refund(request, statusOfError(error))
+      throw error
+    }
+    if (!request.signal?.aborted) limiter.refund(request, res.status)
     return withHeaders(res, headers)
   }
 

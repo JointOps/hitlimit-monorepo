@@ -156,6 +156,44 @@ HitLimitModule.<span class="fn">register</span>({"{"}
 {"}"})</code></pre>
   </div>
 
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p><code>HitLimitModule.register()</code> and <code>registerAsync()</code> also provide and export <code>HitLimitService</code>. Inject it to read a client's state without counting, or to clear it:</p>
+
+  <div class="code-block">
+    <pre><code>{`import { Controller, Post, Req, UnauthorizedException } from '@nestjs/common'
+import { HitLimit, HitLimitService } from '@joint-ops/hitlimit/nest'
+
+@Controller()
+export class LoginController {
+  constructor(private readonly hitlimit: HitLimitService) {}
+
+  @Post('login')
+  @HitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+  async login(@Req() req) {
+    if (!(await checkPassword(req.body))) {
+      const info = await this.hitlimit.get(req, 'LoginController.login')
+      throw new UnauthorizedException({ attemptsLeft: info?.remaining })
+    }
+    return { ok: true }   // 2xx: refunded once the response has finished
+  }
+
+  @Post('admin/unblock')
+  async unblock(@Req() req) {
+    await this.hitlimit.reset(req.body.ip)   // module counter and every route counter
+  }
+}`}</code></pre>
+  </div>
+
+  <ul>
+    <li><code>get(keyOrReq, route?)</code> reads the module-level counter, or with <code>route</code> (<code>'ControllerName.handlerName'</code>) a decorated handler's own counter. <code>reset(keyOrReq, route?)</code> clears the module counter and every route counter, or only <code>route</code>'s.</li>
+    <li>A request goes through <code>key</code>, <code>tier</code> and <code>group</code> like the guard; a string is what your <code>key</code> returns.</li>
+    <li>A route's counter becomes reachable once that route has handled a request in this process (the guard builds it then).</li>
+    <li>The guard itself has the same <code>get</code> and <code>reset</code> methods.</li>
+  </ul>
+
+  <p>With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, the guard refunds a request by the response status once it has finished (Express or Fastify platform). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

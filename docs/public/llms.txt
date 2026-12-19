@@ -1,7 +1,7 @@
 # hitlimit
 
 > Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
-> Adapters for Express, Fastify, Hono, NestJS, Koa, h3 v2, the Node.js http module,
+> Adapters for Express, Fastify, Hono, NestJS, Koa, h3 (v1 and v2, so Nuxt), the Node.js http module,
 > Web Request/Response handlers, Bun.serve and Elysia; 11 stores (memory, SQLite,
 > Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash REST for edge
 > runtimes, Cloudflare Durable Objects on Node.js/Workers). The only runtime
@@ -24,7 +24,8 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - Install: `npm install @joint-ops/hitlimit` or `bun add @joint-ops/hitlimit-bun`
 - Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws')
 - Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
-- Not supported: Redis Cluster, h3 v1 (so Nuxt 3/4)
+- Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`
+- Not supported: Redis Cluster
 - Young project with a small community; see Evaluating hitlimit for what to check
 
 ## Evaluating
@@ -45,13 +46,14 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [NestJS](https://hitlimit.jointops.dev/docs/adapters/nestjs.md): HitLimitModule, HitLimitGuard and @HitLimit() from @joint-ops/hitlimit/nest
 - [Node.js HTTP](https://hitlimit.jointops.dev/docs/adapters/node.md): createHitLimit() from @joint-ops/hitlimit/node for the http module
 - [Koa](https://hitlimit.jointops.dev/docs/adapters/koa.md): Middleware from @joint-ops/hitlimit/koa; key is ctx.ip; tested on Koa 3
-- [h3](https://hitlimit.jointops.dev/docs/adapters/h3.md): h3 v2 handler from @joint-ops/hitlimit/h3; h3 v1 and Nuxt 3/4 not supported
+- [h3](https://hitlimit.jointops.dev/docs/adapters/h3.md): Handler from @joint-ops/hitlimit/h3 for h3 v1 (>= 1.8) and v2
+- [Nuxt and Nitro](https://hitlimit.jointops.dev/docs/adapters/nuxt.md): The h3 handler as a Nitro server/middleware file in Nuxt 3/4
 - [Web Request/Response](https://hitlimit.jointops.dev/docs/adapters/web.md): createHitLimit() / withHitLimit() from @joint-ops/hitlimit/web for Next.js route handlers, Remix, SvelteKit, Astro, Deno, Cloudflare Workers
 
 ## Bun (@joint-ops/hitlimit-bun)
 - [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve.md): hitlimit(options, handler) and createHitLimit() with Bun.serve
 - [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia.md): Plugin from @joint-ops/hitlimit-bun/elysia
-- [hitlimit() API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/hitlimit.md): Signatures, options, check()
+- [hitlimit() API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/hitlimit.md): Signatures, options, check(), get(), reset(), refund()
 - [Stores API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/stores.md): Store functions on Bun, including bun:sqlite
 - [Examples (Bun)](https://hitlimit.jointops.dev/docs/bun/examples.md): Bun.serve, Elysia and Hono patterns
 - [SaaS API (Bun)](https://hitlimit.jointops.dev/docs/bun/examples/saas.md): Tiered limits by plan on Bun
@@ -64,6 +66,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst); which one to pick
 - [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
 - [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
+- [Count Only Failed or Successful Requests](https://hitlimit.jointops.dev/docs/configuration/skip-responses.md): skipSuccessfulRequests / skipFailedRequests / isFailure; counted on the way in, refunded by response status; refund(req, status) for check()
 - [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
 - [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
 - [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy
@@ -101,7 +104,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Cinema Booking](https://hitlimit.jointops.dev/docs/examples/cinema.md): Seat selection and ticket purchase
 
 ## API Reference
-- [hitlimit() (Node.js)](https://hitlimit.jointops.dev/docs/api/hitlimit.md): Signature, options, return value
+- [hitlimit() (Node.js)](https://hitlimit.jointops.dev/docs/api/hitlimit.md): Signature, options, return value, get() and reset() per adapter
 - [Store API](https://hitlimit.jointops.dev/docs/api/stores.md): HitLimitStore interface and built-in stores
 - [TypeScript Types](https://hitlimit.jointops.dev/docs/api/types.md): HitLimitOptions, HitLimitInfo, HitLimitStore, HeadersConfig
 

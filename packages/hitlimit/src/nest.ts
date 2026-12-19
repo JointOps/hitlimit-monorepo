@@ -11,10 +11,12 @@ import {
 } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
-import type { HitLimitOptions, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitInfo, HitLimitOptions, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptOf, settleOnFinish, type FinishableResponse } from './core/refund.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
@@ -58,6 +60,12 @@ function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => str
 
 type GuardCheck = (request: Request, response: Response) => boolean | Promise<boolean>
 
+// The Node response under Nest's response object: Express's `res` itself, Fastify's `reply.raw`
+function nodeResponse(response: Response): FinishableResponse | null {
+  const raw = ((response as unknown as { raw?: unknown }).raw ?? response) as FinishableResponse
+  return typeof raw?.once === 'function' && typeof raw.removeListener === 'function' ? raw : null
+}
+
 function denyOnError(response: Response): false {
   response.status(429).json({ hitlimit: true, message: 'Rate limit error' })
   return false
@@ -83,8 +91,9 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
     }
   }
   const logger = config.logger
+  const refunds = !!config.refundWhen
 
-  // Full path: tiers, ban, group, limits or a cost function — delegates to core checkLimit
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   if (fullPath || counter === null) { // (counter === null is implied; repeated so TypeScript narrows it)
     return async (request, response) => {
       if (config.skip) {
@@ -107,6 +116,13 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
           return false
         }
 
+        // skipSuccessfulRequests / skipFailedRequests: refund when the response has been
+        // sent (Express, or Fastify's reply.raw); an aborted one is not refunded
+        if (refunds) {
+          const receipt = receiptOf(result)
+          const raw = nodeResponse(response)
+          if (receipt !== undefined && raw !== null) settleOnFinish(config, receipt, raw)
+        }
         return true
       } catch (error) {
         const action = await config.onStoreError(error as Error, request)
@@ -220,6 +236,10 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
   }
 }
 
+// Every guard built from one module's options, so HitLimitService reaches the guard Nest
+// actually runs (APP_GUARD and @UseGuards create their own instances)
+const guardsByOptions = new WeakMap<object, Set<HitLimitGuard>>()
+
 interface PerControllerChecks {
   routeOptions: HitLimitRouteOptions
   byController: WeakMap<Function, GuardCheck>
@@ -236,6 +256,8 @@ export class HitLimitGuard implements CanActivate {
   // decorated handler maps to its options plus one check per controller, because a handler
   // inherited by two controllers gets one counter per controller.
   private readonly checks = new WeakMap<Function, GuardCheck | PerControllerChecks>()
+  // get/reset for the module counter ('') and each per-route counter built so far ('Controller.handler')
+  private readonly limiters: Array<{ route: string; controls: LimiterControls<Request> }> = []
 
   constructor(
     @Inject(HITLIMIT_OPTIONS) private options: HitLimitModuleOptions,
@@ -246,6 +268,27 @@ export class HitLimitGuard implements CanActivate {
     const defaultKey = defaultKeyFor(options)
     this.config = resolveConfig(options, this.store, defaultKey)
     this.defaultCheck = createCheck(this.config, defaultKey)
+    this.limiters.push({ route: '', controls: limiterControls(this.config) })
+    let guards = guardsByOptions.get(options)
+    if (guards === undefined) guardsByOptions.set(options, guards = new Set())
+    guards.add(this)
+  }
+
+  /**
+   * The client's state without counting anything, or `null` when nothing is stored for it.
+   * `route` (`'LoginController.login'`) reads a handler's own `@HitLimit()` counter; without
+   * it, the module-level counter. Prefer {@link HitLimitService} in your own code.
+   */
+  get(keyOrRequest: string | Request, route = ''): Promise<HitLimitInfo | null> {
+    const limiter = this.limiters.find(l => l.route === route)
+    return limiter ? limiter.controls.get(keyOrRequest) : Promise.resolve(null)
+  }
+
+  /** Clears the key on the module counter and every per-route counter (or only `route`'s). */
+  async reset(keyOrRequest: string | Request, route?: string): Promise<void> {
+    for (const limiter of this.limiters) {
+      if (route === undefined || limiter.route === route) await limiter.controls.reset(keyOrRequest)
+    }
   }
 
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
@@ -293,11 +336,49 @@ export class HitLimitGuard implements CanActivate {
       delete merged.burst
     }
     const defaultKey = defaultKeyFor(merged)
-    return createCheck(resolveConfig(
+    const config = resolveConfig(
       merged,
       options.store ?? this.store,
       options.key ?? defaultKey
-    ), defaultKey, keyPrefix)
+    )
+    this.limiters.push({ route: keyPrefix.slice(0, -1), controls: limiterControls(config, keyPrefix) })
+    return createCheck(config, defaultKey, keyPrefix)
+  }
+}
+
+/**
+ * Read and clear rate limit state from your own providers and controllers:
+ *
+ * ```ts
+ * constructor(private readonly hitlimit: HitLimitService) {}
+ * await this.hitlimit.reset('user:42')        // after a password reset
+ * const info = await this.hitlimit.get(req)   // { limit, remaining, resetIn, ... } or null
+ * ```
+ *
+ * A string is what your `key` function returns for the client; a request goes through `key`,
+ * `tier` and `group` like the guard. `route` (`'LoginController.login'`) targets a handler's own
+ * `@HitLimit()` counter. Provided and exported by `HitLimitModule`.
+ */
+@Injectable()
+export class HitLimitService {
+  constructor(@Inject(HITLIMIT_OPTIONS) private readonly options: HitLimitModuleOptions) {}
+
+  private guards(): HitLimitGuard[] {
+    return [...(guardsByOptions.get(this.options) ?? [])]
+  }
+
+  /** The client's state on the module counter (or `route`'s), or `null` when nothing is stored. */
+  async get(keyOrRequest: string | Request, route = ''): Promise<HitLimitInfo | null> {
+    for (const guard of this.guards()) {
+      const info = await guard.get(keyOrRequest, route)
+      if (info !== null) return info
+    }
+    return null
+  }
+
+  /** Clears the key on the module counter and every per-route counter (or only `route`'s). */
+  async reset(keyOrRequest: string | Request, route?: string): Promise<void> {
+    for (const guard of this.guards()) await guard.reset(keyOrRequest, route)
   }
 }
 
@@ -319,9 +400,10 @@ export class HitLimitModule {
           provide: HITLIMIT_OPTIONS,
           useValue: options
         },
-        HitLimitGuard
+        HitLimitGuard,
+        HitLimitService
       ],
-      exports: [HITLIMIT_OPTIONS, HitLimitGuard]
+      exports: [HITLIMIT_OPTIONS, HitLimitGuard, HitLimitService]
     }
   }
 
@@ -335,9 +417,10 @@ export class HitLimitModule {
           useFactory: options.useFactory,
           inject: options.inject || []
         },
-        HitLimitGuard
+        HitLimitGuard,
+        HitLimitService
       ],
-      exports: [HITLIMIT_OPTIONS, HitLimitGuard]
+      exports: [HITLIMIT_OPTIONS, HitLimitGuard, HitLimitService]
     }
   }
 }

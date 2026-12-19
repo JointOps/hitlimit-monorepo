@@ -70,6 +70,15 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** algorithm: 'token-bucket' only: the bucket size (default: limit) */</span>
   burst?: <span class="kw">number</span>
+
+  <span class="cm">/** Count only failed responses: successful ones are refunded once sent (default false) */</span>
+  skipSuccessfulRequests?: <span class="kw">boolean</span>
+
+  <span class="cm">/** Count only successful responses (default false); not with skipSuccessfulRequests */</span>
+  skipFailedRequests?: <span class="kw">boolean</span>
+
+  <span class="cm">/** Which statuses are failures for the two options above (default: status &gt;= 400) */</span>
+  isFailure?: (status: <span class="kw">number</span>) => <span class="kw">boolean</span>
 {"}"}
 
 <span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span>
@@ -91,6 +100,23 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <a href="/docs/configuration/limits">Several Limits</a> and <a href="/docs/configuration/algorithm">Algorithms</a>. Invalid values and
     combinations throw a <code>ConfigError</code> when the limiter is created.
   </p>
+  <p>
+    <code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code> and <code>isFailure</code>: see
+    <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.
+  </p>
+
+  <h2 id="limiter-controls">LimiterControls</h2>
+
+  <p>The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, NestJS, Node.js HTTP, Koa and h3 adapters, and from the Bun Hono adapter; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context), Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+
+  <div class="code-block">
+    <pre><code>{`interface LimiterControls<TRequest> {
+  // The client's state without counting; null when nothing is stored for the key
+  get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>
+  // Clears counter, windows, rules, bucket and (built-in stores) ban and violations
+  reset(keyOrRequest: string | TRequest): Promise<void> | void
+}`}</code></pre>
+  </div>
 
   <h2 id="logger">HitLimitLogger</h2>
 

@@ -243,6 +243,25 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <p>With a constant <code>key</code>, all requests that resolve to the same group ID share one rate limit counter, which suits team-based limits in SaaS applications. Without it, the limit applies per client within each group.</p>
 
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>Registering the plugin decorates the instance with <code>hitlimit</code>: <code>fastify.hitlimit.get(keyOrRequest)</code> and <code>fastify.hitlimit.reset(keyOrRequest)</code>. In a route, use <code>request.server.hitlimit</code> (or <code>this.hitlimit</code> in a <code>function</code> handler). With several hitlimit plugins in one encapsulation scope, the decorator belongs to the first one registered there; register each limiter in its own scope to reach each. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`await app.register(async (scope) => {
+  await scope.register(hitlimit, { limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+  scope.post('/login', async (request, reply) => {
+    if (!(await checkPassword(request.body))) return reply.code(401).send({ ok: false })
+    return { ok: true }   // 2xx: refunded in an onResponse hook
+  })
+
+  scope.get('/login/status', (request) => request.server.hitlimit.get(request))
+})`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> the plugin adds an <code>onResponse</code> hook that refunds the request by <code>reply.statusCode</code>; without them no hook is added. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
   <h2 id="next-steps">Next Steps</h2>
 
   <ul>

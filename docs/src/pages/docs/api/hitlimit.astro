@@ -50,6 +50,9 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>limits</code></td><td>Array&lt;{"{"} limit, window, name? {"}"}&gt;</td><td>-</td><td>Several limits on one route; use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
       <tr><td><code>cost</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
       <tr><td><code>skip</code></td><td>(req) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Skip rate limiting</td></tr>
+      <tr><td><code>skipSuccessfulRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response fails (logins). See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a></td></tr>
+      <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Cannot be combined with <code>skipSuccessfulRequests</code></td></tr>
+      <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>What counts as a failed response for the two options above</td></tr>
       <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. Ignored when <code>key</code> is set. See <a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
@@ -67,8 +70,57 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <p>Returns Express (Connect-style) middleware. For other frameworks use the matching subpath export: <code>@joint-ops/hitlimit/fastify</code>, <code>@joint-ops/hitlimit/hono</code>, <code>@joint-ops/hitlimit/nest</code>, <code>@joint-ops/hitlimit/node</code>, <code>@joint-ops/hitlimit/koa</code>, <code>@joint-ops/hitlimit/h3</code> or <code>@joint-ops/hitlimit/web</code>.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">type</span> Middleware = (req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;</code></pre>
+    <pre><code><span class="kw">type</span> HitLimitMiddleware = ((req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;) &amp; LimiterControls&lt;Request&gt;</code></pre>
   </div>
+
+  <p>The middleware also carries <code>get</code> and <code>reset</code> (below).</p>
+
+  <h2 id="get-reset">get() and reset()</h2>
+
+  <p>Every limiter can read a client's state without counting, and clear it:</p>
+
+  <div class="code-block">
+    <pre><code>{`interface LimiterControls<TRequest> {
+  get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>
+  reset(keyOrRequest: string | TRequest): Promise<void> | void
+}`}</code></pre>
+  </div>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m' })
+
+app.post('/login', loginLimit, async (req, res) => {
+  if (await checkPassword(req.body)) {
+    await loginLimit.reset(req)          // same key the middleware used
+    return res.json({ ok: true })
+  }
+  const info = await loginLimit.get(req) // { limit, remaining, resetIn, resetAt, key, ... }
+  res.status(401).json({ attemptsLeft: info?.remaining })
+})
+
+// From an admin endpoint, by the key your key function returns
+await loginLimit.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <ul>
+    <li><strong>A request</strong> goes through your <code>key</code>, <code>tier</code> and <code>group</code> exactly like the middleware, so <code>get(req)</code> and <code>reset(req)</code> reach the middleware's counter.</li>
+    <li><strong>A string</strong> is what your <code>key</code> function returns for the client (with the default key, the IP address). A static <code>group</code> adds the same <code>group:&lt;id&gt;:</code> prefix the middleware stores under. With a <code>group</code> function the group cannot be known from a string, so the string is used as the full stored key (<code>group:&lt;id&gt;:&lt;key&gt;</code>); or pass the request. A string is reported against the top-level <code>limit</code> and <code>window</code>, not a tier.</li>
+    <li><code>get</code> returns <code>null</code> when nothing is stored for the key (never seen, expired, reset; with the token bucket, a full bucket). It never counts. With <code>limits</code> it describes the rule with the least left. When the key is banned, <code>banned: true</code> and <code>remaining: 0</code>; <code>banExpiresAt</code> is then an upper bound (the store reports that a ban exists, not when it started).</li>
+    <li><code>get</code> needs a store with <code>peek</code> (every built-in store has it; the token bucket uses <code>hitBucket</code> instead). A custom store without it throws a <code>ConfigError</code> when <code>get</code> is called.</li>
+    <li><code>reset</code> clears the counter (every window of the sliding window, every rule of <code>limits</code>, the token bucket) and, on the built-in stores, the key's ban and violation count. With a synchronous store and a string key it has happened when the call returns.</li>
+  </ul>
+
+  <table class="options-table">
+    <thead><tr><th>Adapter</th><th>Where get / reset live</th></tr></thead>
+    <tbody>
+      <tr><td>Express, Koa, Hono, h3</td><td>Properties of the middleware <code>hitlimit()</code> returns: <code>limiter.get(req)</code>, <code>limiter.reset(req)</code> (Koa: the <code>ctx</code>; Hono: the <code>Context</code>; h3: the event)</td></tr>
+      <tr><td>Fastify</td><td><code>fastify.hitlimit.get(request)</code> / <code>.reset(request)</code>, decorated by the first hitlimit plugin registered in a scope</td></tr>
+      <tr><td>NestJS</td><td>Inject <code>HitLimitService</code>: <code>get(keyOrReq, route?)</code>, <code>reset(keyOrReq, route?)</code>; <code>route</code> names a <code>@HitLimit()</code> route as <code>'Controller.method'</code></td></tr>
+      <tr><td>Node.js HTTP, Web</td><td>On the object <code>createHitLimit()</code> returns, next to <code>check()</code> and <code>refund()</code> (Web: pass the context as a second argument if your <code>key</code> reads it)</td></tr>
+      <tr><td>Bun.serve</td><td>Properties of the fetch handler <code>hitlimit()</code> returns and of <code>createHitLimit()</code>: <code>get(req, server)</code>, <code>reset(req, server)</code></td></tr>
+      <tr><td>Elysia</td><td>The <code>hitlimit</code> context decorator in handlers (<code>hitlimit.get(ctx)</code>) and <code>plugin.hitlimit</code></td></tr>
+    </tbody>
+  </table>
 
   <h2 id="basic-example">Basic Example</h2>
 

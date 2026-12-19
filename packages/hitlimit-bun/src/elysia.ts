@@ -1,8 +1,12 @@
 import { Elysia } from 'elysia'
-import type { HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
+// Namespace import: StatusMap is not exported by every 1.x release
+import * as elysiaModule from 'elysia'
+import type { HitLimitInfo, HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { receiptBook, settle } from './core/refund.js'
+import { limiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
@@ -38,6 +42,22 @@ export interface ElysiaHitLimitOptions extends HitLimitOptions<ElysiaHitLimitCon
 
 type SetContext = { headers: Record<string, unknown>, status?: unknown }
 
+/**
+ * `get(keyOrContext)` and `reset(keyOrContext)`: read a client's state without counting
+ * anything (`null` when nothing is stored for it), and clear it. Available in handlers as
+ * `hitlimit` (`({ hitlimit, request, server }) => ...`) and on the plugin itself
+ * (`const limiter = hitlimit(opts); app.use(limiter); await limiter.hitlimit.reset('user:42')`).
+ *
+ * A string is what your `key` function returns for the client (a static `group` prefix is
+ * added). Pass the handler's context (anything with `request` and `server`) to resolve `key`,
+ * `tier` and `group` like the plugin. `get` throws a `ConfigError` when the store has no `peek`
+ * (every built-in store has it).
+ */
+export interface ElysiaLimiterControls {
+  get(keyOrContext: string | ElysiaHitLimitContext): Promise<HitLimitInfo | null>
+  reset(keyOrContext: string | ElysiaHitLimitContext): Promise<void> | void
+}
+
 let instanceCounter = 0
 
 // Client IP from the server Elysia is listening with; 'unknown' when there is none
@@ -61,6 +81,23 @@ function addressKeyFor(options: ElysiaHitLimitOptions): (request: Request, serve
 
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
   !!value && typeof (value as PromiseLike<T>).then === 'function'
+
+const statusNames = (elysiaModule as { StatusMap?: Record<string, number> }).StatusMap
+
+/**
+ * The status of the response Elysia sent: a returned `Response`'s own status, a `status(code, ...)`
+ * value's code, else `set.status` (a number or a name such as 'Unauthorized').
+ */
+function sentStatus(ctx: { set: { status?: unknown }, response?: unknown, responseValue?: unknown }): number {
+  const value = ctx.responseValue ?? ctx.response
+  if (value instanceof Response) return value.status
+  const code = (value as { code?: unknown } | null)?.code
+  if (typeof code === 'number' && value !== null && typeof value === 'object' && 'response' in value) return code
+  const status = ctx.set.status
+  if (typeof status === 'number') return status
+  if (typeof status === 'string' && statusNames?.[status] !== undefined) return statusNames[status]
+  return 200
+}
 
 function storeErrorResponse(set: SetContext): Response {
   set.status = 429
@@ -91,6 +128,18 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const config = resolveConfig(options, store, defaultKey)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
+  const core = limiterControls(config)
+  // Only request and server matter, whatever else the handler's context carries
+  const toContext = (value: string | ElysiaHitLimitContext) =>
+    typeof value === 'string' ? value : { request: value.request, server: value.server }
+  const controls: ElysiaLimiterControls = {
+    get: (keyOrContext) => core.get(toContext(keyOrContext)),
+    reset: (keyOrContext) => core.reset(toContext(keyOrContext))
+  }
+  // The plugin, with `hitlimit` in every handler's context and on the plugin object
+  const base = () => new Elysia({ name: pluginName }).decorate('hitlimit', controls)
+  const expose = <T extends object>(plugin: T): T & { hitlimit: ElysiaLimiterControls } =>
+    Object.assign(plugin, { hitlimit: controls })
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -173,7 +222,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     // Elysia awaits, which itself still returns plain values whenever the key, skip and
     // store do, and only waits on what actually returns a promise.
     if (!keyFn && !skipFn && counter.isSync === true && !options.onStoreError) {
-      return new Elysia({ name: pluginName })
+      return expose(base()
         .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => {
           const key = addressKey(request, server)
           let blocked: Response | undefined
@@ -184,7 +233,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
             logStoreError(logger, error, 'allow')
           }
           return blocked
-        })
+        }))
     }
 
     const withKey = (ctx: ElysiaHitLimitContext, set: SetContext, key: string): Response | undefined | Promise<Response | undefined> => {
@@ -229,12 +278,16 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
       return afterSkip(ctx, set)
     }
 
-    return new Elysia({ name: pluginName })
-      .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => check(request, server, set as SetContext))
+    return expose(base()
+      .onBeforeHandle({ as: 'scoped' }, ({ request, server, set }) => check(request, server, set as SetContext)))
   }
 
-  // Full path: tiers, ban or group — delegates to core checkLimit
-  return new Elysia({ name: pluginName })
+  // skipSuccessfulRequests / skipFailedRequests: refund after the response has been sent
+  // (onAfterResponse; onResponse before Elysia 1.1). A request the client aborted is not refunded.
+  const receipts = config.refundWhen ? receiptBook<Request>() : null
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
+  const plugin = base()
     .onBeforeHandle({ as: 'scoped' }, async ({ request, server, set }) => {
       const ctx: ElysiaHitLimitContext = { request, server }
 
@@ -261,6 +314,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
           }
           return new Response(JSON.stringify(result.body), { status: 429, headers })
         }
+        if (receipts !== null) receipts.keep(request, result)
       } catch (error) {
         const action = await config.onStoreError(error as Error, ctx)
         logStoreError(logger, error, action)
@@ -269,4 +323,14 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         }
       }
     })
+  if (receipts === null) return expose(plugin)
+
+  const afterResponse = (ctx: any) => {
+    const receipt = receipts.take(ctx.request)
+    if (receipt !== undefined && !ctx.request.signal?.aborted) settle(config, receipt, sentStatus(ctx))
+  }
+  const hooks = plugin as any
+  return expose((typeof hooks.onAfterResponse === 'function'
+    ? hooks.onAfterResponse({ as: 'scoped' }, afterResponse)
+    : hooks.onResponse({ as: 'scoped' }, afterResponse)) as typeof plugin)
 }
