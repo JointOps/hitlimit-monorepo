@@ -1,4 +1,5 @@
-import type { ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
+import type { HitLimitLogger, ResponseConfig, ResponseFormatter } from '@joint-ops/hitlimit-types'
+import { logBlocked } from './core/log.js'
 
 /** Returns the JSON text of a 429 body for one blocked request. */
 export type BlockedBody = (resetIn: number, resetAt: number, key: string) => string
@@ -63,11 +64,14 @@ export interface BlockedHeadersConfig {
  * The Headers object and the init object are created once per limiter and only the
  * values that change are set before each Response is built. `new Response()` copies
  * the headers, so a Response never shares them with the next one.
+ *
+ * With a `logger`, each 429 built is logged as `hitlimit: limit exceeded`.
  */
 export function createBlockedResponder(
   limit: number,
   response: ResponseConfig | ResponseFormatter,
-  config: BlockedHeadersConfig
+  config: BlockedHeadersConfig,
+  logger?: HitLimitLogger
 ): (resetAt: number, key: string) => Response {
   const body = compileBlockedBody(response, limit)
   const { standard, legacy, retryAfter } = config
@@ -99,7 +103,9 @@ export function createBlockedResponder(
       if (legacy) headers.set('X-RateLimit-Reset', reset)
     }
     if (retryAfter) headers.set('Retry-After', String(resetIn))
-    return new Response(text, init)
+    const blocked = new Response(text, init)
+    logBlocked(logger, key, limit, resetIn)
+    return blocked
   }
 }
 

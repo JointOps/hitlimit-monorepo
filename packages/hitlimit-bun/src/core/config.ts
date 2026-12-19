@@ -26,6 +26,7 @@ export function resolveConfig<TRequest>(
     store: options.store ?? defaultStore,
     onStoreError: options.onStoreError ?? (() => 'allow'),
     skip: options.skip,
+    logger: options.logger,
     ban: options.ban
       ? { threshold: options.ban.threshold, durationMs: parseWindow(options.ban.duration) }
       : null,

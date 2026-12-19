@@ -13,8 +13,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p class="note">
     <strong>No built-in metrics or event hooks:</strong> hitlimit does not emit events or metrics itself, and has no
-    <code>onRateLimit</code> or <code>onRequest</code> option. The <code>logger</code> option and the <code>/loggers/*</code> helpers are
-    currently not called by the limiter. Everything on this page is code you add with four building blocks:
+    <code>onRateLimit</code> or <code>onRequest</code> option. The <a href="/docs/configuration/options#logging"><code>logger</code> option</a>
+    logs blocked requests, store errors and bans; for anything else, the code on this page uses four building blocks:
     the <code>response</code> formatter (runs on every 429), a wrapper around the store (sees every check), the rate limit
     headers (readable downstream), and <code>createHitLimit().check()</code> from <code>@joint-ops/hitlimit/node</code> (returns the full result).
   </p>
@@ -177,7 +177,13 @@ app.<span class="fn">use</span>((req, res, next) => {"{"}
   <h2 id="logging">Structured Logging</h2>
 
   <p>
-    The response formatter has no access to the request. To log request details for blocked requests,
+    The quickest way is the <code>logger</code> option: <code>logger: pinoLogger(pino())</code> (from
+    <code>@joint-ops/hitlimit/loggers/pino</code>) logs every 429 with its key, limit and <code>resetIn</code>, every store error
+    with the action taken, and every ban. See <a href="/docs/configuration/options#logging">Logging</a> for the exact events.
+  </p>
+
+  <p>
+    Those events carry the rate limit key, not the request. To log other request details for blocked requests,
     watch for 429 responses in a middleware registered before the limiter:
   </p>
 

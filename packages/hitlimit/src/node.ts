@@ -1,7 +1,8 @@
 import type { IncomingMessage } from 'http'
-import type { HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitInfo, HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { buildHeaders } from './core/headers.js'
 import { buildBody } from './core/response.js'
 import { memoryStore } from './stores/memory.js'
@@ -27,6 +28,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   const hasGroup = !!config.group
   const limit = config.limit
   const windowMs = config.windowMs
+  const logger = config.logger
 
   const skippedResult = (): HitLimitResult => ({
     allowed: true,
@@ -61,8 +63,21 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, req: IncomingMessage): HitLimitResult | Promise<HitLimitResult> => {
       const action = onStoreError(error as Error, req)
-      if (typeof action === 'string') return errorResult(action)
-      return action.then(errorResult)
+      if (typeof action === 'string') {
+        logStoreError(logger, error, action)
+        return errorResult(action)
+      }
+      return action.then(resolved => {
+        logStoreError(logger, error, resolved)
+        return errorResult(resolved)
+      })
+    }
+
+    // Body of a 429. Only reached when the request is blocked, so it also logs it.
+    const blockedBody = (info: HitLimitInfo): Record<string, any> => {
+      const body = buildBody(config.response, info)
+      logBlocked(logger, info.key, limit, info.resetIn)
+      return body
     }
 
     const build = (key: string, result: StoreResult): HitLimitResult => {
@@ -72,7 +87,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
 
       const info = { limit, remaining, resetIn, resetAt: result.resetAt, key }
       const headers = buildHeaders(info, config.headers, allowed)
-      const body = allowed ? {} : buildBody(config.response, info)
+      const body = allowed ? {} : blockedBody(info)
 
       return { allowed, info, headers, body }
     }
@@ -133,9 +148,13 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       }
 
       try {
-        return await checkLimit(config, req)
+        const result = await checkLimit(config, req)
+        if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        return result
       } catch (error) {
-        return errorResult(await config.onStoreError(error as Error, req))
+        const action = await config.onStoreError(error as Error, req)
+        logStoreError(logger, error, action)
+        return errorResult(action)
       }
     },
 

@@ -2,6 +2,7 @@ import type { Context, Next } from 'koa'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -63,6 +64,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   const deny = (ctx: Context) => {
     ctx.status = 429
@@ -83,10 +85,12 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
     const fail = (error: unknown, ctx: Context, next: Next): Promise<void> | void => {
       const action = onStoreError(error as Error, ctx)
       if (typeof action === 'string') {
+        logStoreError(logger, error, action)
         if (action === 'deny') { deny(ctx); return }
         return next()
       }
       return action.then(resolved => {
+        logStoreError(logger, error, resolved)
         if (resolved === 'deny') { deny(ctx); return }
         return next()
       })
@@ -117,6 +121,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
       const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       ctx.status = 429
       ctx.body = body
+      logBlocked(logger, key, limit, resetIn)
       return false
     }
 
@@ -185,10 +190,12 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): (ctx: Context,
       if (!result.allowed) {
         ctx.status = 429
         ctx.body = result.body
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
     } catch (error) {
       const action = await config.onStoreError(error as Error, ctx)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         deny(ctx)
         return

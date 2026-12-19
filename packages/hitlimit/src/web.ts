@@ -1,6 +1,7 @@
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -185,12 +186,19 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   // Errors from the key function, the store or the response formatter
   const fail = (error: unknown, request: TRequest, context: TContext): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
     const action = onStoreError(error as Error, request, context)
-    if (typeof action === 'string') return errorDecision(action)
-    return action.then(errorDecision)
+    if (typeof action === 'string') {
+      logStoreError(logger, error, action)
+      return errorDecision(action)
+    }
+    return action.then(resolved => {
+      logStoreError(logger, error, resolved)
+      return errorDecision(resolved)
+    })
   }
 
   let decide: (request: TRequest, context: TContext) => WebHitLimitDecision | Promise<WebHitLimitDecision>
@@ -227,7 +235,9 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
         headers['Retry-After'] = String(resetIn)
       }
       const body = buildResponseBody(responseConfig, info)
-      return { response: jsonResponse(body, headers), headers, info }
+      const response = jsonResponse(body, headers)
+      logBlocked(logger, key, limit, resetIn)
+      return { response, headers, info }
     }
 
     const withKey = (request: TRequest, context: TContext, key: string): WebHitLimitDecision | Promise<WebHitLimitDecision> => {
@@ -277,13 +287,16 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
 
       try {
         const result = await checkLimit(config, { request, context })
+        if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return {
           response: result.allowed ? null : jsonResponse(result.body, result.headers),
           headers: result.headers,
           info: result.info
         }
       } catch (error) {
-        return errorDecision(await onStoreError(error as Error, request, context))
+        const action = await onStoreError(error as Error, request, context)
+        logStoreError(logger, error, action)
+        return errorDecision(action)
       }
     }
   }

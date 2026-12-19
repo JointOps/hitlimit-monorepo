@@ -3,6 +3,7 @@ import type { H3Event } from 'h3'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -88,6 +89,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   const deny = (event: H3Event): H3HitLimitResult => {
     event.res.status = 429
@@ -106,8 +108,14 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, event: H3Event): H3HitLimitResult | Promise<H3HitLimitResult> => {
       const action = onStoreError(error as Error, event)
-      if (typeof action === 'string') return action === 'deny' ? deny(event) : undefined
-      return action.then(resolved => resolved === 'deny' ? deny(event) : undefined)
+      if (typeof action === 'string') {
+        logStoreError(logger, error, action)
+        return action === 'deny' ? deny(event) : undefined
+      }
+      return action.then(resolved => {
+        logStoreError(logger, error, resolved)
+        return resolved === 'deny' ? deny(event) : undefined
+      })
     }
 
     // Writes headers and, when over the limit, returns the 429 body.
@@ -135,6 +143,7 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
       }
       const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       event.res.status = 429
+      logBlocked(logger, key, limit, resetIn)
       return body
     }
 
@@ -197,11 +206,13 @@ export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHand
 
       if (!result.allowed) {
         event.res.status = 429
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return result.body
       }
       return undefined
     } catch (error) {
       const action = await config.onStoreError(error as Error, event)
+      logStoreError(logger, error, action)
       return action === 'deny' ? deny(event) : undefined
     }
   }

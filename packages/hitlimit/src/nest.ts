@@ -14,6 +14,7 @@ import type { Request, Response } from 'express'
 import type { HitLimitOptions, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
@@ -63,6 +64,7 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
     }
   }
   const store = config.store
+  const logger = config.logger
 
   // Full path: tiers, ban or group — delegates to core checkLimit
   if ((config.tier && config.tiers) || config.ban || config.group) {
@@ -83,12 +85,14 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
 
         if (!result.allowed) {
           response.status(429).json(result.body)
+          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
           return false
         }
 
         return true
       } catch (error) {
         const action = await config.onStoreError(error as Error, request)
+        logStoreError(logger, error, action)
         if (action === 'deny') return denyOnError(response)
         return true
       }
@@ -113,8 +117,14 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
   // Errors from the key function, the store or the response formatter
   const fail = (error: unknown, request: Request, response: Response): boolean | Promise<boolean> => {
     const action = onStoreError(error as Error, request)
-    if (typeof action === 'string') return action === 'deny' ? denyOnError(response) : true
-    return action.then(resolved => resolved === 'deny' ? denyOnError(response) : true)
+    if (typeof action === 'string') {
+      logStoreError(logger, error, action)
+      return action === 'deny' ? denyOnError(response) : true
+    }
+    return action.then(resolved => {
+      logStoreError(logger, error, resolved)
+      return resolved === 'deny' ? denyOnError(response) : true
+    })
   }
 
   // Writes headers and, when over the limit, the 429. Returns true when the request may continue.
@@ -143,6 +153,7 @@ function createCheck(config: ResolvedConfig<Request>, keyPrefix = ''): GuardChec
       ? responseConfig({ limit, remaining: 0, resetIn, resetAt, key })
       : { ...responseConfig, limit, remaining: 0, resetIn }
     response.status(429).json(body)
+    logBlocked(logger, key, limit, resetIn)
     return false
   }
 

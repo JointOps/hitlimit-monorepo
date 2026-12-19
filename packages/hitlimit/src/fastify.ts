@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
@@ -37,6 +38,7 @@ async function hitlimitPlugin(
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   // Simple path: no tiers, ban or group. Mirrors the Express adapter: a key or skip
   // function that returns a plain value and a store that returns a plain result run
@@ -64,11 +66,13 @@ async function hitlimitPlugin(
         return
       }
       if (typeof action === 'string') {
+        logStoreError(logger, error, action)
         if (action === 'deny') deny(reply)
         else done()
         return
       }
       action.then(resolved => {
+        logStoreError(logger, error, resolved)
         if (resolved === 'deny') deny(reply)
         else done()
       }, done)
@@ -99,6 +103,7 @@ async function hitlimitPlugin(
       reply.status(429).send(buildResponseBody(responseConfig, {
         limit, remaining: 0, resetIn, resetAt, key
       }))
+      logBlocked(logger, key, limit, resetIn)
       return false
     }
 
@@ -176,10 +181,12 @@ async function hitlimitPlugin(
 
       if (!result.allowed) {
         reply.status(429).send(result.body)
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
     } catch (error) {
       const action = await config.onStoreError(error as Error, request)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         reply.status(429).send({ hitlimit: true, message: 'Rate limit error' })
         return

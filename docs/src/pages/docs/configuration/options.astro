@@ -50,9 +50,38 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
-      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>undefined</td><td>Logs blocked requests, store errors and bans. See <a href="#logging">Logging</a></td></tr>
     </tbody>
   </table>
+
+  <h2 id="logging">Logging</h2>
+
+  <p>
+    Pass a <code>logger</code> and hitlimit reports three events. Allowed requests are never logged, and without a
+    logger nothing extra runs. A logger that throws (or returns a rejected promise) never fails the request.
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Level</th><th>Message</th><th>Meta</th><th>When</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>info</code></td><td><code>hitlimit: limit exceeded</code></td><td><code>{"{"} key, limit, resetIn {"}"}</code></td><td>A request is rejected with 429, including requests rejected because their key is banned. <code>resetIn</code> is in seconds</td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: store error</code></td><td><code>{"{"} error, action {"}"}</code></td><td>The store, the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter threw. <code>action</code> is what <code>onStoreError</code> decided: <code>'allow'</code> or <code>'deny'</code></td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: banned</code></td><td><code>{"{"} key, banExpiresAt {"}"}</code></td><td>A request pushes a key over <code>ban.threshold</code>. Logged once per ban; <code>banExpiresAt</code> is a millisecond timestamp</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { consoleLogger } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/loggers/console&#39;</span>\n<span class="cmt">// or pinoLogger(pino()) from &#39;@joint-ops/hitlimit/loggers/pino&#39;,</span>\n<span class="cmt">// or winstonLogger(winston) from &#39;@joint-ops/hitlimit/loggers/winston&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, logger: <span class="fn">consoleLogger</span>() }))'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { consoleLogger } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/loggers/console&#39;</span>\n\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, logger: <span class="fn">consoleLogger</span>() }, handler)\n})'
+  />
+
+  <p>
+    Any object with <code>debug</code>, <code>info</code>, <code>warn</code> and <code>error</code> methods taking
+    <code>(message, meta)</code> works. <code>consoleLogger()</code> writes through <code>console.info</code> /
+    <code>console.warn</code> with a <code>[hitlimit]</code> prefix.
+  </p>
 
   <h2 id="ban-options">Ban Options</h2>
 

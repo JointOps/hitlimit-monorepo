@@ -2,6 +2,7 @@ import type { HitLimitInfo, HitLimitResult, ResolvedConfig } from '@joint-ops/hi
 import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
+import { logBan } from './log.js'
 
 // Fast result for optimized path - minimal object creation
 export interface FastResult {
@@ -176,6 +177,7 @@ export async function checkLimit<TRequest>(
       info.banExpiresAt = r.banExpiresAt
       info.resetAt = r.banExpiresAt
       info.resetIn = Math.max(0, Math.ceil((r.banExpiresAt - now) / 1000))
+      logBan(config.logger, key, r.banExpiresAt)
     }
 
     return { allowed, info, headers: buildHeaders(info, config.headers, allowed), body: allowed ? {} : buildBody(config.response, info) }
@@ -234,6 +236,7 @@ export async function checkLimit<TRequest>(
       info.banExpiresAt = now + config.ban.durationMs
       info.resetAt = info.banExpiresAt
       info.resetIn = Math.ceil(config.ban.durationMs / 1000)
+      logBan(config.logger, key, info.banExpiresAt)
     }
   }
 

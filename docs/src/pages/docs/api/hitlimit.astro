@@ -52,7 +52,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Resolve tier name per request</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban after repeated violations</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. <code>'deny'</code> responds 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code></td></tr>
-      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Logs blocked requests (<code>info</code>), store errors and bans (<code>warn</code>). See <a href="/docs/configuration/options#logging">Logging</a></td></tr>
       <tr><td><code>group</code></td><td>string | (req) =&gt; string | Promise&lt;string&gt;</td><td>-</td><td>Namespaces the key as <code>group:&lt;id&gt;:&lt;key&gt;</code>. To share one limit across all clients in a group, also set <code>key</code> to a constant</td></tr>
     </tbody>
   </table>

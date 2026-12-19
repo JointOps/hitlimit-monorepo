@@ -3,6 +3,7 @@ import type { Context } from 'hono'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 function getDefaultKey(c: Context): string {
@@ -34,6 +35,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   // Simple path: no tiers, ban or group. Mirrors the Express adapter: a key or skip
   // function that returns a plain value and a store that returns a plain result are
@@ -67,9 +69,11 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       if (retryAfterHeader) {
         c.header('Retry-After', String(resetIn))
       }
-      return c.json(buildResponseBody(responseConfig, {
+      const response = c.json(buildResponseBody(responseConfig, {
         limit, remaining: 0, resetIn, resetAt, key
       }), 429)
+      logBlocked(logger, key, limit, resetIn)
+      return response
     }
 
     return createMiddleware(async (c, next) => {
@@ -94,6 +98,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
         // Errors from the key function, the store or the response formatter
         let action = onStoreError(error as Error, c)
         if (typeof action !== 'string') action = await action
+        logStoreError(logger, error, action)
         if (action === 'deny') {
           return c.json({ hitlimit: true, message: 'Rate limit error' }, 429)
         }
@@ -124,10 +129,12 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       }
 
       if (!result.allowed) {
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return c.json(result.body, 429)
       }
     } catch (error) {
       const action = await config.onStoreError(error as Error, c)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         return c.json({ hitlimit: true, message: 'Rate limit error' }, 429)
       }

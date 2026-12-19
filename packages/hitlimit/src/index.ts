@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver } from '@joint-ops/hitlimit-types'
@@ -39,6 +40,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
+  const logger = config.logger
 
   // Simple path: no tiers, ban or group. Everything runs synchronously when it can:
   // a key or skip function that returns a plain value and a store that returns a
@@ -57,11 +59,13 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
     const fail = (error: unknown, req: Request, res: Response, next: NextFunction): void | Promise<void> => {
       const action = onStoreError(error as Error, req)
       if (typeof action === 'string') {
+        logStoreError(logger, error, action)
         if (action === 'deny') deny(res)
         else next()
         return
       }
       return action.then(resolved => {
+        logStoreError(logger, error, resolved)
         if (resolved === 'deny') deny(res)
         else next()
       }).catch(next)
@@ -92,6 +96,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
       res.status(429).json(buildResponseBody(responseConfig, {
         limit, remaining: 0, resetIn, resetAt, key
       }))
+      logBlocked(logger, key, limit, resetIn)
       return false
     }
 
@@ -162,12 +167,14 @@ export function hitlimit(options: HitLimitOptions<Request> = {}) {
 
       if (!result.allowed) {
         res.status(429).json(result.body)
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
 
       next()
     } catch (error) {
       const action = await config.onStoreError(error as Error, req)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         res.status(429).json({ hitlimit: true, message: 'Rate limit error' })
         return

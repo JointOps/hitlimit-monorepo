@@ -1,6 +1,7 @@
 import type { HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 
@@ -65,6 +66,7 @@ export function hitlimit(
   const legacyHeaders = config.headers.legacy
   const limit = config.limit
   const windowMs = config.windowMs
+  const logger = config.logger
 
   // Simple path: no tiers, ban or group. Everything runs synchronously when it can:
   // a key or skip function that returns a plain value and a store that returns a plain
@@ -75,7 +77,7 @@ export function hitlimit(
     const keyFn = options.key
     const skipFn = config.skip
     const onStoreError = config.onStoreError
-    const blocked = createBlockedResponder(limit, config.response, config.headers)
+    const blocked = createBlockedResponder(limit, config.response, config.headers, logger)
     const addHeaders = standardHeaders || legacyHeaders
     const limitText = String(limit)
 
@@ -99,8 +101,12 @@ export function hitlimit(
     const fail = (error: unknown, req: Request, server: BunServer): Response | Promise<Response> => {
       const action = onStoreError(error as Error, req)
       if (isThenable<'allow' | 'deny'>(action)) {
-        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse() : handler(req, server))
+        return Promise.resolve(action).then(resolved => {
+          logStoreError(logger, error, resolved)
+          return resolved === 'deny' ? storeErrorResponse() : handler(req, server)
+        })
       }
+      logStoreError(logger, error, action)
       return action === 'deny' ? storeErrorResponse() : handler(req, server)
     }
 
@@ -187,6 +193,7 @@ export function hitlimit(
       result = await checkLimit(config, req)
 
       if (!result.allowed) {
+        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return new Response(JSON.stringify(result.body), {
           status: 429,
           headers: { 'Content-Type': 'application/json', ...result.headers }
@@ -194,6 +201,7 @@ export function hitlimit(
       }
     } catch (error) {
       const action = await config.onStoreError(error as Error, req)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         return storeErrorResponse()
       }
@@ -248,6 +256,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
+  const logger = config.logger
   const reset = (key: string) => store.reset(key)
 
   // Simple path: no tiers, ban or group. Same rules as hitlimit(): check() returns
@@ -259,14 +268,18 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
     const onStoreError = config.onStoreError
     const limit = config.limit
     const windowMs = config.windowMs
-    const blocked = createBlockedResponder(limit, config.response, config.headers)
+    const blocked = createBlockedResponder(limit, config.response, config.headers, logger)
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, req: Request): Response | null | Promise<Response | null> => {
       const action = onStoreError(error as Error, req)
       if (isThenable<'allow' | 'deny'>(action)) {
-        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse() : null)
+        return Promise.resolve(action).then(resolved => {
+          logStoreError(logger, error, resolved)
+          return resolved === 'deny' ? storeErrorResponse() : null
+        })
       }
+      logStoreError(logger, error, action)
       return action === 'deny' ? storeErrorResponse() : null
     }
 
@@ -341,6 +354,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
         const result = await checkLimit(config, req)
 
         if (!result.allowed) {
+          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
           return new Response(JSON.stringify(result.body), {
             status: 429,
             headers: { 'Content-Type': 'application/json', ...result.headers }
@@ -350,6 +364,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
         return null
       } catch (error) {
         const action = await config.onStoreError(error as Error, req)
+        logStoreError(logger, error, action)
         if (action === 'deny') {
           return storeErrorResponse()
         }

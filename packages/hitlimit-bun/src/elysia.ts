@@ -2,6 +2,7 @@ import { Elysia } from 'elysia'
 import type { HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { checkLimit } from './core/limiter.js'
+import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 
@@ -77,6 +78,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
   const windowMs = config.windowMs
+  const logger = config.logger
 
   // Simple path: no tiers, ban or group.
   if (!hasTiers && !hasBan && !hasGroup) {
@@ -120,15 +122,21 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         const value = set.headers[name]
         if (value != null) headers[name] = String(value)
       }
-      return new Response(text, { status: 429, headers })
+      const blocked = new Response(text, { status: 429, headers })
+      logBlocked(logger, key, limit, resetIn)
+      return blocked
     }
 
     // Errors from the key function, the store or the response formatter
     const fail = (error: unknown, ctx: ElysiaHitLimitContext, set: SetContext): Response | undefined | Promise<Response | undefined> => {
       const action = onStoreError(error as Error, ctx)
       if (isThenable<'allow' | 'deny'>(action)) {
-        return Promise.resolve(action).then(resolved => resolved === 'deny' ? storeErrorResponse(set) : undefined)
+        return Promise.resolve(action).then(resolved => {
+          logStoreError(logger, error, resolved)
+          return resolved === 'deny' ? storeErrorResponse(set) : undefined
+        })
       }
+      logStoreError(logger, error, action)
       return action === 'deny' ? storeErrorResponse(set) : undefined
     }
 
@@ -147,8 +155,9 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
           let blocked: Response | undefined
           try {
             blocked = apply(set as SetContext, key, store.hit(key, windowMs, limit) as StoreResult)
-          } catch {
+          } catch (error) {
             // A store or formatter error: the default onStoreError allows the request
+            logStoreError(logger, error, 'allow')
           }
           return blocked
         })
@@ -220,6 +229,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         })
 
         if (!result.allowed) {
+          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
           set.status = 429
           const headers: Record<string, string> = { 'Content-Type': 'application/json' }
           for (const [k, v] of Object.entries(result.headers)) {
@@ -229,6 +239,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         }
       } catch (error) {
         const action = await config.onStoreError(error as Error, ctx)
+        logStoreError(logger, error, action)
         if (action === 'deny') {
           return storeErrorResponse(set as SetContext)
         }
