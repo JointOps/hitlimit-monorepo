@@ -1,4 +1,4 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 // Cloudflare Durable Objects: one object per rate limit key (idFromName), so every
@@ -35,18 +35,24 @@ export interface HitLimitDurableObjectNamespace {
   get(id: any): { fetch(input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }): Promise<StubResponse> }
 }
 
-/** What one object keeps: the window, the ban and the violation count. 0 means none. */
+/** What one object keeps: the window, the ban, the violation count and the token bucket. 0 means none. */
 interface Counter {
   /** count */ c: number
   /** window reset time (ms epoch) */ r: number
   /** ban expiry (ms epoch) */ b: number
   /** violations */ v: number
   /** violations reset time (ms epoch) */ vr: number
+  /** bucket tokens at `bu`, unrounded */ bt: number
+  /** bucket last update (ms epoch) */ bu: number
+  /** when the bucket is full again (ms epoch); a missing bucket is a full one */ bf: number
 }
+
+const empty = (): Counter => ({ c: 0, r: 0, b: 0, v: 0, vr: 0, bt: 0, bu: 0, bf: 0 })
 
 type Message =
   | { op: 'hit'; w: number; cost: number }
   | { op: 'peek' }
+  | { op: 'bucket'; cap: number; rate: number; cost: number }
   | { op: 'hitWithBan'; w: number; l: number; t: number; d: number }
   | { op: 'isBanned' }
   | { op: 'ban'; d: number }
@@ -67,7 +73,7 @@ const STORAGE_KEY = 'hitlimit'
  */
 export class HitLimitDurableObject {
   private state: HitLimitDurableObjectState
-  private counter: Counter = { c: 0, r: 0, b: 0, v: 0, vr: 0 }
+  private counter: Counter = empty()
   /** When the scheduled cleanup alarm fires (ms epoch), 0 when none is set. */
   private alarmAt = 0
   private ready: Promise<void>
@@ -76,7 +82,7 @@ export class HitLimitDurableObject {
     this.state = state
     this.ready = state.blockConcurrencyWhile(async () => {
       const saved = await state.storage.get<Counter>(STORAGE_KEY)
-      if (saved) this.counter = saved
+      if (saved) this.counter = { ...empty(), ...saved }
       this.alarmAt = (await state.storage.getAlarm()) ?? 0
     })
   }
@@ -114,6 +120,7 @@ export class HitLimitDurableObject {
     if (s.r <= now) { s.c = 0; s.r = 0 }
     if (s.b <= now) s.b = 0
     if (s.vr <= now) { s.v = 0; s.vr = 0 }
+    if (s.bf <= now) { s.bt = 0; s.bu = 0; s.bf = 0 }
 
     switch (m.op) {
       case 'hit': {
@@ -128,6 +135,32 @@ export class HitLimitDurableObject {
       }
       case 'peek':
         return s.r === 0 ? null : { count: s.c, resetAt: s.r }
+      case 'bucket': {
+        // The memory store's token bucket, with the state kept in this object.
+        let tokens = m.cap
+        if (s.bf !== 0) {
+          tokens = s.bt + (now - s.bu) * m.rate
+          if (tokens > m.cap) tokens = m.cap
+        }
+        if (tokens < m.cost) {
+          // Denied: nothing is taken (a cost above capacity never fits; it waits a full refill).
+          const retryAfterMs = m.cost > m.cap
+            ? Math.ceil(m.cap / m.rate)
+            : Math.max(1, Math.ceil((m.cost - tokens) / m.rate))
+          return { allowed: false, tokens, retryAfterMs }
+        }
+        if (m.cost === 0) return { allowed: true, tokens, retryAfterMs: 0 }
+        tokens -= m.cost
+        if (tokens >= m.cap) {
+          // Full again (a refund): keep nothing.
+          s.bt = 0; s.bu = 0; s.bf = 0
+          return { allowed: true, tokens: m.cap, retryAfterMs: 0 }
+        }
+        s.bt = tokens
+        s.bu = now
+        s.bf = now + Math.ceil((m.cap - tokens) / m.rate)
+        return { allowed: true, tokens, retryAfterMs: 0 }
+      }
       case 'hitWithBan': {
         if (s.b !== 0) return { count: 0, resetAt: s.b, banned: true, violations: 0, banExpiresAt: s.b }
         if (s.r === 0) s.r = now + m.w
@@ -153,7 +186,7 @@ export class HitLimitDurableObject {
         if (s.vr === 0) s.vr = now + m.w
         return ++s.v
       case 'reset':
-        this.counter = { c: 0, r: 0, b: 0, v: 0, vr: 0 }
+        this.counter = empty()
         return null
       default:
         throw new Error(`hitlimit: unknown operation ${JSON.stringify((m as { op?: unknown }).op)}`)
@@ -163,7 +196,7 @@ export class HitLimitDurableObject {
   /** Saves the state, or deletes it when nothing in it is live; keeps one cleanup alarm. */
   private persist(now: number): Promise<unknown> {
     const s = this.counter
-    const expires = Math.max(s.r, s.b, s.vr)
+    const expires = Math.max(s.r, s.b, s.vr, s.bf)
     const storage = this.state.storage
     // All calls are issued before any is awaited, so they are applied in this order.
     if (expires <= now) {
@@ -231,6 +264,10 @@ export class DurableObjectStore implements HitLimitStore {
 
   peek(key: string): Promise<StoreResult | null> {
     return this.call<StoreResult | null>(key, { op: 'peek' })
+  }
+
+  hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    return this.call<BucketResult>(key, { op: 'bucket', cap: capacity, rate: refillPerMs, cost })
   }
 
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {

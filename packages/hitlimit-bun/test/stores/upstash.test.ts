@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server, type Socket, type AddressInfo } from 'node:net'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { upstashStore, UPSTASH_SCRIPTS } from '../../src/stores/upstash'
-import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, HIT_WITH_BAN_SCRIPT } from '../../src/stores/redis'
+import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT } from '../../src/stores/redis'
+import { describeTokenBucket } from './bucket.suite'
 import { describeCostAndPeek } from './cost-peek.suite'
 import { describeStore } from './store.suite'
 
@@ -26,11 +27,23 @@ async function reachable(): Promise<void> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
+// When a key expires (ms since epoch), read with PTTL through the REST front; null when it has no TTL.
+async function expiresAt(redisKey: string): Promise<number | null> {
+  const response = await fetch(UPSTASH_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(['PTTL', redisKey])
+  })
+  const { result } = await response.json() as { result: number }
+  return result < 0 ? null : Date.now() + result
+}
+
 describe('upstashStore: scripts', () => {
   it('uses the Redis store scripts byte for byte', () => {
     expect(UPSTASH_SCRIPTS.hit.lua).toBe(HIT_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitCost.lua).toBe(HIT_COST_SCRIPT)
     expect(UPSTASH_SCRIPTS.peek.lua).toBe(PEEK_SCRIPT)
+    expect(UPSTASH_SCRIPTS.bucket.lua).toBe(BUCKET_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitWithBan.lua).toBe(HIT_WITH_BAN_SCRIPT)
   })
 
@@ -153,6 +166,8 @@ describe('upstashStore: script cache', () => {
     expect((await store.peek!('k'))!.count).toBe(3)
     await flush()
     expect((await store.hitWithBan!('k', 60_000, 10, 3, 60_000)).count).toBe(4)
+    await flush()
+    expect((await store.hitBucket!('k', 10, 0.001, 3)).allowed).toBe(true)
     // and EVALSHA works again once EVAL has cached it
     expect((await store.hit('k', 60_000, 10)).count).toBe(5)
     await store.reset('k')
@@ -166,3 +181,14 @@ describeCostAndPeek(t, {
   // resetAt is now + TTL, computed after an HTTP round trip
   resetAtTolerance: 50
 })
+
+{
+  let prefix = ''
+  describeTokenBucket(t, {
+    name: 'UpstashStore',
+    setup: reachable,
+    create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: (prefix = `hitlimit:tb:${unique()}:`) }),
+    bucketExpiresAt: (_store, key) => expiresAt(`${prefix}bucket:${key}`),
+    expiresActively: true
+  })
+}

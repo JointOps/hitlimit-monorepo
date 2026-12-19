@@ -1,4 +1,4 @@
-import type { HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 // Upstash Redis over its REST API: `fetch` only, no dependencies and no Node built-ins,
@@ -82,6 +82,40 @@ end
 return {tonumber(redis.call('GET', KEYS[1])), ttl}
 `
 
+// Lua script: token bucket, in one call. The bucket is a hash { tokens, ts } (ts in ms
+// from the server's TIME, so every app server shares one clock). A missing key is a full
+// bucket, so the key is given a TTL of the time to refill fully and deleted when full.
+// Numbers go back as strings: Redis would truncate a Lua number to an integer.
+// Returns {allowed (1/0), tokens}.
+const BUCKET_SCRIPT = `
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local rate = tonumber(ARGV[2])
+local cost = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + tonumber(time[2]) / 1000
+local tokens = capacity
+local state = redis.call('HMGET', key, 'tokens', 'ts')
+if state[1] then
+  tokens = tonumber(state[1]) + math.max(0, now - tonumber(state[2])) * rate
+  if tokens > capacity then tokens = capacity end
+end
+if tokens < cost then
+  return {0, string.format('%.17g', tokens)}
+end
+if cost == 0 then
+  return {1, string.format('%.17g', tokens)}
+end
+tokens = tokens - cost
+if tokens >= capacity then
+  redis.call('DEL', key)
+  return {1, string.format('%.17g', capacity)}
+end
+redis.call('HSET', key, 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.3f', now))
+redis.call('PEXPIRE', key, math.ceil((capacity - tokens) / rate))
+return {1, string.format('%.17g', tokens)}
+`
+
 // Lua script: atomic hit + ban check + violation tracking in 1 call
 const HIT_WITH_BAN_SCRIPT = `
 local hitKey = KEYS[1]
@@ -130,6 +164,7 @@ export const UPSTASH_SCRIPTS = {
   hit: { lua: HIT_SCRIPT, sha: '7bd71a007b0c45143999fda4a1d96e2bd32f6924' },
   hitCost: { lua: HIT_COST_SCRIPT, sha: 'a40e7dfc7b0c3420b0abb58814d2b5acf31ae27d' },
   peek: { lua: PEEK_SCRIPT, sha: 'ef3980019f6bc569a0cc311f701c13bceef02a43' },
+  bucket: { lua: BUCKET_SCRIPT, sha: '24ac567dc150a874f151d3e394878438deef0508' },
   hitWithBan: { lua: HIT_WITH_BAN_SCRIPT, sha: 'b680d33a96ff1488e7b85744373e78ea90873456' }
 } satisfies Record<string, Script>
 
@@ -149,6 +184,7 @@ export class UpstashStore implements HitLimitStore {
   private prefix: string
   private banPrefix: string
   private violationPrefix: string
+  private bucketPrefix: string
 
   constructor(options: UpstashStoreOptions = {}) {
     const url = options.url ?? env('UPSTASH_REDIS_REST_URL')
@@ -183,6 +219,7 @@ export class UpstashStore implements HitLimitStore {
     this.prefix = options.keyPrefix ?? 'hitlimit:'
     this.banPrefix = this.prefix + 'ban:'
     this.violationPrefix = this.prefix + 'violations:'
+    this.bucketPrefix = this.prefix + 'bucket:'
   }
 
   /** POST one command and return the parsed JSON body (`{ result }` or `{ error }`). */
@@ -255,6 +292,17 @@ export class UpstashStore implements HitLimitStore {
     return { count: result[0], resetAt: Date.now() + result[1] }
   }
 
+  async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    const result = await this.script<[number, string]>(UPSTASH_SCRIPTS.bucket, [this.bucketPrefix + key], [capacity, refillPerMs, cost])
+    const tokens = Number(result[1])
+    if (result[0] === 1) return { allowed: true, tokens, retryAfterMs: 0 }
+    // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
+    const retryAfterMs = cost > capacity
+      ? Math.ceil(capacity / refillPerMs)
+      : Math.max(1, Math.ceil((cost - tokens) / refillPerMs))
+    return { allowed: false, tokens, retryAfterMs }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     const result = await this.script<[number, number, number, number]>(
       UPSTASH_SCRIPTS.hitWithBan,
@@ -293,7 +341,7 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    await this.command(['DEL', this.prefix + key, this.banPrefix + key, this.violationPrefix + key])
+    await this.command(['DEL', this.prefix + key, this.banPrefix + key, this.violationPrefix + key, this.bucketPrefix + key])
   }
 
   shutdown(): void {

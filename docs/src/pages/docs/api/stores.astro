@@ -5,8 +5,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
 <DocsLayout
   title="Store API Reference | hitlimit"
-  description="The HitLimitStore interface (hit with cost, peek, reset, shutdown and optional ban methods), the 9 built-in stores and how to write your own."
-  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, custom rate limit store, store methods, rate limit storage"
+  description="The HitLimitStore interface (hit with cost, peek, reset, shutdown and optional ban methods), the 11 built-in stores and how to write your own."
+  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, upstash store api, cloudflare durable objects store api, custom rate limit store, store methods, rate limit storage"
 >
   <h1>Store API</h1>
   <RuntimeBanner
@@ -86,7 +86,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <h3>hitBucket(key, capacity, refillPerMs, cost)</h3>
   <p>Takes <code>cost</code> tokens from the key's token bucket, atomically. A bucket starts full with <code>capacity</code> tokens and refills continuously at <code>refillPerMs</code> tokens per millisecond, never above <code>capacity</code>. The request is allowed when the bucket holds at least <code>cost</code> tokens; a denied request takes nothing. <code>cost: 0</code> reads without taking or creating anything; a negative cost puts tokens back. A cost larger than <code>capacity</code> is always denied, with <code>retryAfterMs</code> set to the time a full refill takes. <code>tokens</code> is what the bucket holds after the call, unrounded (round down for display); <code>retryAfterMs</code> is 0 when allowed, otherwise the whole milliseconds until enough tokens are back.</p>
-  <p>Bucket state is kept apart from the <code>hit()</code> counters for the same key, expires once the bucket would be full again, and is cleared by <code>reset(key)</code>. Redis-family stores keep a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code> with a TTL; SQLite, Postgres and MySQL add a <code>buckets</code> table (<code>hitlimit_buckets</code>, <code>&lt;tablePrefix&gt;_buckets</code>) and MongoDB a <code>&lt;collectionPrefix&gt;_buckets</code> collection, created by the store's usual table and index setup. Network stores use the database server's clock.</p>
+  <p>Bucket state is kept apart from the <code>hit()</code> counters for the same key, expires once the bucket would be full again, and is cleared by <code>reset(key)</code>. Redis-family stores and Upstash keep a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code> with a TTL; the Durable Objects store keeps it in the key's object, deleted by its cleanup alarm; SQLite, Postgres and MySQL add a <code>buckets</code> table (<code>hitlimit_buckets</code>, <code>&lt;tablePrefix&gt;_buckets</code>) and MongoDB a <code>&lt;collectionPrefix&gt;_buckets</code> collection, created by the store's usual table and index setup. Network stores use the database server's clock.</p>
 
   <div class="code-block">
     <pre><code><span class="cm">// capacity 10, refilling 10 tokens per minute</span>
@@ -230,6 +230,30 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   cleanupInterval: <span class="num">60000</span>,    <span class="cm">// Cleanup every 60s (default)</span>
   skipTableCreation: <span class="kw">false</span>  <span class="cm">// Set true if you manage the schema yourself</span>
 {"}"})</code></pre>
+  </div>
+
+  <h3>upstashStore()</h3>
+  <p>Upstash Redis over its REST API, for edge and serverless runtimes (Cloudflare Workers, Deno, Vercel Edge) as well as Node.js 18+. Uses <code>fetch</code> only, no dependencies, and runs the Redis store's Lua scripts. <code>url</code> and <code>token</code> default to <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code>. See <a href="/docs/stores/upstash">Upstash store</a>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/upstash'</span>
+
+<span class="kw">const</span> store = <span class="fn">upstashStore</span>({"{"}
+  url: process.env.UPSTASH_REDIS_REST_URL,     <span class="cm">// REST URL, not redis://</span>
+  token: process.env.UPSTASH_REDIS_REST_TOKEN,
+  keyPrefix: <span class="str">'hitlimit:'</span>,                     <span class="cm">// (default)</span>
+  timeout: <span class="num">2000</span>                               <span class="cm">// ms per REST call (default)</span>
+{"}"})</code></pre>
+  </div>
+
+  <h3>durableObjectStore()</h3>
+  <p>Cloudflare Durable Objects, for Workers without an external database: one object per key, so counts are exact and strongly consistent. Re-export <code>HitLimitDurableObject</code> from your Worker, bind it in your wrangler config and pass the binding. Node.js package only. See <a href="/docs/stores/cloudflare">Cloudflare Durable Objects store</a>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} durableObjectStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/cloudflare'</span>
+<span class="kw">export</span> {"{"} HitLimitDurableObject {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/cloudflare'</span>
+
+<span class="kw">const</span> store = <span class="fn">durableObjectStore</span>(env.HITLIMIT)</code></pre>
   </div>
 
   <h2 id="custom-store">Creating a Custom Store</h2>

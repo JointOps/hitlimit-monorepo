@@ -8,7 +8,8 @@ import { Miniflare } from 'miniflare'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 import { upstashStore, UPSTASH_SCRIPTS } from '../../src/stores/upstash.js'
-import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, HIT_WITH_BAN_SCRIPT } from '../../src/stores/redis.js'
+import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT } from '../../src/stores/redis.js'
+import { describeTokenBucket } from './bucket.suite.js'
 import { describeCostAndPeek } from './cost-peek.suite.js'
 import { describeStore } from './store.suite.js'
 
@@ -30,11 +31,23 @@ async function reachable(): Promise<void> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }
 
+// When a key expires (ms since epoch), read with PTTL through the REST front; null when it has no TTL.
+async function expiresAt(redisKey: string): Promise<number | null> {
+  const response = await fetch(UPSTASH_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(['PTTL', redisKey])
+  })
+  const { result } = await response.json() as { result: number }
+  return result < 0 ? null : Date.now() + result
+}
+
 describe('upstashStore: scripts', () => {
   it('uses the Redis store scripts byte for byte', () => {
     expect(UPSTASH_SCRIPTS.hit.lua).toBe(HIT_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitCost.lua).toBe(HIT_COST_SCRIPT)
     expect(UPSTASH_SCRIPTS.peek.lua).toBe(PEEK_SCRIPT)
+    expect(UPSTASH_SCRIPTS.bucket.lua).toBe(BUCKET_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitWithBan.lua).toBe(HIT_WITH_BAN_SCRIPT)
   })
 
@@ -157,6 +170,8 @@ describe('upstashStore: script cache', () => {
     expect((await store.peek!('k'))!.count).toBe(3)
     await flush()
     expect((await store.hitWithBan!('k', 60_000, 10, 3, 60_000)).count).toBe(4)
+    await flush()
+    expect((await store.hitBucket!('k', 10, 0.001, 3)).allowed).toBe(true)
     // and EVALSHA works again once EVAL has cached it
     expect((await store.hit('k', 60_000, 10)).count).toBe(5)
     await store.reset('k')
@@ -170,6 +185,17 @@ describeCostAndPeek(t, {
   // resetAt is now + TTL, computed after an HTTP round trip
   resetAtTolerance: 50
 })
+
+{
+  let prefix = ''
+  describeTokenBucket(t, {
+    name: 'UpstashStore',
+    setup: reachable,
+    create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: (prefix = `hitlimit:tb:${unique()}:`) }),
+    bucketExpiresAt: (_store, key) => expiresAt(`${prefix}bucket:${key}`),
+    expiresActively: true
+  })
+}
 
 // ---------------------------------------------------------------------------
 // The same suites with the store running inside workerd (the Cloudflare Workers
@@ -215,9 +241,10 @@ export default {
   }
 
   // A store whose every method runs inside the Worker
+  let lastPrefix = ''
   const remoteStore = (): HitLimitStore => {
     const id = String(seq++)
-    const prefix = `hitlimit:wk:${unique()}:`
+    const prefix = lastPrefix = `hitlimit:wk:${unique()}:`
     const call = async (method: string, ...args: unknown[]) => {
       const response = await mf!.dispatchFetch('http://worker/', { method: 'POST', body: JSON.stringify({ id, prefix, method, args }) })
       const body = await response.json() as { value?: any; error?: string }
@@ -228,6 +255,7 @@ export default {
       supportsCost: true,
       hit: (key, windowMs, limit, cost) => call('hit', key, windowMs, limit, ...(cost === undefined ? [] : [cost])),
       peek: key => call('peek', key),
+      hitBucket: (key, capacity, refillPerMs, cost) => call('hitBucket', key, capacity, refillPerMs, cost),
       hitWithBan: (key, w, l, t, d) => call('hitWithBan', key, w, l, t, d),
       isBanned: key => call('isBanned', key),
       ban: (key, d) => call('ban', key, d),
@@ -241,4 +269,11 @@ export default {
 
   describeStore(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore })
   describeCostAndPeek(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore, resetAtTolerance: 50 })
+  describeTokenBucket(t, {
+    name: 'UpstashStore in workerd',
+    setup: startWorker,
+    create: remoteStore,
+    bucketExpiresAt: (_store, key) => expiresAt(`${lastPrefix}bucket:${key}`),
+    expiresActively: true
+  })
 }

@@ -21,7 +21,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <ul>
     <li><code>durableObjectStore(env.HITLIMIT)</code> sends each check to the object named after the key (<code>idFromName(key)</code>).</li>
-    <li>The object, <code>HitLimitDurableObject</code>, keeps the key's window, ban and violation count in memory and in its Durable Object storage, so counts survive the object being evicted and started again.</li>
+    <li>The object, <code>HitLimitDurableObject</code>, keeps the key's window, ban, violation count and token bucket in memory and in its Durable Object storage, so counts survive the object being evicted and started again.</li>
     <li>When everything it holds has expired, an alarm deletes the object's storage. Reads (<code>peek</code>, cost <code>0</code>) of an unknown key store nothing.</li>
   </ul>
 
@@ -112,7 +112,7 @@ export default {
 
   <ul>
     <li><strong>Exact:</strong> One object per key handles that key's requests one at a time</li>
-    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code> and bans, like the other built-in stores</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans and the token bucket (<code>hitBucket</code>), like the other built-in stores</li>
     <li><strong>No external database:</strong> State lives in Durable Object storage and deletes itself when it expires</li>
     <li><strong>Latency:</strong> An object runs in one location, normally near where its key was first used; requests for that key from far away travel there</li>
     <li><strong>Billing:</strong> Each check is a Durable Object request, and each counted request writes to the object's storage; both are billed by Cloudflare</li>
@@ -122,7 +122,7 @@ export default {
 
   <p>
     The store's tests run the shared store test suites in workerd, the open-source Workers runtime, through
-    Miniflare: counting, cost and peek, bans, expiry, concurrency, the cleanup alarm, and the error for a binding to
+    Miniflare: counting, cost and peek, the token bucket, bans, expiry, concurrency, the cleanup alarm, and the error for a binding to
     another class. Eviction and restart are tested against an in-memory stand-in for Durable Object storage. The
     store has not been deployed to Cloudflare as part of these tests.
   </p>

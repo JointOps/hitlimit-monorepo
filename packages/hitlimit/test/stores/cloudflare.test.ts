@@ -9,6 +9,7 @@ import {
   type HitLimitDurableObjectNamespace,
   type HitLimitDurableObjectState
 } from '../../src/stores/cloudflare.js'
+import { describeTokenBucket } from './bucket.suite.js'
 import { describeCostAndPeek } from './cost-peek.suite.js'
 import { describeStore } from './store.suite.js'
 
@@ -37,7 +38,9 @@ async function startMiniflare(): Promise<void> {
         'export class Probe extends HitLimitDurableObject {',
         '  constructor(state, env) { super(state, env); this.probeState = state }',
         '  async fetch(request) {',
-        '    if (new URL(request.url).pathname !== "/__storage") return super.fetch(request)',
+        '    const path = new URL(request.url).pathname',
+        '    if (path === "/__state") return Response.json((await this.probeState.storage.get("hitlimit")) ?? null)',
+        '    if (path !== "/__storage") return super.fetch(request)',
         '    const keys = [...(await this.probeState.storage.list()).keys()]',
         '    return Response.json({ keys, alarm: await this.probeState.storage.getAlarm() })',
         '  }',
@@ -80,6 +83,18 @@ describeCostAndPeek(t, {
   name: 'DurableObjectStore (Miniflare)',
   setup: startMiniflare,
   create: () => durableObjectStore(namespace!)
+})
+
+// The probe namespace runs the same object, and lets the tests read the stored bucket.
+describeTokenBucket(t, {
+  name: 'DurableObjectStore (Miniflare)',
+  setup: startMiniflare,
+  create: () => durableObjectStore(probeNamespace!),
+  bucketExpiresAt: async (_store, key) => {
+    const stub = probeNamespace!.get(probeNamespace!.idFromName(key))
+    const state = await (await stub.fetch('https://hitlimit.do/__state')).json() as { bf?: number } | null
+    return state?.bf ? state.bf : null
+  }
 })
 
 describe('durableObjectStore: errors', () => {
@@ -216,6 +231,37 @@ describe('HitLimitDurableObject: storage and alarms', () => {
     expect(await send(object, { op: 'peek' })).toBeNull()
     expect((await send(object, { op: 'hit', w: 60_000, cost: 0 })).count).toBe(0)
     expect((await send(object, { op: 'hit', w: 60_000, cost: -2 })).count).toBe(0)
+    expect(state.storage.data.size).toBe(0)
+    expect(state.storage.alarm).toBeNull()
+  })
+
+  it('keeps a token bucket across eviction, with an alarm at the time it is full again', async () => {
+    const state = fakeState()
+    const first = new HitLimitDurableObject(state)
+    expect(await send(first, { op: 'bucket', cap: 10, rate: 0.001, cost: 0 })).toEqual({ allowed: true, tokens: 10, retryAfterMs: 0 })
+    expect(state.storage.data.size).toBe(0)
+    const r = await send(first, { op: 'bucket', cap: 10, rate: 0.001, cost: 4 })
+    expect(r.allowed).toBe(true)
+    expect(state.storage.data.size).toBe(1)
+    const alarm = state.storage.alarm!
+    expect(alarm).toBeGreaterThanOrEqual(Date.now() + 3900)
+    expect(alarm).toBeLessThanOrEqual(Date.now() + 4000)
+    const second = new HitLimitDurableObject(state)
+    const read = await send(second, { op: 'bucket', cap: 10, rate: 0.001, cost: 0 })
+    expect(read.tokens).toBeLessThan(6.1)
+    // Refunded to full: the bucket is dropped, and with nothing else live so is the state.
+    await send(second, { op: 'bucket', cap: 10, rate: 0.001, cost: -10 })
+    expect(state.storage.data.size).toBe(0)
+    expect(state.storage.alarm).toBeNull()
+  })
+
+  it('deletes a bucket once the alarm fires after it is full again', async () => {
+    const state = fakeState()
+    const object = new HitLimitDurableObject(state)
+    await send(object, { op: 'bucket', cap: 2, rate: 1 / 20, cost: 2 })
+    expect(state.storage.alarm).not.toBeNull()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    await fireAlarm(object, state)
     expect(state.storage.data.size).toBe(0)
     expect(state.storage.alarm).toBeNull()
   })
