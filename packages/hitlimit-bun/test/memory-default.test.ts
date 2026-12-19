@@ -1,3 +1,4 @@
+import { memoryStore } from '../src/stores/memory'
 import { describe, it, expect, afterEach } from 'bun:test'
 import { hitlimit, createHitLimit } from '../src/index'
 import { sqliteStore } from '../src/stores/sqlite'
@@ -86,43 +87,27 @@ describe('Memory Default (v1.1.0)', () => {
     server.stop()
   })
 
-  it('should be significantly faster with memory (sanity check)', async () => {
-    const handler = (req: Request) => new Response('ok')
-
-    // Memory version
-    const memLimited = hitlimit({}, handler)
-    const memServer = Bun.serve({ port: 0, fetch: memLimited })
-    const memUrl = `http://localhost:${memServer.port}`
-
-    // Warmup to avoid cold-start JIT skew
-    for (let i = 0; i < 10; i++) await fetch(memUrl)
-
-    const memStart = performance.now()
-    for (let i = 0; i < 100; i++) {
-      await fetch(memUrl)
+  it('should be significantly faster with memory (sanity check)', () => {
+    // Time the stores directly. Timing whole HTTP requests (as this test used
+    // to) measures the loopback round trip, which swamps the store and made
+    // the result depend on which server happened to be measured first.
+    const N = 20_000
+    const time = (store: { hit: (k: string, w: number, l: number) => unknown }) => {
+      for (let i = 0; i < 2_000; i++) store.hit(`warm${i % 100}`, 60_000, 1_000_000)
+      const start = performance.now()
+      for (let i = 0; i < N; i++) store.hit(`k${i % 100}`, 60_000, 1_000_000)
+      return performance.now() - start
     }
-    const memTime = performance.now() - memStart
 
-    memServer.stop()
-
-    // SQLite version
-    const sqlStore = sqliteStore({ path: ':memory:' })
-    const sqlLimited = hitlimit({ store: sqlStore }, handler)
-    const sqlServer = Bun.serve({ port: 0, fetch: sqlLimited })
-    const sqlUrl = `http://localhost:${sqlServer.port}`
-
-    // Warmup
-    for (let i = 0; i < 10; i++) await fetch(sqlUrl)
-
-    const sqlStart = performance.now()
-    for (let i = 0; i < 100; i++) {
-      await fetch(sqlUrl)
+    const mem = memoryStore()
+    const sql = sqliteStore({ path: ':memory:' })
+    try {
+      const memTime = time(mem)
+      const sqlTime = time(sql)
+      expect(memTime).toBeLessThan(sqlTime)
+    } finally {
+      mem.shutdown?.()
+      sql.shutdown?.()
     }
-    const sqlTime = performance.now() - sqlStart
-
-    sqlServer.stop()
-
-    // Memory should be faster — allow 1.5x margin for CI noise
-    expect(memTime).toBeLessThanOrEqual(sqlTime * 1.5)
   })
 })
