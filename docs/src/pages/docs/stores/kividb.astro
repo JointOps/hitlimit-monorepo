@@ -1,0 +1,102 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+---
+
+<DocsLayout
+  title="KiviDB Rate Limiting Store - hitlimit"
+  description="KiviDB store for hitlimit distributed rate limiting. KiviDB is a Redis-compatible in-memory database written in Rust; the store reuses hitlimit's atomic Lua scripts over ioredis and needs a Lua-enabled KiviDB build."
+  keywords="kividb rate limit, kividb rate limiter, kividb distributed rate limiting, redis alternative rate limit, rust redis compatible rate limiter, kividb ioredis, kividb lua scripts, bun kividb rate limit"
+>
+  <h1>KiviDB Store</h1>
+
+  <p>
+    The KiviDB store enables distributed rate limiting on <strong>KiviDB</strong>, a multi-threaded,
+    Redis-compatible in-memory database written in Rust. KiviDB speaks the Redis protocol, so this store
+    is a thin wrapper around the Redis store: same <code>ioredis</code> client, same atomic Lua scripts.
+  </p>
+
+  <h2 id="requirements">Requirements</h2>
+
+  <ul>
+    <li>
+      <strong>A Lua-enabled KiviDB build.</strong> hitlimit counts hits with Lua scripts
+      (<code>EVAL</code> / <code>EVALSHA</code>). KiviDB's default build and default Docker image do not
+      include Lua and reject those commands, so every request would fail. Use the <code>-lua</code> or
+      <code>-full</code> image, for example <code>kividb/kividb:v1.3.0-lua</code>.
+    </li>
+    <li>
+      <strong>A single node.</strong> Like the Redis store, this store does not support cluster mode.
+    </li>
+  </ul>
+
+  <p>
+    The store is tested against KiviDB 1.3.0 (<code>kividb/kividb:v1.3.0-lua</code>) on Node.js and Bun.
+  </p>
+
+  <h2 id="installation">Installation</h2>
+
+  <p>The KiviDB store requires <code>ioredis</code> as a peer dependency (same as the Redis store):</p>
+
+  <RuntimeCodeTabs
+    node='npm install ioredis\n# or: pnpm add ioredis\n# or: yarn add ioredis'
+    bun='bun add ioredis'
+  />
+
+  <p>To run KiviDB locally with Lua enabled:</p>
+
+  <div class="code-block">
+    <pre><code>docker run -d -p 6380:6380 kividb/kividb:v1.3.0-lua</code></pre>
+  </div>
+
+  <h2 id="usage">Usage</h2>
+
+  <RuntimeCodeTabs
+    node='import { hitlimit } from &#39;@joint-ops/hitlimit&#39;\nimport { kividbStore } from &#39;@joint-ops/hitlimit/stores/kividb&#39;\n\napp.use(hitlimit({\n  limit: 100,\n  window: &#39;1m&#39;,\n  store: kividbStore({\n    url: &#39;redis://localhost:6380&#39;\n  })\n}))'
+    bun='import { createHitLimit } from &#39;@joint-ops/hitlimit-bun&#39;\nimport { kividbStore } from &#39;@joint-ops/hitlimit-bun/stores/kividb&#39;\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: &#39;1m&#39;,\n  store: kividbStore({\n    url: &#39;redis://localhost:6380&#39;\n  })\n})'
+  />
+
+  <h2 id="options">Options</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>KiviDB connection URL (uses the <code>redis://</code> scheme). KiviDB listens on port 6380 by default, so set this explicitly.</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="migration-from-redis">Migration from Redis</h2>
+
+  <div class="code-block">
+    <pre><code>// Before (Redis)
+import {"{"} redisStore {"}"} from '@joint-ops/hitlimit/stores/redis'
+const store = redisStore({"{"} url: 'redis://localhost:6379' {"}"})
+
+// After (KiviDB) — same URL scheme and options; note the port
+import {"{"} kividbStore {"}"} from '@joint-ops/hitlimit/stores/kividb'
+const store = kividbStore({"{"} url: 'redis://localhost:6380' {"}"})</code></pre>
+  </div>
+
+  <h2 id="characteristics">Characteristics</h2>
+
+  <ul>
+    <li><strong>Scalability:</strong> Shared across all server instances</li>
+    <li><strong>Atomic:</strong> The same Lua scripts as the Redis store, one round trip per request</li>
+    <li><strong>License:</strong> KiviDB is AGPL-3.0, with a commercial license available from its vendor</li>
+    <li><strong>Maturity:</strong> KiviDB's first public release was in October 2026; evaluate it for your workload before relying on it</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

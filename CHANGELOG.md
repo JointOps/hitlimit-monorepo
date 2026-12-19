@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **KiviDB store** (`@joint-ops/hitlimit/stores/kividb`, `@joint-ops/hitlimit-bun/stores/kividb`): thin wrapper over the Redis store for KiviDB, a Redis-compatible database. Requires a Lua-enabled KiviDB build (the `-lua` or `-full` image); tested against KiviDB 1.3.0.
+
 ### Fixed
 - **Valkey and Dragonfly stores** (`@joint-ops/hitlimit`) — could not be imported in Node (`ERR_MODULE_NOT_FOUND`) because of an extensionless relative import in the built ESM output
 - **`Bun.serve` adapter** — a handler that threw was treated as a store error and run a second time; handler errors now propagate and the handler runs once

@@ -1,0 +1,243 @@
+{
+  "benchmark": {
+    "framework": "hono",
+    "library": "hitlimit",
+    "store": "redis",
+    "runtime": "bun"
+  },
+  "environment": {
+    "runtimeVersion": "1.4.4",
+    "os": "Linux 6.18.44-fc-v3140",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpuCores": 4,
+    "memoryGB": 16,
+    "docker": false
+  },
+  "versions": {
+    "hitlimit-bun": "1.5.0",
+    "hono": "4.11.9",
+    "ioredis": "5.9.2"
+  },
+  "config": {
+    "warmupIterations": 5000,
+    "iterations": 50000,
+    "runs": 5,
+    "targetBatchNs": 100000,
+    "maxBatchSize": 1000,
+    "concurrencyLevels": [
+      16,
+      64
+    ]
+  },
+  "date": "2026-12-19T19:23:10.374Z",
+  "scenarios": {
+    "single-ip": {
+      "description": "Single IP, best cache locality",
+      "keys": 1,
+      "memoryMB": 0.26,
+      "batchSize": 2,
+      "runOpsPerSec": [
+        10892,
+        9910,
+        9719,
+        10148,
+        10588
+      ],
+      "opsPerSec": 10148,
+      "spreadPct": 11.6,
+      "latency": {
+        "avgNs": 97720,
+        "p50Ns": 89199,
+        "p95Ns": 137247,
+        "p99Ns": 216318,
+        "minNs": 22863,
+        "maxNs": 4454087
+      },
+      "stdDev": 50855.94,
+      "marginOfError": 281.93,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            63573,
+            79094,
+            75051,
+            75347,
+            73367
+          ],
+          "opsPerSec": 75051,
+          "spreadPct": 20.7,
+          "latency": {
+            "avgNs": 219344,
+            "p50Ns": 193579,
+            "p95Ns": 334632,
+            "p99Ns": 1057437,
+            "minNs": 67947,
+            "maxNs": 4280560
+          },
+          "stdDev": 149315.06,
+          "marginOfError": 585.32
+        },
+        "64": {
+          "runOpsPerSec": [
+            102141,
+            107092,
+            96255,
+            100633,
+            92500
+          ],
+          "opsPerSec": 100633,
+          "spreadPct": 14.5,
+          "latency": {
+            "avgNs": 642834,
+            "p50Ns": 556003,
+            "p95Ns": 1422543,
+            "p99Ns": 2001517,
+            "minNs": 106602,
+            "maxNs": 6123186
+          },
+          "stdDev": 349728.72,
+          "marginOfError": 1370.94
+        }
+      }
+    },
+    "multi-ip-1k": {
+      "description": "1,000 unique IPs, typical API",
+      "keys": 1000,
+      "memoryMB": 1.25,
+      "batchSize": 2,
+      "runOpsPerSec": [
+        10772,
+        10207,
+        10726,
+        10146,
+        11358
+      ],
+      "opsPerSec": 10726,
+      "spreadPct": 11.3,
+      "latency": {
+        "avgNs": 94129,
+        "p50Ns": 87433,
+        "p95Ns": 124197,
+        "p99Ns": 208209,
+        "minNs": 23773,
+        "maxNs": 2562765
+      },
+      "stdDev": 45012.79,
+      "marginOfError": 249.54,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            82630,
+            83585,
+            80943,
+            76339,
+            75410
+          ],
+          "opsPerSec": 80943,
+          "spreadPct": 10.1,
+          "latency": {
+            "avgNs": 200706,
+            "p50Ns": 180024,
+            "p95Ns": 292683,
+            "p99Ns": 949086,
+            "minNs": 61425,
+            "maxNs": 2710407
+          },
+          "stdDev": 119032.44,
+          "marginOfError": 466.61
+        },
+        "64": {
+          "runOpsPerSec": [
+            90110,
+            84639,
+            81168,
+            85232,
+            87213
+          ],
+          "opsPerSec": 85232,
+          "spreadPct": 10.5,
+          "latency": {
+            "avgNs": 747335,
+            "p50Ns": 637693,
+            "p95Ns": 1611785,
+            "p99Ns": 2315470,
+            "minNs": 116183,
+            "maxNs": 8815954
+          },
+          "stdDev": 430345.94,
+          "marginOfError": 1686.96
+        }
+      }
+    },
+    "multi-ip-10k": {
+      "description": "10,000 unique IPs, high traffic",
+      "keys": 10000,
+      "memoryMB": 1.92,
+      "batchSize": 1,
+      "runOpsPerSec": [
+        10214,
+        9872,
+        10162,
+        10918,
+        11032
+      ],
+      "opsPerSec": 10214,
+      "spreadPct": 11.4,
+      "latency": {
+        "avgNs": 95968,
+        "p50Ns": 86639,
+        "p95Ns": 135625,
+        "p99Ns": 206829,
+        "minNs": 22745,
+        "maxNs": 8194679
+      },
+      "stdDev": 62432.08,
+      "marginOfError": 244.73,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            71862,
+            65593,
+            67684,
+            78636,
+            80347
+          ],
+          "opsPerSec": 71862,
+          "spreadPct": 20.5,
+          "latency": {
+            "avgNs": 220927,
+            "p50Ns": 194516,
+            "p95Ns": 341058,
+            "p99Ns": 1027490,
+            "minNs": 69947,
+            "maxNs": 4010746
+          },
+          "stdDev": 142713.87,
+          "marginOfError": 559.44
+        },
+        "64": {
+          "runOpsPerSec": [
+            115124,
+            106125,
+            113648,
+            105591,
+            115889
+          ],
+          "opsPerSec": 113648,
+          "spreadPct": 9.1,
+          "latency": {
+            "avgNs": 575414,
+            "p50Ns": 505281,
+            "p95Ns": 1301254,
+            "p99Ns": 1698414,
+            "minNs": 179250,
+            "maxNs": 3446205
+          },
+          "stdDev": 288011.15,
+          "marginOfError": 1129
+        }
+      }
+    }
+  }
+}
