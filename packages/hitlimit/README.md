@@ -137,13 +137,13 @@ export async function GET(request: Request) {
 // Or wrap a whole handler (Cloudflare Worker)
 export default {
   fetch: withHitLimit(
-    { limit: 100, window: '1m', key: (req) => req.headers.get('cf-connecting-ip') ?? 'unknown' },
+    { limit: 100, window: '1m', trustProxy: 'cloudflare' },
     (req, env, ctx) => new Response('Hello')
   )
 }
 ```
 
-A `Request` has no socket address, so the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`. Clients can set those headers themselves: pass a `key` unless a proxy you trust overwrites them. The adapter is tested on Node.js with the standard `Request`/`Response` classes, not inside Next.js, Deno or Workers.
+A `Request` has no socket address: set `trustProxy` (`'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` or the number of proxies in front of you) or pass a `key`. With neither, the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`, and hitlimit warns once at start-up because clients can forge those headers. The adapter is tested on Node.js with the standard `Request`/`Response` classes, not inside Next.js, Deno or Workers.
 
 ---
 
@@ -428,7 +428,7 @@ hitlimit({ logger: pinoLogger(pino) })
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.ip,    // what to rate limit by (default: client IP on Express/NestJS/Fastify/Koa/h3/Node HTTP; Hono and Web read X-Forwarded-For/X-Real-IP)
+  key: (req) => req.ip,    // what to rate limit by (default: the client IP; behind a proxy set trustProxy instead)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.user?.plan || 'free',

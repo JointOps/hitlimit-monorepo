@@ -20,7 +20,7 @@ Bun.serve({
 })
 ```
 
-100 req/min per client IP on Bun.serve. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers. On Elysia, the default key is the client IP from `server.requestIP(request)` (`'unknown'` when there is no server, e.g. `app.handle()` without `listen()`); on Hono, the default key is read from `X-Forwarded-For`/`X-Real-IP`, which clients can forge unless a trusted proxy sets them.
+100 req/min per client IP on Bun.serve. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers. On Elysia, the default key is the client IP from `server.requestIP(request)` (`'unknown'` when there is no server, e.g. `app.handle()` without `listen()`); on Hono, it is the connection address from the `Bun.serve` server (2.0: `X-Forwarded-For` is read only with `trustProxy`).
 
 **[Full Docs](https://hitlimit.jointops.dev/docs/bun)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
@@ -380,7 +380,7 @@ await limiter.reset('some-key')
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: client IP on Bun.serve and Elysia; Hono reads X-Forwarded-For/X-Real-IP)
+  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: the client IP; behind a proxy set trustProxy instead)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.headers.get('x-tier') || 'free',

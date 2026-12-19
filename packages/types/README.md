@@ -117,7 +117,7 @@ interface HitWithBanResult extends StoreResult {
 
 ```typescript
 interface HeadersConfig {
-  standard?: boolean   // RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset
+  standard?: boolean | 'draft-6' | 'draft-7' | 'draft-8'   // RateLimit-* (true), or that IETF draft's headers
   legacy?: boolean     // X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset
   retryAfter?: boolean // Retry-After (on 429 responses only)
 }

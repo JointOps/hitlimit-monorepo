@@ -102,9 +102,9 @@ app.use(hitlimit({ limit: 100, window: '1m' })) // h3 v2 only; Nuxt 3/4 ship h3 
 ```typescript
 import { createHitLimit } from '@joint-ops/hitlimit/web'
 
-// The default key reads X-Forwarded-For / X-Real-IP, which clients can forge:
-// pass your own key unless a proxy you trust overwrites those headers.
-const limiter = createHitLimit({ limit: 100, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
+// A Request has no socket: say where the client address comes from
+// (trustProxy: 'vercel' | 'cloudflare' | 'fly' | 'aws' | number of proxies), or pass a key.
+const limiter = createHitLimit({ limit: 100, window: '1m', trustProxy: 'vercel' })
 
 export async function GET(request: Request) {
   const blocked = await limiter.check(request) // null, or the 429 Response
