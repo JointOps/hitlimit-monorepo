@@ -230,7 +230,7 @@ hitlimit({
 | response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
-| logger | { debug, info, warn, error } | undefined | Logger; console, pino and winston wrappers at @joint-ops/hitlimit/loggers/* |
+| logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
 
 Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js HTTP uses `req.socket.remoteAddress`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`. Hono (Node.js and Bun) and the Web adapter read the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`; clients can forge these headers.
 
@@ -307,6 +307,12 @@ Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js
 - Background cleanup of expired records (configurable interval)
 - Requires: mysql2 (>=3.0.0) peer dependency
 - Best for: LAMP stacks, existing MySQL/MariaDB infrastructure
+
+### Store interface: cost and peek (custom stores)
+- hit(key, windowMs, limit, cost = 1): cost is an integer. cost > 0 adds it (an unknown or expired key starts a new window with count = cost); cost 0 returns the live window's { count, resetAt } unchanged; cost < 0 is a refund that subtracts from a live window, never below 0, keeping resetAt. For 0 and negative costs an unknown or expired key returns { count: 0, resetAt: now + windowMs } and creates nothing
+- peek(key): the live window's { count, resetAt }, or null when the key was never hit, has expired or was reset; never creates or changes anything
+- supportsCost: true declares that hit() honours cost as above
+- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
 
 ## Framework Support Matrix
 

@@ -5,7 +5,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
 <DocsLayout
   title="Store API Reference | hitlimit"
-  description="The HitLimitStore interface (hit, reset, shutdown and optional ban methods), the 9 built-in stores and how to write your own."
+  description="The HitLimitStore interface (hit with cost, peek, reset, shutdown and optional ban methods), the 9 built-in stores and how to write your own."
   keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, custom rate limit store, store methods, rate limit storage"
 >
   <h1>Store API</h1>
@@ -23,7 +23,12 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
   <span class="cm">/** If true, hit() is guaranteed to return StoreResult (not Promise) */</span>
   isSync?: <span class="kw">boolean</span>
-  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="cm">/** cost: how much this request counts (default 1; 0 reads, negative refunds) */</span>
+  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="cm">/** Read without consuming. null when the key has no live window. */</span>
+  <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+  <span class="cm">/** True when hit() honours the cost argument (including 0 and negative) */</span>
+  supportsCost?: <span class="kw">boolean</span>
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
@@ -46,14 +51,27 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <p>Only <code>hit</code> and <code>reset</code> are required. The <code>ban</code> option needs either <code>hitWithBan</code> (one round-trip), or <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>; without them, bans are not applied. Set <code>isSync: true</code> only if <code>hit()</code> always returns synchronously, which lets the middleware skip <code>await</code>.</p>
 
+  <p>Every built-in store has <code>peek</code> and <code>supportsCost: true</code>. Features that count a request as more or less than 1, or read a counter without counting, need them: used with a custom store that lacks them, those features throw a <code>ConfigError</code> at start-up that names what to add.</p>
+
   <h2 id="methods">Methods</h2>
 
-  <h3>hit(key, windowMs, limit)</h3>
-  <p>Increments the request count and returns updated info.</p>
+  <h3>hit(key, windowMs, limit, cost?)</h3>
+  <p>Adds <code>cost</code> (default <code>1</code>) to the key's count and returns the window's count and reset time. An unknown or expired key starts a new window. <code>cost: 0</code> returns the current count without changing it; a negative cost is a refund that subtracts from a live window, never below 0. For <code>0</code> and negative costs, an unknown or expired key returns <code>{"{"} count: 0, resetAt: now + windowMs {"}"}</code> and creates nothing.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">const</span> result = <span class="kw">await</span> store.<span class="fn">hit</span>(<span class="str">'user:123'</span>, <span class="num">60000</span>, <span class="num">100</span>)
-<span class="cm">// Returns: {"{"} count: 43, resetAt: 1640000060000 {"}"}</span></code></pre>
+<span class="cm">// Returns: {"{"} count: 43, resetAt: 1640000060000 {"}"}</span>
+
+<span class="kw">await</span> store.<span class="fn">hit</span>(<span class="str">'user:123'</span>, <span class="num">60000</span>, <span class="num">100</span>, <span class="num">5</span>)   <span class="cm">// {"{"} count: 48, ... {"}"}</span>
+<span class="kw">await</span> store.<span class="fn">hit</span>(<span class="str">'user:123'</span>, <span class="num">60000</span>, <span class="num">100</span>, <span class="num">-2</span>)  <span class="cm">// {"{"} count: 46, ... {"}"} (refund)</span></code></pre>
+  </div>
+
+  <h3>peek(key)</h3>
+  <p>Reads the key's live window without counting. Returns <code>null</code> when the key was never hit, has expired or was reset. Never creates or changes anything.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">await</span> store.<span class="fn">peek</span>(<span class="str">'user:123'</span>)  <span class="cm">// {"{"} count: 46, resetAt: 1640000060000 {"}"}</span>
+<span class="kw">await</span> store.<span class="fn">peek</span>(<span class="str">'nobody'</span>)    <span class="cm">// null</span></code></pre>
   </div>
 
   <h3>reset(key)</h3>

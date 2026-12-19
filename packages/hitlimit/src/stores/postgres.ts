@@ -22,6 +22,7 @@ function decodeHitWithBan(row: any, resetAt: number, banExpiresAt: number): HitW
 }
 
 class PostgresStore implements HitLimitStore {
+  readonly supportsCost = true
   private pool: any
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
   private tablesReady: Promise<void> | null = null
@@ -29,6 +30,9 @@ class PostgresStore implements HitLimitStore {
 
   // Pre-built query strings (constructed once, reused every call)
   private readonly hitQ: { name: string; text: string }
+  private readonly hitCostQ: { name: string; text: string }
+  private readonly refundQ: { name: string; text: string }
+  private readonly peekQ: { name: string; text: string }
   private readonly violationQ: { name: string; text: string }
   private readonly banSetQ: { name: string; text: string }
   private readonly hitWithBanQ: { name: string; text: string }
@@ -59,6 +63,24 @@ class PostgresStore implements HitLimitStore {
     this.hitQ = {
       name: `hl_hit_${t}`,
       text: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`
+    }
+
+    // a positive cost other than 1: the same upsert, adding $4 instead of 1.
+    this.hitCostQ = {
+      name: `hl_hitcost_${t}`,
+      text: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, $4, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN $4 ELSE ${t}_hits.count + $4 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`
+    }
+
+    // cost < 0 (a refund): only a live window changes, and never below 0.
+    this.refundQ = {
+      name: `hl_refund_${t}`,
+      text: `UPDATE ${t}_hits SET count = GREATEST(count + $2, 0) WHERE key = $1 AND reset_at > $3 RETURNING count, reset_at`
+    }
+
+    // peek, and cost 0: read a live window.
+    this.peekQ = {
+      name: `hl_peek_${t}`,
+      text: `SELECT count, reset_at FROM ${t}_hits WHERE key = $1 AND reset_at > $2`
     }
 
     this.violationQ = {
@@ -127,7 +149,8 @@ class PostgresStore implements HitLimitStore {
     `)
   }
 
-  async hit(key: string, windowMs: number, _limit: number): Promise<StoreResult> {
+  async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
     if (!this.ready) await this.tablesReady
     const now = Date.now()
     const result = await this.pool.query({
@@ -139,6 +162,27 @@ class PostgresStore implements HitLimitStore {
       count: result.rows[0].count,
       resetAt: Number(result.rows[0].reset_at)
     }
+  }
+
+  private async hitCost(key: string, windowMs: number, cost: number): Promise<StoreResult> {
+    if (!this.ready) await this.tablesReady
+    const now = Date.now()
+    const resetAt = now + windowMs
+    const q = cost > 0 ? this.hitCostQ : cost < 0 ? this.refundQ : this.peekQ
+    const values = cost > 0 ? [key, resetAt, now, cost] : cost < 0 ? [key, cost, now] : [key, now]
+    const result = await this.pool.query({ name: q.name, text: q.text, values })
+    const row = result.rows[0]
+    // 0 and refunds start nothing: an unknown or expired key reads as an empty window.
+    if (row === undefined) return { count: 0, resetAt }
+    return { count: Number(row.count), resetAt: Number(row.reset_at) }
+  }
+
+  async peek(key: string): Promise<StoreResult | null> {
+    if (!this.ready) await this.tablesReady
+    const result = await this.pool.query({ name: this.peekQ.name, text: this.peekQ.text, values: [key, Date.now()] })
+    const row = result.rows[0]
+    if (row === undefined) return null
+    return { count: Number(row.count), resetAt: Number(row.reset_at) }
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {

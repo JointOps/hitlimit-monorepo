@@ -47,7 +47,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="cm">/** Skip rate limiting for certain requests */</span>
   skip?: (req: TRequest) => <span class="kw">boolean</span> | Promise&lt;<span class="kw">boolean</span>&gt;
 
-  <span class="cm">/** Logger (accepted but not currently used by the limiter) */</span>
+  <span class="cm">/** Logs blocked requests, store errors and bans */</span>
   logger?: HitLimitLogger
 
   <span class="cm">/** Ban configuration */</span>
@@ -69,7 +69,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 {"}"}</code></pre>
   </div>
 
-  <p>The <code>logger</code> option is accepted but not currently used by the limiter.</p>
+  <p>
+    hitlimit calls <code>info('hitlimit: limit exceeded', {"{"} key, limit, resetIn {"}"})</code> on a 429,
+    <code>warn('hitlimit: store error', {"{"} error, action {"}"})</code> when <code>onStoreError</code> decides, and
+    <code>warn('hitlimit: banned', {"{"} key, banExpiresAt {"}"})</code> when a ban is applied. Allowed requests are not logged,
+    and errors thrown by the logger are ignored. See <a href="/docs/configuration/options#logging">Logging</a>.
+  </p>
 
   <h2 id="headers-config">HeadersConfig</h2>
 
@@ -112,7 +117,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
   isSync?: <span class="kw">boolean</span>
-  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+  supportsCost?: <span class="kw">boolean</span>
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
@@ -132,6 +139,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   banExpiresAt: <span class="kw">number</span>
 {"}"}</code></pre>
   </div>
+
+  <p><code>cost</code> is how much a request counts (default <code>1</code>; <code>0</code> reads without counting; a negative cost refunds, never below 0). <code>peek</code> reads a key's live window without counting and returns <code>null</code> when there is none. Every built-in store has both and sets <code>supportsCost: true</code>; see <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules a custom store must follow.</p>
 
   <h2 id="store-options">Store Options</h2>
 

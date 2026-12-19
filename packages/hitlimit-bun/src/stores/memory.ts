@@ -34,6 +34,7 @@ interface ViolationEntry {
 
 class MemoryStore implements HitLimitStore {
   isSync = true as const
+  supportsCost = true as const
   private readonly hits: Map<string, Entry> = new Map()
   private readonly bans: Map<string, BanEntry> = new Map()
   private readonly violations: Map<string, ViolationEntry> = new Map()
@@ -53,10 +54,10 @@ class MemoryStore implements HitLimitStore {
     } catch {
       // Some runtimes (Cloudflare Workers) refuse timers outside a request.
       // Start the sweep on the first hit instead, then get out of the way.
-      this.hit = (key, windowMs, limit) => {
+      this.hit = (key, windowMs, limit, cost) => {
         delete (this as { hit?: unknown }).hit
         try { this.startSweep() } catch { /* no sweep: entries are still replaced when they expire */ }
-        return this.hit(key, windowMs, limit)
+        return this.hit(key, windowMs, limit, cost)
       }
     }
   }
@@ -79,7 +80,9 @@ class MemoryStore implements HitLimitStore {
     }
   }
 
-  hit(key: string, windowMs: number, _limit: number): StoreResult {
+  hit(key: string, windowMs: number, _limit: number, cost?: number): StoreResult {
+    // The default cost of 1 stays on the fast path below; anything else branches off here.
+    if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
     const entry = this.hits.get(key)
 
     if (entry !== undefined) {
@@ -102,6 +105,45 @@ class MemoryStore implements HitLimitStore {
     this._result.count = 1
     this._result.resetAt = resetAt
     return this._result
+  }
+
+  private hitCost(key: string, windowMs: number, cost: number): StoreResult {
+    const now = Date.now()
+    const entry = this.hits.get(key)
+    const result = this._result
+
+    if (entry !== undefined && now < entry.resetAt) {
+      // Live window: add the cost (0 reads, negative refunds), never below 0.
+      const count = entry.count + cost
+      entry.count = count > 0 ? count : 0
+      result.count = entry.count
+      result.resetAt = entry.resetAt
+      return result
+    }
+
+    const resetAt = now + windowMs
+    if (cost > 0) {
+      // Unknown or expired: start a new window counting `cost`.
+      if (entry !== undefined) {
+        entry.count = cost
+        entry.resetAt = resetAt
+      } else {
+        if (this.hits.size >= this.maxKeys) evictOldest(this.hits)
+        this.hits.set(key, { count: cost, resetAt })
+      }
+      result.count = cost
+    } else {
+      // Nothing to read or refund: report an empty window and create nothing.
+      result.count = 0
+    }
+    result.resetAt = resetAt
+    return result
+  }
+
+  peek(key: string): StoreResult | null {
+    const entry = this.hits.get(key)
+    if (entry === undefined || Date.now() >= entry.resetAt) return null
+    return { count: entry.count, resetAt: entry.resetAt }
   }
 
   isBanned(key: string): boolean {

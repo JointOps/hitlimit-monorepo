@@ -42,6 +42,48 @@ end
 return {count, ttl}
 `
 
+// Lua script: hit with a cost other than 1 (HIT_SCRIPT stays the default-cost path).
+// cost > 0 adds it, starting a window on an unknown key. cost 0 reads and cost < 0
+// refunds a live window (never below 0, TTL kept); neither creates a key.
+export const HIT_COST_SCRIPT = `
+local key = KEYS[1]
+local windowMs = tonumber(ARGV[1])
+local cost = tonumber(ARGV[2])
+if cost > 0 then
+  local count = redis.call('INCRBY', key, cost)
+  local ttl = redis.call('PTTL', key)
+  if ttl < 0 then
+    redis.call('PEXPIRE', key, windowMs)
+    ttl = windowMs
+  end
+  return {count, ttl}
+end
+local ttl = redis.call('PTTL', key)
+if ttl < 0 then
+  return {0, windowMs}
+end
+local count
+if cost == 0 then
+  count = tonumber(redis.call('GET', key))
+else
+  count = redis.call('INCRBY', key, cost)
+  if count < 0 then
+    redis.call('INCRBY', key, -count)
+    count = 0
+  end
+end
+return {count, ttl}
+`
+
+// Lua script: read a live window without changing it. nil when there is none.
+export const PEEK_SCRIPT = `
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  return nil
+end
+return {tonumber(redis.call('GET', KEYS[1])), ttl}
+`
+
 // Lua script: atomic hit + ban check + violation tracking in 1 call
 export const HIT_WITH_BAN_SCRIPT = `
 local hitKey = KEYS[1]
@@ -84,6 +126,7 @@ return {count, ttl, banned, violations}
 `
 
 export class RedisStore implements HitLimitStore {
+  readonly supportsCost = true
   private redis: Redis
   private ownsClient: boolean
   private prefix: string
@@ -121,19 +164,36 @@ export class RedisStore implements HitLimitStore {
       numberOfKeys: 1,
       lua: HIT_SCRIPT
     })
+    this.redis.defineCommand('hitlimitHitCost', {
+      numberOfKeys: 1,
+      lua: HIT_COST_SCRIPT
+    })
+    this.redis.defineCommand('hitlimitPeek', {
+      numberOfKeys: 1,
+      lua: PEEK_SCRIPT
+    })
     this.redis.defineCommand('hitlimitHitWithBan', {
       numberOfKeys: 3,
       lua: HIT_WITH_BAN_SCRIPT
     })
   }
 
-  async hit(key: string, windowMs: number, _limit: number): Promise<StoreResult> {
+  async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
     const redisKey = this.prefix + key
-    const result = await (this.redis as any).hitlimitHit(redisKey, windowMs)
+    // The default cost keeps the original script and arguments.
+    const result = cost === undefined || cost === 1
+      ? await (this.redis as any).hitlimitHit(redisKey, windowMs)
+      : await (this.redis as any).hitlimitHitCost(redisKey, windowMs, cost)
 
     const count = result[0] as number
     const ttl = result[1] as number
     return { count, resetAt: Date.now() + ttl }
+  }
+
+  async peek(key: string): Promise<StoreResult | null> {
+    const result = await (this.redis as any).hitlimitPeek(this.prefix + key)
+    if (result === null) return null
+    return { count: result[0] as number, resetAt: Date.now() + (result[1] as number) }
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {

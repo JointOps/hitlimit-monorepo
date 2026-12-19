@@ -379,3 +379,19 @@ describe('MemoryStore', () => {
     })
   })
 })
+
+describe('MemoryStore without timers at construction (Cloudflare Workers)', () => {
+  it('passes the cost through the first hit, which starts the sweep', () => {
+    const original = globalThis.setInterval
+    globalThis.setInterval = (() => { throw new Error('timers not allowed here') }) as unknown as typeof setInterval
+    let store: HitLimitStore
+    try {
+      store = memoryStore()
+    } finally {
+      globalThis.setInterval = original
+    }
+    expect(store.hit('k', 60000, 10, 3).count).toBe(3)
+    expect(store.hit('k', 60000, 10, 2).count).toBe(5)
+    store.shutdown?.()
+  })
+})

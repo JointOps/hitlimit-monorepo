@@ -21,7 +21,25 @@ export interface HitLimitOptions<TRequest = any> {
   ban?: BanConfig
   /** Group identifier for shared rate limits. Static string or function that resolves per-request. */
   group?: string | GroupIdResolver<TRequest>
+  /**
+   * Where the default key reads the client address from. Ignored when you pass `key`.
+   *
+   * - unset / `false`: the connection address (Express, NestJS and Fastify keep using
+   *   `req.ip`, so their own `trust proxy` settings still apply).
+   * - a number `n`: you run `n` proxies; the client is the `n`-th `X-Forwarded-For`
+   *   entry from the right. Entries further left were sent by the client and are ignored.
+   * - `true`: same as `1`.
+   * - `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'`: the header that platform sets
+   *   (`CF-Connecting-IP`, `X-Vercel-Forwarded-For`, `Fly-Client-IP`, right-most `X-Forwarded-For`).
+   *
+   * A missing, too short or malformed header falls back to the connection address,
+   * or `'unknown'` where the runtime has none.
+   */
+  trustProxy?: TrustProxy
 }
+
+/** See {@link HitLimitOptions.trustProxy}. */
+export type TrustProxy = boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'
 
 export interface TierConfig {
   limit: number
@@ -63,7 +81,33 @@ export interface FastResult {
 export interface HitLimitStore {
   /** If true, hit() is guaranteed to return StoreResult (not Promise) */
   isSync?: boolean
-  hit(key: string, windowMs: number, limit: number): Promise<StoreResult> | StoreResult
+  /**
+   * Count a request against `key` and return the window's count and reset time.
+   *
+   * `cost` (default `1`, always an integer) is how much the request counts:
+   * - `cost > 0` adds `cost`; on an unknown or expired key it starts a new window with `count: cost`.
+   * - `cost === 0` returns the live window's `{ count, resetAt }` unchanged. On an unknown or
+   *   expired key it returns `{ count: 0, resetAt: now + windowMs }` and creates nothing.
+   * - `cost < 0` (a refund) subtracts from a live window, never below 0, and keeps its `resetAt`.
+   *   On an unknown or expired key it returns `{ count: 0, resetAt: now + windowMs }` and creates nothing.
+   *
+   * Stores written for 1.x ignore the 4th argument; set `supportsCost` only when `hit` honours it.
+   */
+  hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult
+  /**
+   * Read without consuming. Returns the live window's `{ count, resetAt }`, or `null` when
+   * the key has no live window (never hit, expired or reset). Never creates or changes anything.
+   * Needed by features that read a counter without counting (sliding window, several limits,
+   * read-without-consume); hitlimit throws a `ConfigError` at start-up when such a feature
+   * is used with a store that has no `peek`.
+   */
+  peek?(key: string): Promise<StoreResult | null> | StoreResult | null
+  /**
+   * True when `hit()` honours its `cost` argument as described above, including 0 and
+   * negative values (used for refunds). Features that need it (request cost, skipping
+   * successful or failed requests, ...) throw a `ConfigError` at start-up when it is not set.
+   */
+  supportsCost?: boolean
   reset(key: string): Promise<void> | void
   shutdown?(): Promise<void> | void
   /** Check if a key is currently banned. Returns false if ban is not supported. */
@@ -126,8 +170,23 @@ export type ErrorCode =
   | 'KEY_ERROR'
   | 'TIER_ERROR'
 
+/**
+ * Which standard `RateLimit` headers to send. See {@link HeadersConfig.standard}.
+ */
+export type StandardHeadersMode = boolean | 'draft-6' | 'draft-7' | 'draft-8'
+
 export interface HeadersConfig {
-  standard?: boolean
+  /**
+   * The IETF `RateLimit` headers. Default `true`.
+   *
+   * - `true`: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (Unix time in seconds).
+   * - `'draft-6'`: the same three headers, `RateLimit-Reset` in seconds from now.
+   * - `'draft-7'`: `RateLimit: limit=L, remaining=R, reset=S` and `RateLimit-Policy: L;w=W`.
+   * - `'draft-8'`: `RateLimit: "default";r=R;t=S` and `RateLimit-Policy: "default";q=L;w=W`
+   *   (the policy is named after the tier when `tiers` is used).
+   * - `false`: none.
+   */
+  standard?: StandardHeadersMode
   legacy?: boolean
   retryAfter?: boolean
 }

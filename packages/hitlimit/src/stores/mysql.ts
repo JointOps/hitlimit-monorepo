@@ -12,6 +12,7 @@ export interface MySQLStoreOptions {
 }
 
 class MySQLStore implements HitLimitStore {
+  readonly supportsCost = true
   private pool: any
   private prefix: string
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
@@ -59,7 +60,8 @@ class MySQLStore implements HitLimitStore {
     `)
   }
 
-  async hit(key: string, windowMs: number, _limit: number): Promise<StoreResult> {
+  async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
     if (!this.ready) await this.tablesReady
     const now = Date.now()
     const resetAt = now + windowMs
@@ -79,6 +81,59 @@ class MySQLStore implements HitLimitStore {
     } finally {
       conn.release()
     }
+  }
+
+  private async hitCost(key: string, windowMs: number, cost: number): Promise<StoreResult> {
+    if (!this.ready) await this.tablesReady
+    const now = Date.now()
+    const resetAt = now + windowMs
+
+    // 0 reads: nothing to write.
+    if (cost === 0) return (await this.peek(key)) ?? { count: 0, resetAt }
+
+    const conn = await this.pool.getConnection()
+    try {
+      if (cost > 0) {
+        // The same upsert as hit(), adding the cost instead of 1.
+        await conn.execute(`
+          INSERT INTO ${this.prefix}_hits (\`key\`, count, reset_at)
+          VALUES (?, LAST_INSERT_ID(?), ?)
+          ON DUPLICATE KEY UPDATE
+            count = LAST_INSERT_ID(IF(reset_at <= ?, ?, count + ?)),
+            reset_at = IF(reset_at <= ?, ?, reset_at)
+        `, [key, cost, resetAt, now, cost, cost, now, resetAt])
+      } else {
+        // A refund changes only a live window, and never below 0. No matching row
+        // (unknown or expired key) leaves LAST_INSERT_ID() as it was, so read the row instead.
+        const [updated] = await conn.execute(`
+          UPDATE ${this.prefix}_hits SET count = LAST_INSERT_ID(GREATEST(count + ?, 0))
+          WHERE \`key\` = ? AND reset_at > ?
+        `, [cost, key, now])
+        if ((updated as any).affectedRows === 0) {
+          // Not matched, or (without the FOUND_ROWS client flag) matched at 0 and left at 0.
+          const [rows] = await conn.execute(
+            `SELECT count, reset_at FROM ${this.prefix}_hits WHERE \`key\` = ? AND reset_at > ?`, [key, now]
+          )
+          const row = (rows as any)[0]
+          return row ? { count: Number(row.count), resetAt: Number(row.reset_at) } : { count: 0, resetAt }
+        }
+      }
+      const [rows] = await conn.execute(
+        `SELECT LAST_INSERT_ID() AS count, reset_at FROM ${this.prefix}_hits WHERE \`key\` = ?`, [key]
+      )
+      return { count: Number((rows as any)[0].count), resetAt: Number((rows as any)[0].reset_at) }
+    } finally {
+      conn.release()
+    }
+  }
+
+  async peek(key: string): Promise<StoreResult | null> {
+    if (!this.ready) await this.tablesReady
+    const [rows] = await this.pool.execute(
+      `SELECT count, reset_at FROM ${this.prefix}_hits WHERE \`key\` = ? AND reset_at > ?`, [key, Date.now()]
+    )
+    const row = (rows as any)[0]
+    return row ? { count: Number(row.count), resetAt: Number(row.reset_at) } : null
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {

@@ -90,10 +90,14 @@ const bunSqlite = storeResult('bun', 'sqlite');
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
-  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
+  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   isSync?: <span class="str">boolean</span>
+
+  <span class="cm">// Optional — every built-in store has both</span>
+  supportsCost?: <span class="str">boolean</span>
+  <span class="fn">peek</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
 
   <span class="cm">// Optional — needed for the `ban` option</span>
   <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
@@ -110,6 +114,8 @@ const bunSqlite = storeResult('bun', 'sqlite');
   </div>
 
   <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option a store must also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect.</p>
+
+  <p>Every built-in store also has <code>peek(key)</code>, which reads a counter without counting (<code>null</code> when the key has no live window), and <code>supportsCost: true</code>, meaning <code>hit()</code> takes a 4th argument, <code>cost</code>: how much the request counts (default <code>1</code>; <code>0</code> reads, a negative cost refunds and never goes below 0). Features that need them throw a <code>ConfigError</code> at start-up with a custom store that lacks them. See <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules.</p>
 
   <h2 id="migration">Migrating Between Stores</h2>
 

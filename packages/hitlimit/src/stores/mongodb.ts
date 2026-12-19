@@ -10,6 +10,7 @@ export interface MongoStoreOptions {
 }
 
 class MongoStore implements HitLimitStore {
+  readonly supportsCost = true
   private db: any
   private prefix: string
   private indexesReady: Promise<void> | null = null
@@ -52,7 +53,8 @@ class MongoStore implements HitLimitStore {
   private async atomicIncrement(
     collection: any,
     key: string,
-    windowMs: number
+    windowMs: number,
+    cost = 1
   ): Promise<{ count: number; resetAt: number }> {
     const now = Date.now()
     const resetAt = now + windowMs
@@ -62,7 +64,7 @@ class MongoStore implements HitLimitStore {
       const result = await collection.findOneAndUpdate(
         { key, resetAt: { $gt: now } },
         {
-          $inc: { count: 1 },
+          $inc: { count: cost },
           $setOnInsert: { key, resetAt, expireAt }
         },
         { upsert: true, returnDocument: 'after' }
@@ -73,22 +75,45 @@ class MongoStore implements HitLimitStore {
         // Expired doc exists but TTL hasn't cleaned it — replace it
         const replaced = await collection.findOneAndUpdate(
           { key, resetAt: { $lte: now } },
-          { $set: { count: 1, resetAt, expireAt } },
+          { $set: { count: cost, resetAt, expireAt } },
           { returnDocument: 'after' }
         )
         if (replaced) {
           return { count: replaced.count, resetAt: replaced.resetAt }
         }
         // Another thread beat us to the replace — retry the fast path
-        return this.atomicIncrement(collection, key, windowMs)
+        return this.atomicIncrement(collection, key, windowMs, cost)
       }
       throw err
     }
   }
 
-  async hit(key: string, windowMs: number, _limit: number): Promise<StoreResult> {
+  async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
     if (!this.ready) await this.indexesReady
-    return this.atomicIncrement(this.col('hits'), key, windowMs)
+    if (cost === undefined || cost === 1) return this.atomicIncrement(this.col('hits'), key, windowMs)
+    if (cost > 0) return this.atomicIncrement(this.col('hits'), key, windowMs, cost)
+
+    // 0 reads and a refund subtracts (never below 0); neither touches an unknown or
+    // expired window, so an empty one is reported instead.
+    const now = Date.now()
+    const doc = cost === 0
+      ? await this.col('hits').findOne({ key, resetAt: { $gt: now } }, { projection: { _id: 0, count: 1, resetAt: 1 } })
+      : await this.col('hits').findOneAndUpdate(
+        { key, resetAt: { $gt: now } },
+        [{ $set: { count: { $max: [0, { $add: ['$count', cost] }] } } }],
+        { returnDocument: 'after', projection: { _id: 0, count: 1, resetAt: 1 } }
+      )
+    if (!doc) return { count: 0, resetAt: now + windowMs }
+    return { count: doc.count, resetAt: doc.resetAt }
+  }
+
+  async peek(key: string): Promise<StoreResult | null> {
+    if (!this.ready) await this.indexesReady
+    const doc = await this.col('hits').findOne(
+      { key, resetAt: { $gt: Date.now() } },
+      { projection: { _id: 0, count: 1, resetAt: 1 } }
+    )
+    return doc ? { count: doc.count, resetAt: doc.resetAt } : null
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {

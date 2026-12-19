@@ -7,9 +7,13 @@ export interface SqliteStoreOptions {
 
 class SqliteStore implements HitLimitStore {
   isSync = true as const
+  supportsCost = true as const
   private db: Database.Database
   private hitStmt: Database.Statement
   private getStmt: Database.Statement
+  private hitCostStmt: Database.Statement
+  private refundStmt: Database.Statement
+  private peekStmt: Database.Statement
   private resetStmt: Database.Statement
   private isBannedStmt: Database.Statement
   private banStmt: Database.Statement
@@ -57,6 +61,17 @@ class SqliteStore implements HitLimitStore {
 
     this.getStmt = this.db.prepare('SELECT count, reset_at FROM hitlimit WHERE key = ?')
     this.resetStmt = this.db.prepare('DELETE FROM hitlimit WHERE key = ?')
+
+    // a positive cost other than 1: the same upsert, adding the cost instead of 1.
+    this.hitCostStmt = this.db.prepare(`
+      INSERT INTO hitlimit (key, count, reset_at) VALUES (?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        count = CASE WHEN reset_at <= ? THEN excluded.count ELSE count + excluded.count END,
+        reset_at = CASE WHEN reset_at <= ? THEN excluded.reset_at ELSE reset_at END
+    `)
+    // cost < 0 (a refund): only a live window changes, and never below 0.
+    this.refundStmt = this.db.prepare('UPDATE hitlimit SET count = MAX(count + ?, 0) WHERE key = ? AND reset_at > ?')
+    this.peekStmt = this.db.prepare('SELECT count, reset_at FROM hitlimit WHERE key = ? AND reset_at > ?')
 
     this.isBannedStmt = this.db.prepare('SELECT 1 FROM hitlimit_bans WHERE key = ? AND expires_at > ?')
     this.banStmt = this.db.prepare('INSERT OR REPLACE INTO hitlimit_bans (key, expires_at) VALUES (?, ?)')
@@ -111,7 +126,8 @@ class SqliteStore implements HitLimitStore {
     }
   }
 
-  hit(key: string, windowMs: number, _limit: number): StoreResult {
+  hit(key: string, windowMs: number, _limit: number, cost?: number): StoreResult {
+    if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
     const now = Date.now()
     const resetAt = now + windowMs
 
@@ -121,6 +137,25 @@ class SqliteStore implements HitLimitStore {
     const row = this.getStmt.get(key) as { count: number; reset_at: number }
 
     return { count: row.count, resetAt: row.reset_at }
+  }
+
+  private hitCost(key: string, windowMs: number, cost: number): StoreResult {
+    const now = Date.now()
+    const resetAt = now + windowMs
+    if (cost > 0) {
+      this.hitCostStmt.run(key, cost, resetAt, now, now)
+      const row = this.getStmt.get(key) as { count: number; reset_at: number }
+      return { count: row.count, resetAt: row.reset_at }
+    }
+    // 0 reads, negative refunds; neither starts a window for an unknown or expired key.
+    if (cost < 0) this.refundStmt.run(cost, key, now)
+    const row = this.peekStmt.get(key, now) as { count: number; reset_at: number } | undefined
+    return row ? { count: row.count, resetAt: row.reset_at } : { count: 0, resetAt }
+  }
+
+  peek(key: string): StoreResult | null {
+    const row = this.peekStmt.get(key, Date.now()) as { count: number; reset_at: number } | undefined
+    return row ? { count: row.count, resetAt: row.reset_at } : null
   }
 
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult {

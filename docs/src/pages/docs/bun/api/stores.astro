@@ -58,8 +58,18 @@ const storeRows = bench.stores.map((s) => {
   <span class="cm">/** If true, hit() returns StoreResult synchronously (not a Promise) */</span>
   isSync?: <span class="kw">boolean</span>
 
-  <span class="cm">/** Increment the counter for a key. Returns count and reset timestamp. */</span>
-  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="cm">/**
+   * Add cost (default 1) to the counter for a key. Returns count and reset timestamp.
+   * cost 0 reads without counting; a negative cost refunds, never below 0. For 0 and
+   * negative costs an unknown or expired key returns count 0 and creates nothing.
+   */</span>
+  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+
+  <span class="cm">/** Read without counting. null when the key has no live window. */</span>
+  <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+
+  <span class="cm">/** True when hit() honours the cost argument (including 0 and negative). */</span>
+  supportsCost?: <span class="kw">boolean</span>
 
   <span class="cm">/** Reset all rate limit data for a key. */</span>
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
@@ -793,6 +803,14 @@ const storeRows = bench.stores.map((s) => {
     At minimum, provide <code>hit()</code> and <code>reset()</code> methods. To support the
     <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and
     <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect.
+  </p>
+
+  <p>
+    Features that count a request as more or less than 1, or read a counter without counting,
+    also need <code>supportsCost: true</code> (with a <code>hit()</code> that honours its 4th
+    argument, <code>cost</code>) and <code>peek(key)</code>. Every built-in store has both. With a
+    custom store that lacks them, those features throw a <code>ConfigError</code> at start-up naming
+    what to add. The exact rules are on <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a>.
   </p>
 
   <div class="code-block">
