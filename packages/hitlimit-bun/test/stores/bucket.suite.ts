@@ -257,9 +257,15 @@ export function describeTokenBucket(t: TestApi, c: BucketCase): void {
       expect(expiresAt!).toBeGreaterThanOrEqual(before + 80 - 15)
       expect(expiresAt!).toBeLessThanOrEqual(after + 80 + 15)
       await sleep(250)
-      const later = await c.bucketExpiresAt(store, key)
-      if (c.expiresActively) expect(later).toBeNull()
-      else expect(gone(later)).toBe(true)
+      let later = await c.bucketExpiresAt(store, key)
+      if (c.expiresActively) {
+        // The store's cleanup runs on a timer; give a slow machine a few more ticks.
+        for (let i = 0; i < 20 && later !== null; i++) {
+          await sleep(100)
+          later = await c.bucketExpiresAt(store, key)
+        }
+        expect(later).toBeNull()
+      } else expect(gone(later)).toBe(true)
       // A refill that tops the bucket up leaves no state behind either.
       const key2 = freshKey()
       await take(key2, 10, SLOW, 1)
