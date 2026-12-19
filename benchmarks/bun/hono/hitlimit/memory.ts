@@ -16,6 +16,15 @@ app.use(hitlimit({
 }))
 app.get('/test', (c) => c.text('ok'))
 
+const blockedApp = new Hono()
+blockedApp.use(hitlimit({
+  limit: 1,
+  window: '1m',
+  store: memoryStore(),
+  headers: { standard: false, legacy: false, retryAfter: false }
+}))
+blockedApp.get('/test', (c) => c.text('ok'))
+
 await run({
   framework: 'hono',
   library: 'hitlimit',
@@ -24,5 +33,9 @@ await run({
   versions: { 'hitlimit-bun': version, hono: JSON.parse(fs.readFileSync(new URL('../../../node_modules/hono/package.json', import.meta.url), 'utf-8')).version },
   fn: (key) => app.request('/test', { headers: { 'x-forwarded-for': key } }),
   isSync: false, // Hono middleware is always async (uses createMiddleware)
+  blocked: {
+    fn: async (key) => (await blockedApp.request('/test', { headers: { 'x-forwarded-for': key } })).status === 429,
+    isSync: false
+  },
   cleanup: () => store.shutdown?.()
 })

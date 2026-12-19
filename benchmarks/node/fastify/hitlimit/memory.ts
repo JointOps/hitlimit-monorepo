@@ -17,6 +17,16 @@ await app.register(hitlimit, {
 app.get('/test', async () => 'ok')
 await app.ready()
 
+const blockedApp = Fastify()
+await blockedApp.register(hitlimit, {
+  limit: 1,
+  window: '1m',
+  store: memoryStore(),
+  headers: { standard: false, legacy: false, retryAfter: false }
+})
+blockedApp.get('/test', async () => 'ok')
+await blockedApp.ready()
+
 await run({
   framework: 'fastify',
   library: 'hitlimit',
@@ -25,5 +35,9 @@ await run({
   versions: { hitlimit: version, fastify: fastifyVersion },
   fn: (key) => app.inject({ method: 'GET', url: '/test', remoteAddress: key }),
   isSync: false, // app.inject returns a Promise
+  blocked: {
+    fn: async (key) => (await blockedApp.inject({ method: 'GET', url: '/test', remoteAddress: key })).statusCode === 429,
+    isSync: false
+  },
   cleanup: () => store.shutdown?.()
 })

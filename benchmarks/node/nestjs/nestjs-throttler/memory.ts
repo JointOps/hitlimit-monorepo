@@ -48,6 +48,19 @@ function getCtx(ip: string) {
   return ctx
 }
 
+const blockedModuleRef = await Test.createTestingModule({
+  imports: [ThrottlerModule.forRoot({
+    setHeaders: false,
+    throttlers: [{
+      ttl: 60000,
+      limit: 1
+    }]
+  })],
+  providers: [ThrottlerGuard]
+}).compile()
+const blockedGuard = blockedModuleRef.get(ThrottlerGuard)
+await blockedGuard.onModuleInit()
+
 await run({
   framework: 'nestjs',
   library: 'nestjs-throttler',
@@ -56,5 +69,12 @@ await run({
   versions: { '@nestjs/throttler': pkg.version, '@nestjs/core': nestPkg.version },
   fn: (key) => guard.canActivate(getCtx(key)),
   isSync: false, // ThrottlerGuard.canActivate returns Promise
-  cleanup: () => moduleRef.close()
+  // The guard throws ThrottlerException when over the limit. Nest's exception
+  // filter, which then writes the 429, is not part of this measurement, whereas
+  // hitlimit's guard writes its own 429 inside the measured call.
+  blocked: { fn: (key) => blockedGuard.canActivate(getCtx(key)).then(() => false, () => true), isSync: false },
+  cleanup: async () => {
+    await moduleRef.close()
+    await blockedModuleRef.close()
+  }
 })

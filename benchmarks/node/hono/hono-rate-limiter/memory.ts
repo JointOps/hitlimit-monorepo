@@ -16,6 +16,15 @@ app.use(rateLimiter({
 }))
 app.get('/test', (c) => c.text('ok'))
 
+const blockedApp = new Hono()
+blockedApp.use(rateLimiter({
+  windowMs: 60_000,
+  limit: 1,
+  standardHeaders: false,
+  keyGenerator: (c) => c.req.header('x-forwarded-for') || 'unknown'
+}))
+blockedApp.get('/test', (c) => c.text('ok'))
+
 await run({
   framework: 'hono',
   library: 'hono-rate-limiter',
@@ -24,5 +33,9 @@ await run({
   versions: { 'hono-rate-limiter': pkg.version, hono: honoPkg.version },
   fn: (key) => app.request('/test', { headers: { 'x-forwarded-for': key } }),
   isSync: false,
+  blocked: {
+    fn: async (key) => (await blockedApp.request('/test', { headers: { 'x-forwarded-for': key } })).status === 429,
+    isSync: false
+  },
   cleanup: () => {}
 })

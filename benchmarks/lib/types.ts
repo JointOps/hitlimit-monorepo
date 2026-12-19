@@ -12,6 +12,7 @@ export interface BenchmarkConfig {
   /** A timed batch is sized to last at least this long */
   targetBatchNs?: number
   maxBatchSize?: number
+  concurrencyLevels?: number[]
 }
 
 export interface ScenarioResult {
@@ -25,6 +26,8 @@ export interface ScenarioResult {
   spreadPct?: number
   /** Calls per timed batch. Latency figures are per-batch means when this is > 1 */
   batchSize?: number
+  /** Network stores only: results with N calls in flight, keyed by N */
+  concurrent?: Record<string, ConcurrentResult>
   latency: {
     avgNs: number
     p50Ns: number
@@ -36,6 +39,16 @@ export interface ScenarioResult {
   stdDev: number
   marginOfError: number
   memoryMB: number
+}
+
+export interface ConcurrentResult {
+  opsPerSec: number
+  runOpsPerSec: number[]
+  spreadPct: number
+  /** Per-call latency while N calls are in flight */
+  latency: ScenarioResult['latency']
+  stdDev: number
+  marginOfError: number
 }
 
 export interface BenchmarkOutput {

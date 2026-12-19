@@ -18,6 +18,11 @@ const server: any = {
   requestIP: () => ({ address: currentIp })
 }
 
+const blockedMw = hitlimit(
+  { limit: 1, window: '1m', store: memoryStore(), headers: { standard: false, legacy: false, retryAfter: false } },
+  handler
+)
+
 await run({
   framework: 'bun-serve',
   library: 'hitlimit',
@@ -29,5 +34,12 @@ await run({
     return mw(req, server)
   },
   isSync: true, // memory store + sync fast path
+  blocked: {
+    fn: (key) => {
+      currentIp = key
+      return (blockedMw(req, server) as Response).status === 429
+    },
+    isSync: true
+  },
   cleanup: () => store.shutdown?.()
 })

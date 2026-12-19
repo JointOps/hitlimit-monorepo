@@ -42,6 +42,15 @@ function getReq(ip: string) {
   return r
 }
 
+const blockedLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 1,
+  standardHeaders: false,
+  legacyHeaders: false
+})
+// Separate response mock so the blocked scenario can see the 429
+const blockedRes: any = { ...res }
+
 await run({
   framework: 'express',
   library: 'express-rate-limit',
@@ -50,5 +59,13 @@ await run({
   versions: { 'express-rate-limit': pkg.version },
   fn: (key) => limiter(getReq(key), res, next),
   isSync: false, // express-rate-limit uses internal async store
+  blocked: {
+    fn: async (key) => {
+      blockedRes.statusCode = 200
+      await blockedLimiter(getReq(key), blockedRes, next)
+      return blockedRes.statusCode === 429
+    },
+    isSync: false
+  },
   cleanup: () => {}
 })

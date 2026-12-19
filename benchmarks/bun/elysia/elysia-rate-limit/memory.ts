@@ -15,6 +15,15 @@ const app = new Elysia()
   }))
   .get('/test', () => 'ok')
 
+const blockedApp = new Elysia()
+  .use(rateLimit({
+    max: 1,
+    duration: 60_000,
+    headers: false,
+    generator: (req) => req.headers.get('x-forwarded-for') ?? 'unknown'
+  }))
+  .get('/test', () => 'ok')
+
 await run({
   framework: 'elysia',
   library: 'elysia-rate-limit',
@@ -23,5 +32,9 @@ await run({
   versions: { 'elysia-rate-limit': pkg.version, elysia: elysiaPkg.version },
   fn: (key) => app.handle(new Request('http://localhost/test', { headers: { 'x-forwarded-for': key } })),
   isSync: false, // app.handle returns Promise
+  blocked: {
+    fn: async (key) => (await blockedApp.handle(new Request('http://localhost/test', { headers: { 'x-forwarded-for': key } }))).status === 429,
+    isSync: false
+  },
   cleanup: () => {}
 })

@@ -26,6 +26,16 @@ await app.register(rateLimit, {
 app.get('/test', async () => 'ok')
 await app.ready()
 
+const blockedApp = Fastify()
+await blockedApp.register(rateLimit, {
+  max: 1,
+  timeWindow: 60_000,
+  addHeaders: noHeaders,
+  addHeadersOnExceeding: noHeaders
+})
+blockedApp.get('/test', async () => 'ok')
+await blockedApp.ready()
+
 await run({
   framework: 'fastify',
   library: 'fastify-rate-limit',
@@ -34,5 +44,12 @@ await run({
   versions: { '@fastify/rate-limit': rateLimitPkg.version, fastify: fastifyVersion },
   fn: (key) => app.inject({ method: 'GET', url: '/test', remoteAddress: key }),
   isSync: false, // app.inject returns a Promise
-  cleanup: () => app.close()
+  blocked: {
+    fn: async (key) => (await blockedApp.inject({ method: 'GET', url: '/test', remoteAddress: key })).statusCode === 429,
+    isSync: false
+  },
+  cleanup: async () => {
+    await app.close()
+    await blockedApp.close()
+  }
 })

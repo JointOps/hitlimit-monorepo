@@ -46,6 +46,31 @@ function getCtx(ip: string) {
   return ctx
 }
 
+const blockedModuleRef = await Test.createTestingModule({
+  imports: [HitLimitModule.register({
+    limit: 1,
+    window: '1m',
+    store: memoryStore(),
+    headers: { standard: false, legacy: false, retryAfter: false }
+  })]
+}).compile()
+const blockedGuard = blockedModuleRef.get(HitLimitGuard)
+
+// The guard writes the 429 itself, so the blocked scenario needs status()/json()
+const blockedRes: any = {
+  statusCode: 200,
+  setHeader: () => {},
+  getHeader: () => undefined,
+  status: function(c: number) { this.statusCode = c; return this },
+  json: function() { return this }
+}
+function getBlockedCtx(ip: string) {
+  const ctx = getCtx(ip)
+  const req = ctx.switchToHttp().getRequest()
+  return { ...ctx, switchToHttp: () => ({ getRequest: () => req, getResponse: () => blockedRes }) }
+}
+const blockedCtxCache = new Map<string, any>()
+
 await run({
   framework: 'nestjs',
   library: 'hitlimit',
@@ -54,8 +79,17 @@ await run({
   versions: { hitlimit: version, '@nestjs/core': JSON.parse(fs.readFileSync(new URL('../../../node_modules/@nestjs/core/package.json', import.meta.url), 'utf-8')).version },
   fn: (key) => guard.canActivate(getCtx(key)),
   isSync: true, // memory store + default key = sync canActivate returns boolean
+  blocked: {
+    fn: (key) => {
+      let ctx = blockedCtxCache.get(key)
+      if (!ctx) blockedCtxCache.set(key, ctx = getBlockedCtx(key))
+      return blockedGuard.canActivate(ctx) === false
+    },
+    isSync: true
+  },
   cleanup: async () => {
     await moduleRef.close()
+    await blockedModuleRef.close()
     store.shutdown?.()
   }
 })

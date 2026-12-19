@@ -25,3 +25,12 @@ export const scenarios: ScenarioConfig[] = [
     keys: generateIPs(10000)
   }
 ]
+
+// Run only by benchmarks that provide `blocked` (a limiter with a limit of 1).
+// Every key is taken over its limit before timing starts, so this measures the
+// rejection path: the 429 response, its body and Retry-After, or the thrown error.
+export const blockedScenario: ScenarioConfig = {
+  name: 'blocked-1k',
+  description: '1,000 IPs, every request over the limit',
+  keys: generateIPs(1000)
+}

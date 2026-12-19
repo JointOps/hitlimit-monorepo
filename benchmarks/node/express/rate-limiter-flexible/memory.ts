@@ -18,6 +18,8 @@ const res: any = {
 }
 const next = () => {}
 
+const blockedLimiter = new RateLimiterMemory({ points: 1, duration: 60 })
+
 await run({
   framework: 'express',
   library: 'rate-limiter-flexible',
@@ -29,5 +31,19 @@ await run({
     next()
   },
   isSync: false,
+  // The usual Express integration: consume() rejects, the middleware answers 429
+  blocked: {
+    fn: async (key) => {
+      try {
+        await blockedLimiter.consume(key)
+        next()
+        return false
+      } catch {
+        res.status(429).json({ message: 'Too Many Requests' })
+        return true
+      }
+    },
+    isSync: false
+  },
   cleanup: () => {}
 })
