@@ -25,6 +25,9 @@ class MongoStore implements HitLimitStore {
     } else {
       this.ready = false
       this.indexesReady = this.createIndexes().then(() => { this.ready = true })
+      // A store created and closed before its indexes finish must not raise an unhandled
+      // rejection; operations that await indexesReady still see the failure.
+      this.indexesReady.catch(() => {})
     }
   }
 
