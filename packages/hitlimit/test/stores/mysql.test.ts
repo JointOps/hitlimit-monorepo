@@ -283,6 +283,21 @@ describe('MySQLStore hitWithBan', () => {
     expect(r.banExpiresAt).toBeGreaterThan(Date.now())
   })
 
+  it('does not count hits while banned', async () => {
+    if (!isAvailable) return
+
+    await store.hitWithBan!('k1', 60000, 1, 1, 60000)
+    await store.hitWithBan!('k1', 60000, 1, 1, 60000) // banned here, count is 2
+    for (let i = 0; i < 3; i++) {
+      const r = await store.hitWithBan!('k1', 60000, 1, 1, 60000)
+      expect(r.banned).toBe(true)
+      expect(r.count).toBe(0)
+    }
+
+    const after = await store.hit('k1', 60000, 1)
+    expect(after.count).toBe(3)
+  })
+
   it('independent keys do not share ban state', async () => {
     if (!isAvailable) return
     await store.hitWithBan!('k1', 60000, 1, 1, 60000)

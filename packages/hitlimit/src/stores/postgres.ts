@@ -7,6 +7,20 @@ export interface PostgresStoreOptions {
   skipTableCreation?: boolean
 }
 
+function decodeHitWithBan(row: any, resetAt: number, banExpiresAt: number): HitWithBanResult {
+  if (row.ban_expires_at != null) {
+    return { count: 0, resetAt, banned: true, violations: 0, banExpiresAt: Number(row.ban_expires_at) }
+  }
+  const banned = row.newly_banned != null
+  return {
+    count: Number(row.count),
+    resetAt: Number(row.reset_at),
+    banned,
+    violations: row.violations == null ? 0 : Number(row.violations),
+    banExpiresAt: banned ? banExpiresAt : 0
+  }
+}
+
 class PostgresStore implements HitLimitStore {
   private pool: any
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
@@ -15,10 +29,9 @@ class PostgresStore implements HitLimitStore {
 
   // Pre-built query strings (constructed once, reused every call)
   private readonly hitQ: { name: string; text: string }
-  private readonly banCheckQ: { name: string; text: string }
-  private readonly hitUpsertQ: { name: string; text: string }
   private readonly violationQ: { name: string; text: string }
   private readonly banSetQ: { name: string; text: string }
+  private readonly hitWithBanQ: { name: string; text: string }
   private readonly isBannedQ: { name: string; text: string }
   private readonly banQ: { name: string; text: string }
   private readonly recordViolationQ: { name: string; text: string }
@@ -48,14 +61,6 @@ class PostgresStore implements HitLimitStore {
       text: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`
     }
 
-    this.banCheckQ = {
-      name: `hl_banchk_${t}`,
-      text: `SELECT expires_at FROM ${t}_bans WHERE key = $1 AND expires_at > $2`
-    }
-
-    // hitUpsertQ is identical to hitQ (reused in hitWithBan — same SQL, same name)
-    this.hitUpsertQ = this.hitQ
-
     this.violationQ = {
       name: `hl_viol_${t}`,
       text: `INSERT INTO ${t}_violations (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3 THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3 THEN $2 ELSE ${t}_violations.reset_at END RETURNING count`
@@ -64,6 +69,15 @@ class PostgresStore implements HitLimitStore {
     this.banSetQ = {
       name: `hl_banset_${t}`,
       text: `INSERT INTO ${t}_bans (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2`
+    }
+
+    // Ban check, hit, violation count and ban in one statement and one round
+    // trip. Each step is a CTE that only runs when the one before it says so:
+    // no hit while banned, no violation unless over the limit, no ban unless
+    // the threshold is reached.
+    this.hitWithBanQ = {
+      name: `hl_hitban_${t}`,
+      text: `WITH b AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND expires_at > $3::bigint), h AS (INSERT INTO ${t}_hits (key, count, reset_at) SELECT $1::text, 1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM b) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN $2::bigint ELSE ${t}_hits.reset_at END RETURNING count, reset_at), v AS (INSERT INTO ${t}_violations (key, count, reset_at) SELECT $1::text, 1, $4::bigint FROM h WHERE h.count > $5::int ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN $4::bigint ELSE ${t}_violations.reset_at END RETURNING count), nb AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, $4::bigint FROM v WHERE v.count >= $6::int ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING expires_at) SELECT (SELECT expires_at FROM b) AS ban_expires_at, (SELECT count FROM h) AS count, (SELECT reset_at FROM h) AS reset_at, (SELECT count FROM v) AS violations, (SELECT 1 FROM nb) AS newly_banned`
     }
 
     this.isBannedQ = {
@@ -132,68 +146,12 @@ class PostgresStore implements HitLimitStore {
     const now = Date.now()
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
-
-    // Check ban first
-    const banResult = await this.pool.query({
-      name: this.banCheckQ.name,
-      text: this.banCheckQ.text,
-      values: [key, now]
+    const result = await this.pool.query({
+      name: this.hitWithBanQ.name,
+      text: this.hitWithBanQ.text,
+      values: [key, resetAt, now, banExpiresAt, limit, banThreshold]
     })
-    if (banResult.rowCount > 0) {
-      return {
-        count: 0,
-        resetAt,
-        banned: true,
-        violations: 0,
-        banExpiresAt: Number(banResult.rows[0].expires_at)
-      }
-    }
-
-    // Atomic hit
-    const hitResult = await this.pool.query({
-      name: this.hitUpsertQ.name,
-      text: this.hitUpsertQ.text,
-      values: [key, resetAt, now]
-    })
-
-    const hitCount = hitResult.rows[0].count
-    const hitResetAt = Number(hitResult.rows[0].reset_at)
-
-    // Track violations if over limit
-    if (hitCount > limit) {
-      const violationResult = await this.pool.query({
-        name: this.violationQ.name,
-        text: this.violationQ.text,
-        values: [key, banExpiresAt, now]
-      })
-
-      const violations = violationResult.rows[0].count
-      const shouldBan = violations >= banThreshold
-
-      if (shouldBan) {
-        await this.pool.query({
-          name: this.banSetQ.name,
-          text: this.banSetQ.text,
-          values: [key, banExpiresAt]
-        })
-      }
-
-      return {
-        count: hitCount,
-        resetAt: hitResetAt,
-        banned: shouldBan,
-        violations,
-        banExpiresAt: shouldBan ? banExpiresAt : 0
-      }
-    }
-
-    return {
-      count: hitCount,
-      resetAt: hitResetAt,
-      banned: false,
-      violations: 0,
-      banExpiresAt: 0
-    }
+    return decodeHitWithBan(result.rows[0], resetAt, banExpiresAt)
   }
 
   async isBanned(key: string): Promise<boolean> {

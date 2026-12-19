@@ -87,34 +87,35 @@ class MySQLStore implements HitLimitStore {
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
 
-    // Check ban first
-    const [banRows] = await this.pool.execute(
-      `SELECT expires_at FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?`,
-      [key, now]
-    )
-    if (banRows.length > 0) {
-      return {
-        count: 0,
-        resetAt,
-        banned: true,
-        violations: 0,
-        banExpiresAt: Number(banRows[0].expires_at)
-      }
-    }
-
-    // Atomic hit — use dedicated connection + LAST_INSERT_ID for race-free count
+    // Ban check and hit share two round trips on one connection: the insert
+    // is skipped while a ban is active, and the read that follows returns the
+    // ban (if any) alongside the count.
     const conn = await this.pool.getConnection()
     try {
       await conn.execute(`
         INSERT INTO ${this.prefix}_hits (\`key\`, count, reset_at)
-        VALUES (?, LAST_INSERT_ID(1), ?)
+        SELECT ?, LAST_INSERT_ID(1), ? FROM DUAL
+        WHERE NOT EXISTS (SELECT 1 FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?)
         ON DUPLICATE KEY UPDATE
           count = LAST_INSERT_ID(IF(reset_at <= ?, 1, count + 1)),
           reset_at = IF(reset_at <= ?, ?, reset_at)
-      `, [key, resetAt, now, now, resetAt])
+      `, [key, resetAt, key, now, now, now, resetAt])
       const [hitRows] = await conn.execute(
-        `SELECT LAST_INSERT_ID() AS count, reset_at FROM ${this.prefix}_hits WHERE \`key\` = ?`, [key]
+        `SELECT LAST_INSERT_ID() AS count,
+          (SELECT reset_at FROM ${this.prefix}_hits WHERE \`key\` = ?) AS reset_at,
+          (SELECT expires_at FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?) AS ban_expires_at`,
+        [key, key, now]
       )
+
+      if ((hitRows as any)[0].ban_expires_at != null) {
+        return {
+          count: 0,
+          resetAt,
+          banned: true,
+          violations: 0,
+          banExpiresAt: Number((hitRows as any)[0].ban_expires_at)
+        }
+      }
 
       const hitCount = Number((hitRows as any)[0].count)
       const hitResetAt = Number((hitRows as any)[0].reset_at)

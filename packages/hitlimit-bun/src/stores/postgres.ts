@@ -25,6 +25,20 @@ export interface PostgresStoreOptions {
   skipTableCreation?: boolean
 }
 
+function decodeHitWithBan(row: any, resetAt: number, banExpiresAt: number): HitWithBanResult {
+  if (row.ban_expires_at != null) {
+    return { count: 0, resetAt, banned: true, violations: 0, banExpiresAt: Number(row.ban_expires_at) }
+  }
+  const banned = row.newly_banned != null
+  return {
+    count: Number(row.count),
+    resetAt: Number(row.reset_at),
+    banned,
+    violations: row.violations == null ? 0 : Number(row.violations),
+    banExpiresAt: banned ? banExpiresAt : 0
+  }
+}
+
 class PostgresStore implements HitLimitStore {
   private mode: DriverMode
   private client: SQL | null
@@ -36,7 +50,6 @@ class PostgresStore implements HitLimitStore {
 
   // Pre-built query text strings (constructed once at init, reused every call)
   private readonly hitQText: string
-  private readonly banCheckQText: string
   private readonly violationQText: string
   private readonly banSetQText: string
   private readonly isBannedQText: string
@@ -49,9 +62,9 @@ class PostgresStore implements HitLimitStore {
 
   // Named prepared statement objects (pg mode only — pg driver caches these server-side by name)
   private readonly hitQ: { name: string; text: string }
-  private readonly banCheckQ: { name: string; text: string }
   private readonly violationQ: { name: string; text: string }
   private readonly banSetQ: { name: string; text: string }
+  private readonly hitWithBanQ: { name: string; text: string }
   private readonly isBannedQ: { name: string; text: string }
 
   constructor(options: PostgresStoreOptions) {
@@ -104,7 +117,6 @@ class PostgresStore implements HitLimitStore {
     // tablePrefix is validated above — safe to interpolate into SQL string literals.
     // User-supplied values (key, timestamps) are never in these strings; they go in the values array.
     this.hitQText = `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`
-    this.banCheckQText = `SELECT expires_at FROM ${t}_bans WHERE key = $1 AND expires_at > $2`
     this.violationQText = `INSERT INTO ${t}_violations (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3 THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3 THEN $2 ELSE ${t}_violations.reset_at END RETURNING count`
     this.banSetQText = `INSERT INTO ${t}_bans (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2`
     this.isBannedQText = `SELECT 1 FROM ${t}_bans WHERE key = $1 AND expires_at > $2`
@@ -117,9 +129,13 @@ class PostgresStore implements HitLimitStore {
 
     // Named prepared statement descriptors (pg mode only — same text strings, with a cache name)
     this.hitQ = { name: `hl_hit_${t}`, text: this.hitQText }
-    this.banCheckQ = { name: `hl_banchk_${t}`, text: this.banCheckQText }
     this.violationQ = { name: `hl_viol_${t}`, text: this.violationQText }
     this.banSetQ = { name: `hl_banset_${t}`, text: this.banSetQText }
+    // Ban check, hit, violation count and ban in one statement and one round
+    // trip. Each step is a CTE that only runs when the one before it says so:
+    // no hit while banned, no violation unless over the limit, no ban unless
+    // the threshold is reached.
+    this.hitWithBanQ = { name: `hl_hitban_${t}`, text: `WITH b AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND expires_at > $3::bigint), h AS (INSERT INTO ${t}_hits (key, count, reset_at) SELECT $1::text, 1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM b) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN $2::bigint ELSE ${t}_hits.reset_at END RETURNING count, reset_at), v AS (INSERT INTO ${t}_violations (key, count, reset_at) SELECT $1::text, 1, $4::bigint FROM h WHERE h.count > $5::int ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN $4::bigint ELSE ${t}_violations.reset_at END RETURNING count), nb AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, $4::bigint FROM v WHERE v.count >= $6::int ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING expires_at) SELECT (SELECT expires_at FROM b) AS ban_expires_at, (SELECT count FROM h) AS count, (SELECT reset_at FROM h) AS reset_at, (SELECT count FROM v) AS violations, (SELECT 1 FROM nb) AS newly_banned` }
     this.isBannedQ = { name: `hl_isbanned_${t}`, text: this.isBannedQText }
 
     const interval = options.cleanupInterval ?? 60_000
@@ -164,57 +180,15 @@ class PostgresStore implements HitLimitStore {
     const now = Date.now()
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
+    const values = [key, resetAt, now, banExpiresAt, limit, banThreshold]
 
     if (this.mode === 'bun') {
-      // Check ban first
-      const banRows = await this.client!.unsafe(this.banCheckQText, [key, now])
-      if (banRows.length > 0) {
-        return { count: 0, resetAt, banned: true, violations: 0, banExpiresAt: Number(banRows[0].expires_at) }
-      }
-
-      // Atomic hit upsert
-      const hitRows = await this.client!.unsafe(this.hitQText, [key, resetAt, now])
-      const hitCount = Number(hitRows[0].count)
-      const hitResetAt = Number(hitRows[0].reset_at)
-
-      if (hitCount > limit) {
-        const violRows = await this.client!.unsafe(this.violationQText, [key, banExpiresAt, now])
-        const violations = Number(violRows[0].count)
-        const shouldBan = violations >= banThreshold
-
-        if (shouldBan) {
-          await this.client!.unsafe(this.banSetQText, [key, banExpiresAt])
-        }
-
-        return { count: hitCount, resetAt: hitResetAt, banned: shouldBan, violations, banExpiresAt: shouldBan ? banExpiresAt : 0 }
-      }
-
-      return { count: hitCount, resetAt: hitResetAt, banned: false, violations: 0, banExpiresAt: 0 }
+      const rows = await this.client!.unsafe(this.hitWithBanQ.text, values)
+      return decodeHitWithBan(rows[0], resetAt, banExpiresAt)
     }
 
-    // pg mode
-    const banResult = await this.pool!.query({ name: this.banCheckQ.name, text: this.banCheckQ.text, values: [key, now] })
-    if (banResult.rows.length > 0) {
-      return { count: 0, resetAt, banned: true, violations: 0, banExpiresAt: Number(banResult.rows[0].expires_at) }
-    }
-
-    const hitResult = await this.pool!.query({ name: this.hitQ.name, text: this.hitQ.text, values: [key, resetAt, now] })
-    const hitCount = Number(hitResult.rows[0].count)
-    const hitResetAt = Number(hitResult.rows[0].reset_at)
-
-    if (hitCount > limit) {
-      const violationResult = await this.pool!.query({ name: this.violationQ.name, text: this.violationQ.text, values: [key, banExpiresAt, now] })
-      const violations = Number(violationResult.rows[0].count)
-      const shouldBan = violations >= banThreshold
-
-      if (shouldBan) {
-        await this.pool!.query({ name: this.banSetQ.name, text: this.banSetQ.text, values: [key, banExpiresAt] })
-      }
-
-      return { count: hitCount, resetAt: hitResetAt, banned: shouldBan, violations, banExpiresAt: shouldBan ? banExpiresAt : 0 }
-    }
-
-    return { count: hitCount, resetAt: hitResetAt, banned: false, violations: 0, banExpiresAt: 0 }
+    const result = await this.pool!.query({ name: this.hitWithBanQ.name, text: this.hitWithBanQ.text, values })
+    return decodeHitWithBan(result.rows[0], resetAt, banExpiresAt)
   }
 
   async isBanned(key: string): Promise<boolean> {
