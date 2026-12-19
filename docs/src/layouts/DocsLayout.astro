@@ -576,6 +576,14 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
     overflow-wrap: anywhere;
   }
 
+  /* Code blocks scroll inside themselves instead of widening the page. Some
+     pages style .code-block pre without overflow-x, so set it once here. */
+  article.prose pre {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
   /* Wide tables: below desktop width, every docs table becomes its own
      horizontal scroller instead of pushing the page wider than the screen.
      !important is needed to beat the per-page scoped `.options-table`,
