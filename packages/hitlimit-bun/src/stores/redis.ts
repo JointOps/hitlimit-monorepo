@@ -1,16 +1,17 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
-import Redis from 'ioredis'
-import type { RedisOptions } from 'ioredis'
+import Redis, { Cluster } from 'ioredis'
+import type { ClusterNode, ClusterOptions, RedisOptions } from 'ioredis'
 
 export interface RedisStoreOptions {
   /** Connection URL. Default: 'redis://localhost:6379'. Ignored when `client` is given. */
   url?: string
-  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
+  /** Key prefix for all rate limit keys. Default: 'hitlimit:'. Must not contain `{` or `}`. */
   keyPrefix?: string
   /**
    * Extra ioredis options for the connection the store creates (TLS, timeouts,
-   * retry strategy, ...). Ignored when `client` is given.
+   * retry strategy, ...). With `cluster`, they apply to every node connection.
+   * Ignored when `client` is given.
    */
   redisOptions?: RedisOptions
   /**
@@ -18,15 +19,48 @@ export interface RedisStoreOptions {
    * A failed command goes to `onStoreError` (default: allow the request), so a Redis
    * outage delays requests by at most about this long instead of hanging them.
    * Sets ioredis `commandTimeout` and `connectTimeout` on the connection the store
-   * creates, unless `redisOptions` sets them. Ignored when `client` is given.
+   * creates, unless `redisOptions` sets them. With `cluster`, it also bounds how long a
+   * command waits for the cluster to be ready (instead of queueing it without limit).
+   * Ignored when `client` is given.
    * Default: 2000. `0` disables (ioredis defaults: no command timeout, 10 s connect).
    */
   timeout?: number
   /**
-   * An existing ioredis client to use instead of creating one. The store does
-   * not close a client it did not create: `shutdown()` leaves it connected.
+   * An existing ioredis client to use instead of creating one: a `Redis` or a `Cluster`.
+   * The store does not close a client it did not create: `shutdown()` leaves it connected.
    */
-  client?: Redis
+  client?: Redis | Cluster
+  /**
+   * Connect to a Redis Cluster: the seed nodes (any reachable subset of the cluster) and
+   * optional ioredis `ClusterOptions` (e.g. `natMap` when the nodes announce addresses
+   * your app cannot reach). Use instead of `url`.
+   */
+  cluster?: { nodes: ClusterNode[]; options?: ClusterOptions }
+}
+
+// Key layout. Every Redis key for one rate-limit key carries the same hash tag, so on a
+// Redis Cluster they live in one slot and the scripts that touch several of them are legal:
+//   <prefix>{<key>}:hits   <prefix>{<key>}:ban   <prefix>{<key>}:violations   <prefix>{<key>}:bucket
+// A key that is empty or contains a brace would give an empty or different tag, so it gets
+// a brace-free tag and is kept whole after a '~' marker: <prefix>{<tag>}~<key>:hits. A plain
+// key is always followed by '}:', so the two forms never produce the same name.
+const BRACES = /[{}]/g
+
+/**
+ * The name shared by every Redis key for one rate-limit key; the store appends
+ * `:hits`, `:ban`, `:violations` or `:bucket`.
+ */
+export function redisKeyBase(prefix: string, key: string): string {
+  return key.length !== 0 && key.indexOf('{') === -1 && key.indexOf('}') === -1
+    ? prefix + '{' + key + '}'
+    : prefix + '{' + (key.replace(BRACES, '') || '_') + '}~' + key
+}
+
+function checkPrefix(store: string, prefix: string): string {
+  if (typeof prefix !== 'string' || prefix.includes('{') || prefix.includes('}')) {
+    throw new ConfigError(`${store}: keyPrefix must be a string without { or } (the store adds its own hash tag for Redis Cluster)`)
+  }
+  return prefix
 }
 
 // Lua script: atomic hit (no ban) — INCR + PEXPIRE + PTTL in 1 call
@@ -161,14 +195,25 @@ return {count, ttl, banned, violations}
 
 export class RedisStore implements HitLimitStore {
   readonly supportsCost = true
-  private redis: Redis
+  private redis: Redis | Cluster
   private ownsClient: boolean
   private prefix: string
-  private banPrefix: string
-  private violationPrefix: string
-  private bucketPrefix: string
+  /**
+   * Cluster the store created, with a timeout: commands wait at most `timeout` ms for it
+   * to be ready instead of sitting in an unbounded offline queue. 0 otherwise.
+   */
+  private readyTimeout = 0
+  private readyWaiters = new Set<() => void>()
 
   constructor(options: RedisStoreOptions = {}) {
+    this.prefix = checkPrefix('redisStore', options.keyPrefix ?? 'hitlimit:')
+    if (options.cluster !== undefined) {
+      if (options.client) throw new ConfigError('redisStore: pass either client or cluster, not both')
+      if (options.url !== undefined) throw new ConfigError('redisStore: pass either url or cluster, not both')
+      if (!options.cluster || !Array.isArray(options.cluster.nodes) || options.cluster.nodes.length === 0) {
+        throw new ConfigError("redisStore: cluster.nodes must list at least one node, e.g. cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }] }")
+      }
+    }
     if (options.client) {
       this.redis = options.client
       this.ownsClient = false
@@ -185,17 +230,33 @@ export class RedisStore implements HitLimitStore {
       const redisOptions: RedisOptions | undefined = timeout > 0
         ? { commandTimeout: timeout, connectTimeout: timeout, ...options.redisOptions }
         : options.redisOptions
-      this.redis = redisOptions
-        ? new Redis(options.url ?? 'redis://localhost:6379', redisOptions)
-        : new Redis(options.url ?? 'redis://localhost:6379')
+      if (options.cluster) {
+        const clusterOptions = options.cluster.options
+        const cluster = new Cluster(options.cluster.nodes, {
+          // A cluster's offline queue has no timeout: while no node answers, commands
+          // would queue without limit. Instead they wait (bounded) for 'ready' below.
+          ...(timeout > 0 ? { enableOfflineQueue: false } : {}),
+          ...clusterOptions,
+          redisOptions: { ...redisOptions, ...clusterOptions?.redisOptions }
+        })
+        if (timeout > 0) {
+          this.readyTimeout = timeout
+          cluster.on('ready', () => {
+            for (const wake of this.readyWaiters) wake()
+            this.readyWaiters.clear()
+          })
+        }
+        this.redis = cluster
+      } else {
+        this.redis = redisOptions
+          ? new Redis(options.url ?? 'redis://localhost:6379', redisOptions)
+          : new Redis(options.url ?? 'redis://localhost:6379')
+      }
       this.ownsClient = true
     }
-    this.prefix = options.keyPrefix ?? 'hitlimit:'
-    this.banPrefix = (options.keyPrefix ?? 'hitlimit:') + 'ban:'
-    this.violationPrefix = (options.keyPrefix ?? 'hitlimit:') + 'violations:'
-    this.bucketPrefix = (options.keyPrefix ?? 'hitlimit:') + 'bucket:'
 
-    // Register Lua scripts as custom commands — ioredis handles SHA caching + NOSCRIPT recovery
+    // Register Lua scripts as custom commands — ioredis handles SHA caching + NOSCRIPT
+    // recovery, and on a Cluster sends each to the node that owns its first key's slot.
     this.redis.defineCommand('hitlimitHit', {
       numberOfKeys: 1,
       lua: HIT_SCRIPT
@@ -218,8 +279,25 @@ export class RedisStore implements HitLimitStore {
     })
   }
 
+  /** Resolves when the cluster is ready; rejects after `timeout` ms. */
+  private clusterReady(): Promise<void> {
+    const status = this.redis.status
+    // ended (after shutdown): let the command fail with ioredis' own error
+    if (status === 'ready' || status === 'end') return Promise.resolve()
+    if (status === 'wait') this.redis.connect().catch(() => {})
+    return new Promise((resolve, reject) => {
+      const wake = () => { clearTimeout(timer); resolve() }
+      const timer = setTimeout(() => {
+        this.readyWaiters.delete(wake)
+        reject(new Error(`redisStore: Redis Cluster not ready within ${this.readyTimeout} ms (no node reachable, or the cluster is down)`))
+      }, this.readyTimeout)
+      this.readyWaiters.add(wake)
+    })
+  }
+
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    const redisKey = this.prefix + key
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const redisKey = redisKeyBase(this.prefix, key) + ':hits'
     // The default cost keeps the original script and arguments.
     const result = cost === undefined || cost === 1
       ? await (this.redis as any).hitlimitHit(redisKey, windowMs)
@@ -231,13 +309,15 @@ export class RedisStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
-    const result = await (this.redis as any).hitlimitPeek(this.prefix + key)
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const result = await (this.redis as any).hitlimitPeek(redisKeyBase(this.prefix, key) + ':hits')
     if (result === null) return null
     return { count: result[0] as number, resetAt: Date.now() + (result[1] as number) }
   }
 
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    const result = await (this.redis as any).hitlimitBucket(this.bucketPrefix + key, capacity, refillPerMs, cost)
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const result = await (this.redis as any).hitlimitBucket(redisKeyBase(this.prefix, key) + ':bucket', capacity, refillPerMs, cost)
     const tokens = Number(result[1])
     if (result[0] === 1) return { allowed: true, tokens, retryAfterMs: 0 }
     // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
@@ -248,12 +328,11 @@ export class RedisStore implements HitLimitStore {
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    const hitKey = this.prefix + key
-    const banKey = this.banPrefix + key
-    const violationKey = this.violationPrefix + key
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const base = redisKeyBase(this.prefix, key)
 
     const result = await (this.redis as any).hitlimitHitWithBan(
-      hitKey, banKey, violationKey,
+      base + ':hits', base + ':ban', base + ':violations',
       windowMs, limit, banThreshold, banDurationMs
     )
 
@@ -276,16 +355,19 @@ export class RedisStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
-    const result = await this.redis.exists(this.banPrefix + key)
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const result = await this.redis.exists(redisKeyBase(this.prefix, key) + ':ban')
     return result === 1
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
-    await this.redis.set(this.banPrefix + key, '1', 'PX', durationMs)
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    await this.redis.set(redisKeyBase(this.prefix, key) + ':ban', '1', 'PX', durationMs)
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    const redisKey = this.violationPrefix + key
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const redisKey = redisKeyBase(this.prefix, key) + ':violations'
     const count = await this.redis.incr(redisKey)
     if (count === 1) {
       await this.redis.pexpire(redisKey, windowMs)
@@ -294,12 +376,10 @@ export class RedisStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    await this.redis.del(
-      this.prefix + key,
-      this.banPrefix + key,
-      this.violationPrefix + key,
-      this.bucketPrefix + key
-    )
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    // One DEL: the four keys share a hash tag, so this is legal on a cluster too.
+    const base = redisKeyBase(this.prefix, key)
+    await this.redis.del(base + ':hits', base + ':ban', base + ':violations', base + ':bucket')
   }
 
   async shutdown(): Promise<void> {

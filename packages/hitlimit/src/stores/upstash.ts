@@ -15,7 +15,7 @@ export interface UpstashStoreOptions {
    * Default: the `UPSTASH_REDIS_REST_TOKEN` environment variable, where the runtime has `process.env`.
    */
   token?: string
-  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
+  /** Key prefix for all rate limit keys. Default: 'hitlimit:'. Must not contain `{` or `}`. */
   keyPrefix?: string
   /**
    * How long, in ms, one REST call may take before it fails. A failed call goes to
@@ -159,6 +159,19 @@ return {count, ttl, banned, violations}
 
 interface Script { lua: string; sha: string }
 
+// Key layout: the Redis store's (a test checks it), so both stores can share a database.
+// Every key for one rate-limit key carries the same hash tag:
+//   <prefix>{<key>}:hits   <prefix>{<key>}:ban   <prefix>{<key>}:violations   <prefix>{<key>}:bucket
+// and a key that is empty or contains a brace is stored as <prefix>{<tag>}~<key>:hits.
+const BRACES = /[{}]/g
+
+/** The name shared by every key for one rate-limit key (same as the Redis store's). */
+export function upstashKeyBase(prefix: string, key: string): string {
+  return key.length !== 0 && key.indexOf('{') === -1 && key.indexOf('}') === -1
+    ? prefix + '{' + key + '}'
+    : prefix + '{' + (key.replace(BRACES, '') || '_') + '}~' + key
+}
+
 // SHA-1 of each script (what EVALSHA takes), precomputed so no crypto API is needed at runtime.
 export const UPSTASH_SCRIPTS = {
   hit: { lua: HIT_SCRIPT, sha: '7bd71a007b0c45143999fda4a1d96e2bd32f6924' },
@@ -182,9 +195,6 @@ export class UpstashStore implements HitLimitStore {
   private headers: Record<string, string>
   private timeout: number
   private prefix: string
-  private banPrefix: string
-  private violationPrefix: string
-  private bucketPrefix: string
 
   constructor(options: UpstashStoreOptions = {}) {
     const url = options.url ?? env('UPSTASH_REDIS_REST_URL')
@@ -216,10 +226,11 @@ export class UpstashStore implements HitLimitStore {
     this.origin = parsed.origin
     this.headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
     this.timeout = timeout
-    this.prefix = options.keyPrefix ?? 'hitlimit:'
-    this.banPrefix = this.prefix + 'ban:'
-    this.violationPrefix = this.prefix + 'violations:'
-    this.bucketPrefix = this.prefix + 'bucket:'
+    const prefix = options.keyPrefix ?? 'hitlimit:'
+    if (typeof prefix !== 'string' || prefix.includes('{') || prefix.includes('}')) {
+      throw new ConfigError('upstashStore: keyPrefix must be a string without { or } (the store adds its own hash tag)')
+    }
+    this.prefix = prefix
   }
 
   /** POST one command and return the parsed JSON body (`{ result }` or `{ error }`). */
@@ -278,7 +289,7 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    const redisKey = this.prefix + key
+    const redisKey = upstashKeyBase(this.prefix, key) + ':hits'
     // The default cost keeps the original script and arguments.
     const result = cost === undefined || cost === 1
       ? await this.script<[number, number]>(UPSTASH_SCRIPTS.hit, [redisKey], [windowMs])
@@ -287,13 +298,13 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
-    const result = await this.script<[number, number] | null>(UPSTASH_SCRIPTS.peek, [this.prefix + key], [])
+    const result = await this.script<[number, number] | null>(UPSTASH_SCRIPTS.peek, [upstashKeyBase(this.prefix, key) + ':hits'], [])
     if (result === null) return null
     return { count: result[0], resetAt: Date.now() + result[1] }
   }
 
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    const result = await this.script<[number, string]>(UPSTASH_SCRIPTS.bucket, [this.bucketPrefix + key], [capacity, refillPerMs, cost])
+    const result = await this.script<[number, string]>(UPSTASH_SCRIPTS.bucket, [upstashKeyBase(this.prefix, key) + ':bucket'], [capacity, refillPerMs, cost])
     const tokens = Number(result[1])
     if (result[0] === 1) return { allowed: true, tokens, retryAfterMs: 0 }
     // Denied: nothing was taken (a cost above capacity never fits; it waits a full refill).
@@ -304,9 +315,10 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
+    const base = upstashKeyBase(this.prefix, key)
     const result = await this.script<[number, number, number, number]>(
       UPSTASH_SCRIPTS.hitWithBan,
-      [this.prefix + key, this.banPrefix + key, this.violationPrefix + key],
+      [base + ':hits', base + ':ban', base + ':violations'],
       [windowMs, limit, banThreshold, banDurationMs]
     )
     const [count, ttl, banned, violations] = result
@@ -324,15 +336,15 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
-    return (await this.command<number>(['EXISTS', this.banPrefix + key])) === 1
+    return (await this.command<number>(['EXISTS', upstashKeyBase(this.prefix, key) + ':ban'])) === 1
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
-    await this.command(['SET', this.banPrefix + key, '1', 'PX', durationMs])
+    await this.command(['SET', upstashKeyBase(this.prefix, key) + ':ban', '1', 'PX', durationMs])
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    const redisKey = this.violationPrefix + key
+    const redisKey = upstashKeyBase(this.prefix, key) + ':violations'
     const count = await this.command<number>(['INCR', redisKey])
     if (count === 1) {
       await this.command(['PEXPIRE', redisKey, windowMs])
@@ -341,7 +353,8 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    await this.command(['DEL', this.prefix + key, this.banPrefix + key, this.violationPrefix + key, this.bucketPrefix + key])
+    const base = upstashKeyBase(this.prefix, key)
+    await this.command(['DEL', base + ':hits', base + ':ban', base + ':violations', base + ':bucket'])
   }
 
   shutdown(): void {

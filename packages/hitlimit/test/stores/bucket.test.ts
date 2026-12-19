@@ -3,7 +3,7 @@ import { connect } from 'node:net'
 import { describeTokenBucket } from './bucket.suite.js'
 import { memoryStore } from '../../src/stores/memory.js'
 import { sqliteStore } from '../../src/stores/sqlite.js'
-import { redisStore } from '../../src/stores/redis.js'
+import { redisStore, redisKeyBase } from '../../src/stores/redis.js'
 import { valkeyStore } from '../../src/stores/valkey.js'
 import { dragonflyStore } from '../../src/stores/dragonfly.js'
 import { kividbStore } from '../../src/stores/kividb.js'
@@ -50,7 +50,7 @@ for (const [name, factory, url] of redisFamily) {
     setup: () => listening(url),
     create: () => factory({ url, keyPrefix: (prefix = `hitlimit:${unique()}:`), timeout: 1500 }),
     bucketExpiresAt: async (store, key) => {
-      const ttl = await (store as any).redis.pttl(`${prefix}bucket:${key}`)
+      const ttl = await (store as any).redis.pttl(redisKeyBase(prefix, key) + ':bucket')
       return ttl < 0 ? null : Date.now() + ttl
     },
     expiresActively: true

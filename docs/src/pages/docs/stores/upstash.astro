@@ -112,7 +112,7 @@ Deno.serve(withHitLimit(
     <tbody>
       <tr><td><code>url</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_URL</code></td><td>The database's REST URL (<code>https://...upstash.io</code>), not its <code>redis://</code> connection string</td></tr>
       <tr><td><code>token</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_TOKEN</code></td><td>The database's REST token. The read-only token cannot count requests</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
       <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long one REST call may take before it fails. A failed call goes to <code>onStoreError</code> (default: allow), so while Upstash is unreachable, requests wait at most about this long. <code>0</code> disables</td></tr>
     </tbody>
   </table>
@@ -150,7 +150,8 @@ upstashStore({ url: 'http://localhost:8079', token: 'local-token' })`}</code></p
     <li><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+, Bun</li>
     <li><strong>Scalability:</strong> Shared across every instance and region that uses the same database</li>
     <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check</li>
-    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code>), like the other built-in stores</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code>), like the other built-in stores</li>
+    <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
     <li><strong>Latency:</strong> Every check is an HTTPS request to your Upstash region; put the database near where your code runs</li>
   </ul>
 

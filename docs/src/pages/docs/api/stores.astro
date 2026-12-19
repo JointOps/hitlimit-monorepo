@@ -86,7 +86,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <h3>hitBucket(key, capacity, refillPerMs, cost)</h3>
   <p>Takes <code>cost</code> tokens from the key's token bucket, atomically. A bucket starts full with <code>capacity</code> tokens and refills continuously at <code>refillPerMs</code> tokens per millisecond, never above <code>capacity</code>. The request is allowed when the bucket holds at least <code>cost</code> tokens; a denied request takes nothing. <code>cost: 0</code> reads without taking or creating anything; a negative cost puts tokens back. A cost larger than <code>capacity</code> is always denied, with <code>retryAfterMs</code> set to the time a full refill takes. <code>tokens</code> is what the bucket holds after the call, unrounded (round down for display); <code>retryAfterMs</code> is 0 when allowed, otherwise the whole milliseconds until enough tokens are back.</p>
-  <p>Bucket state is kept apart from the <code>hit()</code> counters for the same key, expires once the bucket would be full again, and is cleared by <code>reset(key)</code>. Redis-family stores and Upstash keep a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code> with a TTL; the Durable Objects store keeps it in the key's object, deleted by its cleanup alarm; SQLite, Postgres and MySQL add a <code>buckets</code> table (<code>hitlimit_buckets</code>, <code>&lt;tablePrefix&gt;_buckets</code>) and MongoDB a <code>&lt;collectionPrefix&gt;_buckets</code> collection, created by the store's usual table and index setup. Network stores use the database server's clock.</p>
+  <p>Bucket state is kept apart from the <code>hit()</code> counters for the same key, expires once the bucket would be full again, and is cleared by <code>reset(key)</code>. Redis-family stores and Upstash keep a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code> with a TTL; the Durable Objects store keeps it in the key's object, deleted by its cleanup alarm; SQLite, Postgres and MySQL add a <code>buckets</code> table (<code>hitlimit_buckets</code>, <code>&lt;tablePrefix&gt;_buckets</code>) and MongoDB a <code>&lt;collectionPrefix&gt;_buckets</code> collection, created by the store's usual table and index setup. Network stores use the database server's clock.</p>
 
   <div class="code-block">
     <pre><code><span class="cm">// capacity 10, refilling 10 tokens per minute</span>
@@ -145,6 +145,15 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   </div>
 
   <p>Also accepts <code>redisOptions</code> (ioredis options for the connection the store creates) and <code>client</code> (an existing ioredis client, which the store does not close). The Valkey, DragonflyDB and KiviDB stores below take the same options. See <a href="/docs/stores/redis#connection-options">Redis store: connection options</a>.</p>
+
+  <h4 id="redis-cluster">Redis Cluster</h4>
+  <p>Pass the nodes as <code>cluster</code> (or an ioredis <code>Cluster</code> as <code>client</code>). Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so all features work without <code>CROSSSLOT</code> errors. Tested with Redis 7 and Valkey 8 clusters. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+
+<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} cluster: {"{"} nodes: [{"{"} host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> {"}"}, {"{"} host: <span class="str">'10.0.0.2'</span>, port: <span class="num">6379</span> {"}"}] {"}"} {"}"})</code></pre>
+  </div>
 
   <h3>valkeyStore()</h3>
   <p>Valkey storage for distributed deployments. Thin wrapper over <code>RedisStore</code> — uses the same ioredis client and Lua scripts.</p>

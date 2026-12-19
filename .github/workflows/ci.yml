@@ -105,9 +105,15 @@ jobs:
       - name: Build Node.js packages
         run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
 
+      # A 3-master Redis Cluster in one container (docker-compose.yml, profile cluster).
+      # Service containers cannot run the cluster-create step, so it is started here.
+      - name: Start Redis Cluster
+        run: docker compose --profile cluster up -d --wait redis-cluster
+
       - name: Test Node.js packages
         run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
         env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
           VALKEY_URL: redis://localhost:6381
           DRAGONFLY_URL: redis://localhost:6382
@@ -233,10 +239,14 @@ jobs:
         working-directory: packages/hitlimit-bun
         run: bun run build
 
+      - name: Start Redis Cluster
+        run: docker compose --profile cluster up -d --wait redis-cluster
+
       - name: Test hitlimit-bun
         working-directory: packages/hitlimit-bun
         run: bun test
         env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
           VALKEY_URL: redis://localhost:6381
           DRAGONFLY_URL: redis://localhost:6382

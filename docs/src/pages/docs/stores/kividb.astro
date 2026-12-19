@@ -28,7 +28,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
       <code>-full</code> image, for example <code>kividb/kividb:v1.3.0-lua</code>.
     </li>
     <li>
-      <strong>A single node.</strong> Like the Redis store, this store does not support cluster mode.
+      <strong>A single node.</strong> The store is tested against a single KiviDB node; KiviDB cluster mode has not been tested.
     </li>
   </ul>
 
@@ -66,14 +66,14 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     </thead>
     <tbody>
       <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>KiviDB connection URL (uses the <code>redis://</code> scheme). KiviDB listens on port 6380 by default, so set this explicitly.</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
       <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>commandTimeout</code> and <code>connectTimeout</code> unless <code>redisOptions</code> sets them. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
-      <tr><td><code>client</code></td><td>Redis (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
+      <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
 
-  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>.</p>
+  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. The <code>cluster</code> option (see <a href="/docs/stores/redis#cluster">Redis Cluster</a>) is accepted but has not been tested with KiviDB. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:{"{"}&lt;key&gt;{"}"}:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
 
   <h2 id="migration-from-redis">Migration from Redis</h2>
 

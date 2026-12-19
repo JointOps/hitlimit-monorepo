@@ -256,7 +256,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Redis keys.</td>
+        <td>Prefix prepended to all Redis keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -266,9 +266,15 @@ const storeRows = bench.stores.map((s) => {
       </tr>
       <tr>
         <td><code>client</code></td>
-        <td><code>Redis</code></td>
+        <td><code>Redis | Cluster</code></td>
         <td>-</td>
-        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
+        <td>An existing ioredis client, single-node or cluster, to use instead of creating one. The store does not close a client it did not create.</td>
+      </tr>
+      <tr>
+        <td><code>cluster</code></td>
+        <td><code>{"{"} nodes: ClusterNode[]; options?: ClusterOptions {"}"}</code></td>
+        <td>-</td>
+        <td>Connect to a Redis Cluster instead of <code>url</code>. <code>redisOptions</code> and <code>timeout</code> apply to every node.</td>
       </tr>
     </tbody>
   </table>
@@ -295,6 +301,16 @@ const storeRows = bench.stores.map((s) => {
     keyPrefix: <span class="str">'rl:'</span>
   {"}"})
 {"}"})</code></pre>
+  </div>
+
+  <h3 id="redis-cluster">Redis Cluster</h3>
+
+  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. Tested with Redis 7 and Valkey 8 clusters. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+
+<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} cluster: {"{"} nodes: [{"{"} host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> {"}"}, {"{"} host: <span class="str">'10.0.0.2'</span>, port: <span class="num">6379</span> {"}"}] {"}"} {"}"})</code></pre>
   </div>
 
   <h2 id="valkey-store">valkeyStore()</h2>
@@ -904,7 +920,7 @@ const storeRows = bench.stores.map((s) => {
   <p>
     The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>, which every
     built-in store has: memory and <code>bun:sqlite</code> synchronously, Redis-family stores and Upstash in one Lua script
-    on the server's clock (a hash under <code>&lt;keyPrefix&gt;bucket:&lt;key&gt;</code> with a TTL), Postgres in
+    on the server's clock (a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code> with a TTL), Postgres in
     one upsert on a <code>&lt;tablePrefix&gt;_buckets</code> table (all three connection modes), MySQL in one
     upsert inside a short transaction, and MongoDB in one pipeline update on a <code>_buckets</code> collection.
     The new tables and collection are created by the store's usual setup, also next to existing 1.x tables.

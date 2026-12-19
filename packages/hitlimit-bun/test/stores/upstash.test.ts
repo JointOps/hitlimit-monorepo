@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server, type Socket, type AddressInfo } from 'node:net'
 import { ConfigError } from '@joint-ops/hitlimit-types'
-import { upstashStore, UPSTASH_SCRIPTS } from '../../src/stores/upstash'
-import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT } from '../../src/stores/redis'
+import { upstashStore, upstashKeyBase, UPSTASH_SCRIPTS } from '../../src/stores/upstash'
+import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT, redisKeyBase } from '../../src/stores/redis'
 import { describeTokenBucket } from './bucket.suite'
 import { describeCostAndPeek } from './cost-peek.suite'
 import { describeStore } from './store.suite'
@@ -53,6 +53,22 @@ describe('upstashStore: scripts', () => {
     }
   })
 
+  it('builds no key names inside Lua (every key comes in KEYS, so scripts are cluster-legal)', () => {
+    for (const script of Object.values(UPSTASH_SCRIPTS)) {
+      expect(script.lua).not.toContain('..')
+      const keyArgs = [...script.lua.matchAll(/redis\.call\('(?!TIME)\w+', ([^,)]+)/g)].map(m => m[1])
+      expect(keyArgs.length).toBeGreaterThan(0)
+      for (const arg of keyArgs) expect(arg).toMatch(/^(KEYS\[\d\]|key|hitKey|banKey|violationKey)$/)
+    }
+  })
+
+  it('uses the Redis store key layout', () => {
+    for (const key of ['a', '1.2.3.4', 'user:42', '', '{', '}', '{}', '{a}', 'a{b}c', '}x{', 'x~y', '\u00e9\u{1F600}']) {
+      expect(upstashKeyBase('hitlimit:', key)).toBe(redisKeyBase('hitlimit:', key))
+    }
+    expect(upstashKeyBase('hitlimit:', '1.2.3.4')).toBe('hitlimit:{1.2.3.4}')
+  })
+
   it('imports nothing but the types package (no ioredis, no Node built-ins)', () => {
     const source = readFileSync(new URL('../../src/stores/upstash.ts', import.meta.url), 'utf8')
     const imports = [...source.matchAll(/^import .* from '([^']+)'/gm)].map(m => m[1])
@@ -90,6 +106,12 @@ describe('upstashStore: configuration', () => {
   it('rejects a URL that does not parse or is not http(s)', () => {
     expect(() => upstashStore({ url: 'example.upstash.io', token: 'x' })).toThrow(ConfigError)
     expect(() => upstashStore({ url: 'ftp://example.upstash.io', token: 'x' })).toThrow(/https:\/\//)
+  })
+
+  it('rejects a keyPrefix with a brace', () => {
+    for (const keyPrefix of ['{app}:', 'app{', 'app}']) {
+      expect(() => upstashStore({ url: 'https://example.upstash.io', token: 'x', keyPrefix })).toThrow(/keyPrefix must be a string without \{ or \}/)
+    }
   })
 
   it('rejects an invalid timeout', () => {
@@ -149,6 +171,30 @@ describeStore(t, {
   create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: `hitlimit:up:${unique()}:` })
 })
 
+describe('upstashStore: key layout', () => {
+  it('stores hits, ban and violations under one hash tag, and keys with braces do not collide', async () => {
+    try { await reachable() } catch { return }
+    const prefix = `hitlimit:kl:${unique()}:`
+    const store = upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: prefix })
+    const call = async (args: unknown[]) => {
+      const response = await fetch(UPSTASH_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${UPSTASH_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(args)
+      })
+      return (await response.json() as { result: unknown }).result
+    }
+    await store.hitWithBan!('1.2.3.4', 60_000, 0, 1, 60_000)
+    expect(await call(['EXISTS', `${prefix}{1.2.3.4}:hits`, `${prefix}{1.2.3.4}:ban`, `${prefix}{1.2.3.4}:violations`])).toBe(3)
+    const keys = ['a', '{a}', 'a}', '{a', '', '{}', '}']
+    for (const [i, key] of keys.entries()) {
+      for (let n = 0; n <= i; n++) await store.hit(key, 60_000, 100)
+    }
+    for (const [i, key] of keys.entries()) expect((await store.peek!(key))!.count).toBe(i + 1)
+    for (const key of [...keys, '1.2.3.4']) await store.reset(key)
+  })
+})
+
 describe('upstashStore: script cache', () => {
   it('falls back to EVAL when the server has not cached the script (NOSCRIPT)', async () => {
     try { await reachable() } catch { return }
@@ -188,7 +234,7 @@ describeCostAndPeek(t, {
     name: 'UpstashStore',
     setup: reachable,
     create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: (prefix = `hitlimit:tb:${unique()}:`) }),
-    bucketExpiresAt: (_store, key) => expiresAt(`${prefix}bucket:${key}`),
+    bucketExpiresAt: (_store, key) => expiresAt(upstashKeyBase(prefix, key) + ':bucket'),
     expiresActively: true
   })
 }
