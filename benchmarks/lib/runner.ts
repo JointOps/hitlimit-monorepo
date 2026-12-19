@@ -41,7 +41,7 @@ const MAX_BATCH_SIZE = 1000
 // Stores that answer over a socket. One-at-a-time timing of these measures the
 // network round-trip; real servers issue the calls concurrently, so they are
 // also measured with this many calls in flight.
-const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'postgres', 'mongodb', 'mysql'])
+const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'kividb', 'postgres', 'mongodb', 'mysql'])
 const CONCURRENCY_LEVELS = [16, 64]
 
 function now(): number {

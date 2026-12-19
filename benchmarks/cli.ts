@@ -35,8 +35,8 @@ const VERSION = (() => {
 })()
 const VERSION_DIR = path.resolve(RESULTS_DIR, `v${VERSION}`)
 
-const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'mongodb', 'mysql'] as const
-const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'mongodb', 'mysql'] as const
+const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql'] as const
+const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql'] as const
 const LOCAL_STORES = ['memory', 'sqlite'] as const
 const NODE_FRAMEWORKS = ['store', 'express', 'fastify', 'hono', 'nestjs'] as const
 const BUN_FRAMEWORKS = ['store', 'bun-serve', 'elysia', 'hono'] as const
@@ -106,6 +106,9 @@ function cleanStore(store: string): void {
       execSafe('docker exec hitlimit-valkey valkey-cli FLUSHDB'); break
     case 'dragonfly':
       execSafe('docker exec hitlimit-dragonfly redis-cli FLUSHDB'); break
+    case 'kividb':
+      // The KiviDB image is distroless (no redis-cli inside), so flush through a client.
+      execSafe('pnpm --filter hitlimit-benchmarks clean:kividb'); break
     case 'mongodb':
       execSafe("docker exec hitlimit-mongodb mongosh hitlimit_test --eval 'db.dropDatabase()'"); break
     case 'mysql':
