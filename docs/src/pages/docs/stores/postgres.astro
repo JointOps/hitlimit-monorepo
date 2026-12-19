@@ -5,7 +5,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
 <DocsLayout
   title="Postgres Store - hitlimit | Distributed Rate Limiting with PostgreSQL"
-  description="PostgreSQL store for hitlimit distributed rate limiting. Named prepared statements for query plan caching, atomic upserts, and automatic cleanup. Scale rate limiting across multiple servers with your existing Postgres database."
+  description="PostgreSQL store for hitlimit distributed rate limiting. Atomic upserts, named prepared statements on Node.js, and automatic cleanup. Scale rate limiting across multiple servers with your existing Postgres database."
   keywords="postgres rate limit, postgresql rate limiter, distributed rate limiting, pg rate limit, sql rate limiter, multi-server rate limit, postgres api protection, hitlimit postgres store"
 >
   <h1>Postgres Store</h1>
@@ -25,7 +25,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { postgresStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/postgres&#39;</span>\n<span class="kw">import</span> { Pool } <span class="kw">from</span> <span class="str">&#39;pg&#39;</span>\n\n<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({ connectionString: <span class="str">&#39;postgres://localhost:5432/mydb&#39;</span> })\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">postgresStore</span>({ pool })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { postgresStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/postgres&#39;</span>\n\n<span class="cm">// Connection string — no extra dependencies</span>\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">postgresStore</span>({ url: <span class="str">&#39;postgres://localhost:5432/mydb&#39;</span> })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { postgresStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/postgres&#39;</span>\n\n<span class="cm">// Connection string — no extra dependencies</span>\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">postgresStore</span>({ url: <span class="str">&#39;postgres://localhost:5432/mydb&#39;</span> })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -35,10 +35,10 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td><strong>Bun only.</strong> Connection string. Store creates and owns a Bun SQL client.</td></tr>
+      <tr><td><code>url</code></td><td>string</td><td>-</td><td><strong>Bun only.</strong> Connection string. Store creates and owns a Bun SQL client. On Bun, exactly one of <code>url</code>, <code>client</code> or <code>pool</code> is required (the store throws otherwise).</td></tr>
       <tr><td><code>client</code></td><td>SQL</td><td>-</td><td><strong>Bun only.</strong> Caller-owned Bun <code>SQL</code> instance. Store does not close it.</td></tr>
       <tr><td><code>pool</code></td><td>Pool</td><td>-</td><td>A <code>pg.Pool</code> instance. Required for Node. <strong>Deprecated</strong> in Bun — use <code>url</code> or <code>client</code>.</td></tr>
-      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit table names</td></tr>
+      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit table names. Must be a valid SQL identifier (letters, digits, <code>_</code>; not starting with a digit). Bun throws on an invalid prefix; Node does not validate it.</td></tr>
       <tr><td><code>cleanupInterval</code></td><td>number</td><td>60000</td><td>Interval (ms) to clean expired entries</td></tr>
       <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic table creation on startup</td></tr>
     </tbody>
@@ -105,21 +105,25 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="prepared-statements">Named Prepared Statements</h2>
 
   <p>
-    The Postgres store uses <strong>named prepared statements</strong> for all hot-path queries.
+    On Node.js (and with the deprecated Bun <code>pool</code> option) the Postgres store uses
+    <strong>named prepared statements</strong> for all hot-path queries.
     PostgreSQL caches the query plan for named statements, avoiding repeated parsing and planning
-    overhead on every rate limit check.
+    overhead on every rate limit check. Bun's native <code>url</code>/<code>client</code> modes use
+    parameterised queries via <code>SQL.unsafe()</code> instead of named statements.
   </p>
 
   <p>This provides two key benefits:</p>
 
   <ul>
-    <li><strong>Lower latency</strong> — query plans are cached and reused across calls</li>
+    <li><strong>Lower latency</strong> — query plans are cached and reused across calls (named statements)</li>
     <li><strong>True atomicity</strong> — <code>ON CONFLICT ... DO UPDATE</code> upserts prevent race conditions</li>
   </ul>
 
   <p>
     For endpoints with ban detection enabled, the store handles increment, expiry,
-    violation tracking, and ban threshold checking through dedicated prepared statements.
+    violation tracking, and ban threshold checking through separate queries. Ban tracking is
+    several sequential queries (2–4 round trips), not one atomic operation; each counter upsert
+    is individually atomic.
   </p>
 
   <h2 id="characteristics">Characteristics</h2>

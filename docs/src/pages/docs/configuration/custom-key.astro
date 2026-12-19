@@ -17,7 +17,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-  <span class="cm">// key defaults to (req) => req.ip</span>
+  <span class="cm">// key defaults to req.ip (then the socket address, then 'unknown')</span>
 {"}"})</code></pre>
   </div>
 
@@ -40,7 +40,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   key: (req) => {"{"}
-    <span class="kw">const</span> apiKey = req.headers[<span class="str">'x-api-key'</span>];
+    <span class="kw">const</span> apiKey = req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span> | <span class="kw">undefined</span>;
     <span class="kw">return</span> apiKey || req.ip;
   {"}"}
 {"}"})</code></pre>
@@ -53,18 +53,18 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">50</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.user?.id<span class="str">{"}"}:${"{"}</span>req.method<span class="str">{"}"}:${"{"}</span>req.path<span class="str">{"}"}`</span>
+  key: (req) => <span class="str">`${"{"}</span>req.user?.id ?? req.ip<span class="str">{"}"}:${"{"}</span>req.method<span class="str">{"}"}:${"{"}</span>req.path<span class="str">{"}"}`</span>
 {"}"})</code></pre>
   </div>
 
   <h2 id="endpoint-specific">Endpoint-Specific Limits</h2>
-  <p>Apply different limits per endpoint by including the path in the key.</p>
+  <p>Give each endpoint its own counter by including the path in the key.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.ip<span class="str">{"}"}:${"{"}</span>req.baseUrl<span class="str">{"}"}`</span>
+  key: (req) => <span class="str">`${"{"}</span>req.ip<span class="str">{"}"}:${"{"}</span>req.baseUrl + req.path<span class="str">{"}"}`</span>
 {"}"})</code></pre>
   </div>
 

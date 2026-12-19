@@ -8,8 +8,8 @@ Before you begin, make sure you have the following installed:
 
 | Tool | Minimum Version | Installation |
 |------|-----------------|--------------|
-| **Node.js** | 18.0.0 | [nodejs.org](https://nodejs.org) or `nvm install 20` |
-| **pnpm** | 8.0.0 | `npm install -g pnpm` or `corepack enable` |
+| **Node.js** | 18.20.8 (20+ recommended) | [nodejs.org](https://nodejs.org) or `nvm install 20` |
+| **pnpm** | 9.0.0 | `npm install -g pnpm` or `corepack enable` |
 | **Bun** | 1.0.0 | [bun.sh](https://bun.sh) or `curl -fsSL https://bun.sh/install \| bash` |
 
 ## Getting Started
@@ -31,9 +31,8 @@ The setup script will:
 - Verify all prerequisites are installed
 - Provide helpful error messages if anything is missing
 - Install Node.js dependencies (pnpm)
-- Install Bun dependencies (bun)
-- Build all packages
-- Run tests to verify everything works
+- Build the Node.js packages, then install Bun dependencies (bun) and build hitlimit-bun
+- Run the Node and Bun test suites (failures are reported but do not abort setup)
 
 ### 3. Start developing!
 
@@ -88,9 +87,9 @@ pnpm docs:preview      # Preview production build
 ### Benchmarks
 
 ```bash
-pnpm benchmark         # Run Node.js benchmarks (memory/sqlite)
-pnpm benchmark:memory  # Memory store only
-pnpm benchmark:all     # Run ALL benchmarks (requires Docker for Redis/Postgres)
+pnpm benchmark:cli quick                         # Memory + SQLite benchmarks (no Docker)
+pnpm --filter hitlimit-benchmarks bench:all:memory  # Memory store only, all frameworks
+pnpm benchmark:all                               # Run ALL benchmarks (requires Docker)
 ```
 
 ## Hybrid Package Manager Architecture
@@ -189,9 +188,9 @@ packages/hitlimit-bun/test/
 
 ### Notes on store tests
 
-- **Memory, SQLite, MongoDB, MySQL, Postgres** tests run with mocks locally — no services needed
-- **Redis, Valkey, DragonflyDB** tests attempt a real connection; they'll log ioredis errors locally if the service isn't running, but tests still pass (they mock the connection failure)
-- **CI** runs all store tests with real services via Docker (Redis, Postgres, Valkey, DragonflyDB, MongoDB, MySQL)
+- **Memory and SQLite** tests need no services
+- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey and DragonflyDB** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
+- **CI** provides Redis, Postgres (Node job only), MongoDB and MySQL. Valkey and DragonflyDB are not exercised in CI
 
 ## Benchmarks
 
@@ -200,8 +199,8 @@ Benchmarks live in the `benchmarks/` directory, organized by runtime and framewo
 ### Quick benchmarks (no Docker needed)
 
 ```bash
-pnpm benchmark             # Node.js memory/sqlite benchmarks
-pnpm benchmark:memory      # Memory store only
+pnpm benchmark:cli quick                            # Memory + SQLite (no Docker)
+pnpm --filter hitlimit-benchmarks bench:all:memory  # Memory store only
 ```
 
 ### Full benchmarks (requires Docker)

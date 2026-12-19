@@ -186,7 +186,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Ban system — automatically ban repeat offenders after threshold violations
-- Group rate limits — share limits across multiple clients via groupId
+- Group rate limits — namespace each client's counter by groupId (to share one quota across a group, also use a key that is the same for every member)
 
 ## [1.0.0] - 2026-01-29
 

@@ -48,10 +48,12 @@ await app.register(hitlimit, { limit: 100, window: '1m' })
 ### NestJS
 
 ```typescript
-import { HitLimitModule } from '@joint-ops/hitlimit/nest'
+import { APP_GUARD } from '@nestjs/core'
+import { HitLimitModule, HitLimitGuard } from '@joint-ops/hitlimit/nest'
 
 @Module({
-  imports: [HitLimitModule.register({ limit: 100, window: '1m' })]
+  imports: [HitLimitModule.register({ limit: 100, window: '1m' })],
+  providers: [{ provide: APP_GUARD, useClass: HitLimitGuard }]
 })
 export class AppModule {}
 ```
@@ -83,7 +85,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 
 - **4M+ ops/sec** on Node.js, **5.5M+ on Bun** — memory store, 10K unique IPs
 - **8 stores built in** — Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL
-- **Zero dependencies** for core module
+- **No third-party runtime dependencies** — one internal package (`@joint-ops/hitlimit-types`); store drivers are optional peer dependencies
 - **Tiered limits** — Free, Pro, Enterprise in one config
 - **Auto-ban** — Block repeat offenders without custom code
 - **Every framework** — Express, Fastify, Hono, NestJS, Bun.serve, Elysia
@@ -91,7 +93,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 
 ## 8 Storage Backends
 
-Pick the right backend for your deployment. All built in, no extra packages.
+Pick the right backend for your deployment. All 8 stores ship in the package. Install the matching driver (`better-sqlite3`, `ioredis`, `pg`, `mongodb` or `mysql2`) as needed.
 
 ```
             Single Server                          Multi-Server
@@ -143,7 +145,8 @@ hitlimit({
     retryAfter: true  // Retry-After
   },
 
-  // Store error handling (per-request)
+  // Store error handling (per-request). Called when an async store (Redis, Postgres, ...) throws;
+  // sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
   onStoreError: (err, req) => {
     if (req.path.startsWith('/admin')) return 'deny'
     return 'allow'
@@ -183,23 +186,23 @@ npx tsx scripts/setup.ts
 ```
 
 The setup script will:
-- Check that you have Node.js (18+), pnpm, and Bun installed
+- Check that you have Node.js, pnpm, and Bun installed
 - Provide helpful installation instructions if anything is missing
 - Install all dependencies for both Node.js and Bun packages
-- Build all packages
-- Run tests to verify everything works
+- Build the three library packages (`@joint-ops/hitlimit-types`, `@joint-ops/hitlimit`, `@joint-ops/hitlimit-bun`)
+- Run the Node and Bun test suites (failures are reported but do not abort setup)
 
 **Requirements:**
-- [Node.js](https://nodejs.org) 18+
-- [pnpm](https://pnpm.io) 8+
+- [Node.js](https://nodejs.org) 18.20.8+ (20+ recommended)
+- [pnpm](https://pnpm.io) 9+ (or `corepack enable`)
 - [Bun](https://bun.sh) 1.0+
 
 **Quick Commands:**
 ```bash
-pnpm test          # Run all tests
-pnpm build         # Build all packages
-pnpm benchmark     # Run benchmarks
-pnpm docs:dev      # Start docs dev server
+pnpm test                  # Run all tests
+pnpm build                 # Build all packages
+pnpm benchmark:cli quick   # Run memory + SQLite benchmarks (no Docker)
+pnpm docs:dev              # Start docs dev server
 ```
 
 ## License

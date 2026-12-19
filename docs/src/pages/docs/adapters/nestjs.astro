@@ -25,12 +25,13 @@ import Tabs from '../../../components/Tabs.astro';
 
   <h2 id="module-setup">Module Setup</h2>
 
-  <p>Import the HitLimitModule in your app module:</p>
+  <p>Import the HitLimitModule in your app module and register <code>HitLimitGuard</code> as a global guard:</p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.module.ts</span></div>
     <pre><code><span class="kw">import</span> {"{"} Module {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} HitLimitModule {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+<span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 @<span class="fn">Module</span>({"{"}
   imports: [
@@ -38,10 +39,15 @@ import Tabs from '../../../components/Tabs.astro';
       limit: <span class="num">100</span>,
       window: <span class="str">'1m'</span>
     {"}"})
+  ],
+  providers: [
+    {"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}
   ]
 {"}"})
 <span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
   </div>
+
+  <p><strong>Note:</strong> importing <code>HitLimitModule</code> on its own limits nothing. It only provides the options and the guard, and requests are limited only where <code>HitLimitGuard</code> runs. The <code>@HitLimit</code> decorator also only takes effect when the guard runs.</p>
 
   <h2 id="async-config">Async Configuration</h2>
 
@@ -61,20 +67,19 @@ import Tabs from '../../../components/Tabs.astro';
 
   <h2 id="guard">Using the Guard</h2>
 
-  <p>Apply rate limiting globally or per controller:</p>
+  <p>Register the guard through the <code>APP_GUARD</code> provider, as in <a href="#module-setup">Module Setup</a>, so Nest injects the module options. Do not call <code>new HitLimitGuard()</code> yourself: the guard needs the injected <code>HITLIMIT_OPTIONS</code> and throws without them.</p>
 
   <div class="code-block">
-    <div class="code-header"><span class="code-label">main.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <div class="code-header"><span class="code-label">app.module.ts</span></div>
+    <pre><code><span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
-<span class="kw">async function</span> <span class="fn">bootstrap</span>() {"{"}
-  <span class="kw">const</span> app = <span class="kw">await</span> NestFactory.<span class="fn">create</span>(AppModule)
-
+@<span class="fn">Module</span>({"{"}
+  imports: [HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})],
   <span class="cm">// Apply globally</span>
-  app.<span class="fn">useGlobalGuards</span>(<span class="kw">new</span> <span class="fn">HitLimitGuard</span>())
-
-  <span class="kw">await</span> app.<span class="fn">listen</span>(<span class="num">3000</span>)
-{"}"}</code></pre>
+  providers: [{"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}]
+{"}"})
+<span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
   </div>
 
   <h2 id="decorator">Using the Decorator</h2>
@@ -96,12 +101,19 @@ import Tabs from '../../../components/Tabs.astro';
   {"}"}
 
   @<span class="fn">Post</span>(<span class="str">'login'</span>)
-  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
+  @<span class="fn">HitLimit</span>({"{"}
+    limit: <span class="num">5</span>,
+    window: <span class="str">'15m'</span>,
+    <span class="cm">// Own, namespaced key: this route gets a separate counter</span>
+    key: (req) => <span class="str">`login:${"{"}req.ip{"}"}`</span>
+  {"}"})
   <span class="fn">login</span>() {"{"}
     <span class="kw">return</span> <span class="kw">this</span>.authService.<span class="fn">login</span>()
   {"}"}
 {"}"}</code></pre>
   </div>
+
+  <p><strong>Routes share one counter per client.</strong> Route options reuse the module's store, and the default key is the client IP. So the global limit, every undecorated route and every <code>@HitLimit</code> route without its own <code>key</code> increment the same counter. Each route only applies its own <code>limit</code> to that shared count. In the example above without the <code>key</code>, five <code>GET /users</code> calls would already make <code>POST /users/login</code> return 429. To separate a route, give it its own namespaced <code>key</code> (or its own <code>store</code>) in <code>@HitLimit</code>, as shown on <code>login</code>.</p>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
 
@@ -114,6 +126,8 @@ import Tabs from '../../../components/Tabs.astro';
   key: (req) => req.user?.id || req.ip
 {"}"})</code></pre>
   </div>
+
+  <p><strong>Known limitation:</strong> with the default memory store (or another synchronous store such as SQLite), a module-level <code>key</code> is currently ignored, and the guard keys on <code>req.ip</code> (falling back to the socket address). A custom key is honoured only when an async store (e.g. Redis), <code>skip</code>, <code>tiers</code>/<code>tier</code>, <code>ban</code> or <code>group</code> is configured. Otherwise a route must set its own <code>key</code> via <code>@HitLimit</code>, and the route-level <code>key</code> is then used for that route.</p>
 
   <h2 id="with-stores">Using with Stores</h2>
 

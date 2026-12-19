@@ -12,7 +12,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="headers-config">HeadersConfig</h2>
 
-  <p>The <code>headers</code> option accepts a <code>HeadersConfig</code> object with three boolean fields:</p>
+  <p>The <code>headers</code> option accepts a <code>HeadersConfig</code> object with three boolean fields. All three default to <code>true</code>; any field you leave out keeps its default.</p>
 
   <table class="headers-table">
     <thead>
@@ -20,20 +20,20 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     </thead>
     <tbody>
       <tr><td><code>standard</code></td><td>boolean</td><td>true</td><td><code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code></td></tr>
-      <tr><td><code>legacy</code></td><td>boolean</td><td>false</td><td><code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code></td></tr>
-      <tr><td><code>retryAfter</code></td><td>boolean</td><td>false</td><td><code>Retry-After</code> (only on 429 responses)</td></tr>
+      <tr><td><code>legacy</code></td><td>boolean</td><td>true</td><td><code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code></td></tr>
+      <tr><td><code>retryAfter</code></td><td>boolean</td><td>true</td><td><code>Retry-After</code> (only on 429 responses)</td></tr>
     </tbody>
   </table>
 
   <h2 id="standard-headers">Standard Headers (IETF)</h2>
 
-  <p>Enable standard headers using the IETF <code>RateLimit-*</code> naming (no <code>X-</code> prefix):</p>
+  <p>Send only the standard headers using the IETF <code>RateLimit-*</code> naming (no <code>X-</code> prefix):</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="kw">true</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})
 
 <span class="cm">// Each response includes:</span>
@@ -44,13 +44,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="legacy-headers">Legacy Headers</h2>
 
-  <p>Enable legacy <code>X-RateLimit-*</code> headers for compatibility with older clients:</p>
+  <p>Send only the legacy <code>X-RateLimit-*</code> headers for compatibility with older clients:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} legacy: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">true</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})
 
 <span class="cm">// Each response includes:</span>
@@ -61,22 +61,22 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="retry-after">Retry-After Header</h2>
 
-  <p>Enable <code>Retry-After</code> to tell rate-limited clients how many seconds to wait. Only sent on 429 responses:</p>
+  <p><code>Retry-After</code> tells rate-limited clients how many seconds to wait. It is on by default and only sent on 429 responses. To send only <code>Retry-After</code>:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} retryAfter: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">true</span> {"}"}
 {"}"})
 
 <span class="cm">// On 429 responses only:</span>
-<span class="cm">// Retry-After: 42  (seconds until window resets)</span></code></pre>
+<span class="cm">// Retry-After: 42  (seconds until window resets, or until the ban expires when banned)</span></code></pre>
   </div>
 
   <h2 id="combined">Combining Headers</h2>
 
-  <p>Enable any combination of the three fields:</p>
+  <p>Set any combination of the three fields. This example is the same as the default:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
@@ -92,13 +92,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="disable-headers">Disable All Headers</h2>
 
-  <p>Omit the <code>headers</code> option entirely — no rate limit headers are sent by default unless you enable them:</p>
+  <p>All headers are on by default. Set every field to <code>false</code> to send no rate limit headers:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>
-  <span class="cm">// headers omitted — no rate limit headers sent</span>
+  window: <span class="str">'1m'</span>,
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})</code></pre>
   </div>
 
@@ -112,9 +112,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     </thead>
     <tbody>
       <tr><td><code>X-RateLimit-Ban</code></td><td><code>true</code></td></tr>
-      <tr><td><code>X-RateLimit-Ban-Expires</code></td><td>Unix timestamp when the ban expires</td></tr>
+      <tr><td><code>X-RateLimit-Ban-Expires</code></td><td>Unix timestamp (seconds) when the ban expires</td></tr>
     </tbody>
   </table>
+
+  <p>On requests rejected because of an active ban, <code>Retry-After</code> reports the seconds until the ban expires instead of the window reset. Stores without <code>hitWithBan</code> (Memory, SQLite) report a full ban duration counted from the current request rather than the true remaining time, in both <code>X-RateLimit-Ban-Expires</code> and <code>Retry-After</code>. Stores with <code>hitWithBan</code> (Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL) report the actual expiry.</p>
 </DocsLayout>
 
 <style>

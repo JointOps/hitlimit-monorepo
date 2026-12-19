@@ -14,7 +14,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h2 id="unit-testing">Unit Testing the Limiter</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} describe, it, expect, beforeEach {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
+    <pre><code><span class="kw">import</span> {"{"} describe, it, expect, beforeEach, afterEach, vi {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
 <span class="kw">import</span> {"{"} hitlimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="fn">describe</span>(<span class="str">'Rate Limiter'</span>, () => {"{"}
@@ -30,9 +30,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     {"}"})
   {"}"})
 
+  <span class="fn">afterEach</span>(() => {"{"}
+    store.<span class="fn">shutdown</span>?.()  <span class="cm">// stops the 10s sweep timer</span>
+  {"}"})
+
   <span class="fn">it</span>(<span class="str">'allows requests under limit'</span>, <span class="kw">async</span> () => {"{"}
     <span class="kw">const</span> req = {"{"} ip: <span class="str">'127.0.0.1'</span> {"}"}
-    <span class="kw">const</span> res = {"{"} set: vi.<span class="fn">fn</span>() {"}"}
+    <span class="kw">const</span> res = {"{"} setHeader: vi.<span class="fn">fn</span>() {"}"}  <span class="cm">// the Express adapter calls res.setHeader</span>
     <span class="kw">const</span> next = vi.<span class="fn">fn</span>()
 
     <span class="kw">await</span> <span class="fn">limiter</span>(req, res, next)
@@ -43,7 +47,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">it</span>(<span class="str">'blocks requests over limit'</span>, <span class="kw">async</span> () => {"{"}
     <span class="kw">const</span> req = {"{"} ip: <span class="str">'127.0.0.1'</span> {"}"}
     <span class="kw">const</span> res = {"{"}
-      set: vi.<span class="fn">fn</span>(),
+      setHeader: vi.<span class="fn">fn</span>(),
       status: vi.<span class="fn">fn</span>().<span class="fn">mockReturnThis</span>(),
       json: vi.<span class="fn">fn</span>()
     {"}"}
@@ -98,18 +102,20 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} vi {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
 
+<span class="cm">// A store needs hit(key, windowMs, limit) → {"{"} count, resetAt {"}"} and reset(key)</span>
 <span class="kw">const</span> mockStore = {"{"}
-  get: vi.<span class="fn">fn</span>(),
-  increment: vi.<span class="fn">fn</span>(),
-  reset: vi.<span class="fn">fn</span>(),
-  close: vi.<span class="fn">fn</span>()
+  hit: vi.<span class="fn">fn</span>(),
+  reset: vi.<span class="fn">fn</span>()
 {"}"}
 
-<span class="cm">// Simulate rate limited state</span>
-mockStore.increment.<span class="fn">mockResolvedValue</span>({"{"}
+<span class="cm">// Simulate rate limited state (count above limit = blocked)</span>
+mockStore.hit.<span class="fn">mockResolvedValue</span>({"{"}
   count: <span class="num">101</span>,
-  resetTime: Date.<span class="fn">now</span>() + <span class="num">60000</span>
+  resetAt: Date.<span class="fn">now</span>() + <span class="num">60000</span>
 {"}"})
+
+<span class="cm">// Simulate a store outage (handled by onStoreError, which defaults to 'allow')</span>
+<span class="cm">// mockStore.hit.mockRejectedValue(new Error('store down'))</span>
 
 <span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
@@ -122,20 +128,21 @@ mockStore.increment.<span class="fn">mockResolvedValue</span>({"{"}
 
   <div class="code-block">
     <pre><code><span class="cm">// test/helpers/ratelimit.ts</span>
-<span class="kw">import</span> {"{"} memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> {"{"} memoryStore, <span class="kw">type</span> HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
+<span class="cm">// memoryStore() takes no options; call store.shutdown() after each test</span>
 <span class="kw">export function</span> <span class="fn">createTestStore</span>() {"{"}
-  <span class="kw">return</span> <span class="fn">memoryStore</span>({"{"} cleanupInterval: <span class="num">0</span> {"}"})
+  <span class="kw">return</span> <span class="fn">memoryStore</span>()
 {"}"}
 
 <span class="kw">export async function</span> <span class="fn">exhaustLimit</span>(
-  store: Store,
+  store: HitLimitStore,
   key: <span class="kw">string</span>,
   limit: <span class="kw">number</span>,
   windowMs: <span class="kw">number</span>
 ) {"{"}
   <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; limit; i++) {"{"}
-    <span class="kw">await</span> store.<span class="fn">increment</span>(key, windowMs)
+    <span class="kw">await</span> store.<span class="fn">hit</span>(key, windowMs, limit)
   {"}"}
 {"}"}
 
@@ -179,8 +186,8 @@ mockStore.increment.<span class="fn">mockResolvedValue</span>({"{"}
     <span class="kw">await</span> page.<span class="fn">goto</span>(<span class="str">'/api/test'</span>)
   {"}"}
 
-  <span class="cm">// Verify error message is displayed</span>
-  <span class="kw">await</span> <span class="fn">expect</span>(page.<span class="fn">locator</span>(<span class="str">'text=Too many requests'</span>))
+  <span class="cm">// The default 429 body is JSON with this message (unless you set `response`)</span>
+  <span class="kw">await</span> <span class="fn">expect</span>(page.<span class="fn">locator</span>(<span class="str">'text=Whoa there! Rate limit exceeded.'</span>))
     .<span class="fn">toBeVisible</span>()
 {"}"})</code></pre>
   </div>

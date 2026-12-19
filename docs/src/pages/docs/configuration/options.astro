@@ -22,7 +22,7 @@ import { bench, formatOps } from '../../../data/benchmarks';
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Maximum requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window (e.g., '1m', '1h', '1d')</td></tr>
-      <tr><td><code>key</code></td><td>function</td><td>req.ip</td><td>Function to extract rate limit key</td></tr>
+      <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Function to extract rate limit key</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
     </tbody>
   </table>
@@ -35,10 +35,10 @@ import { bench, formatOps } from '../../../data/benchmarks';
     </thead>
     <tbody>
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td>-</td><td>Rate limit response headers configuration</td></tr>
-      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td>-</td><td>Custom response body</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; void</td><td>-</td><td>Handler when the store throws</td></tr>
-      <tr><td><code>logger</code></td><td>{"{"} warn(msg): void {"}"}</td><td>-</td><td>Logger for internal events</td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
+      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store, or the <code>key</code>/<code>tier</code>/<code>group</code> function, throws. Return <code>'deny'</code> to respond 429</td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
     </tbody>
   </table>
 
@@ -51,7 +51,7 @@ import { bench, formatOps } from '../../../data/benchmarks';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>ban.threshold</code></td><td>number</td><td>-</td><td>Number of rate limit violations before triggering a ban</td></tr>
+      <tr><td><code>ban.threshold</code></td><td>number</td><td>-</td><td>Number of rejected (over-limit) requests, counted within the ban duration, before the client is banned. Each 429 counts as one violation</td></tr>
       <tr><td><code>ban.duration</code></td><td>string | number</td><td>-</td><td>How long the ban lasts (e.g., '1h', '30m', or milliseconds)</td></tr>
     </tbody>
   </table>
@@ -61,42 +61,45 @@ import { bench, formatOps } from '../../../data/benchmarks';
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   ban: {"{"}
-    threshold: <span class="num">5</span>,   <span class="cmt">// Ban after 5 violations</span>
+    threshold: <span class="num">5</span>,   <span class="cmt">// Ban after 5 rejected requests within 1 hour</span>
     duration: <span class="str">'1h'</span>    <span class="cmt">// Ban lasts 1 hour</span>
   {"}"}
 {"}"})</code></pre>
   </div>
 
-  <p>When a client is banned, the response includes <code>X-RateLimit-Ban: true</code> and <code>X-RateLimit-Ban-Expires</code> headers, plus <code>banned: true</code> in the response body.</p>
+  <p>With <code>limit: 10</code> and <code>threshold: 5</code>, a client that sends 15 requests within one minute is banned for 1 hour.</p>
+
+  <p>When a client is banned, the response includes <code>X-RateLimit-Ban: true</code> and <code>X-RateLimit-Ban-Expires</code> headers. If <code>response</code> is an object, the body also gets <code>banned: true</code> and <code>banExpiresAt</code>, and its <code>message</code> is replaced with "You have been temporarily banned due to repeated rate limit violations". If <code>response</code> is a function, the body is whatever the function returns.</p>
 
   <h2 id="group-options">Group Options</h2>
 
-  <p>Group multiple clients under a shared rate limit key prefix. Useful for per-API-key limits, per-tenant throttling, or per-organization quotas.</p>
+  <p>Namespaces the rate limit key as <code>group:&lt;id&gt;:&lt;key&gt;</code>. The <code>key</code> still defaults to the client IP, so <code>group</code> alone does not make clients share a counter: each IP keeps its own bucket inside the group. To share one limit across all clients in a group (e.g. per API key, per tenant), also set <code>key</code> to a constant.</p>
 
   <table class="options-table">
     <thead>
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>group</code></td><td>string | function</td><td>undefined</td><td>Static group name or function returning a group ID per request</td></tr>
+      <tr><td><code>group</code></td><td>string | function</td><td>undefined</td><td>Static group name or function returning a group ID (or a Promise of one) per request</td></tr>
     </tbody>
   </table>
 
   <div class="code-block">
-    <pre><code><span class="cmt">// Static group — all keys prefixed with "api:"</span>
+    <pre><code><span class="cmt">// Static group — all keys prefixed with "group:api:" (still one bucket per IP)</span>
 <span class="fn">hitlimit</span>({"{"} group: <span class="str">'api'</span>, limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
 
-<span class="cmt">// Dynamic group — per API key</span>
+<span class="cmt">// Dynamic group — one shared limit per API key</span>
 <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
-  group: (req) => req.headers[<span class="str">'x-api-key'</span>] || <span class="str">'anonymous'</span>
+  group: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || <span class="str">'anonymous'</span>,
+  key: () => <span class="str">'shared'</span>  <span class="cmt">// constant key: all clients in the group share one counter</span>
 {"}"})</code></pre>
   </div>
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit supports four storage backends. Memory is the default and fastest option:</p>
+  <p>hitlimit supports eight storage backends. Memory is the default and fastest option:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">
@@ -136,22 +139,25 @@ import { bench, formatOps } from '../../../data/benchmarks';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cmt">// Memory (default) — no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cmt">// SQLite — persistent storage</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cmt">// Redis — distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})'
-    bun='<span class="kw">import</span> { hitlimit, sqliteStore, redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cmt">// Memory (default) — no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cmt">// SQLite — persistent storage via bun:sqlite</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cmt">// Redis — distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> handler = (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;ok&#39;</span>)\n\n<span class="cmt">// Memory (default) — no config needed</span>\nBun.<span class="fn">serve</span>({ fetch: <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> }, handler) })\n\n<span class="cmt">// SQLite — persistent storage via bun:sqlite</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>,\n    store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n  }, handler)\n})\n\n<span class="cmt">// Redis — distributed</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>,\n    store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n  }, handler)\n})'
   />
 
   <h2 id="example">Full Example</h2>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/sqlite'</span>
+
+<span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.headers[<span class="str">'x-api-key'</span>] || req.ip,
+  key: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || req.ip || <span class="str">'unknown'</span>,
   store: <span class="fn">sqliteStore</span>({"{"} path: <span class="str">'./limits.db'</span> {"}"}),
   skip: (req) => req.path === <span class="str">'/health'</span>,
   headers: {"{"} standard: <span class="kw">true</span>, retryAfter: <span class="kw">true</span> {"}"},
   response: (info) => ({"{"} error: <span class="str">'Too many requests'</span>, retryAfter: info.resetIn {"}"}),
   ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"},
-  group: (req) => req.headers[<span class="str">'x-api-key'</span>] || <span class="str">'default'</span>
+  group: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || <span class="str">'default'</span>
 {"}"})</code></pre>
   </div>
 </DocsLayout>

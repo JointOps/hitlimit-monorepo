@@ -18,7 +18,7 @@ Bun.serve({
 })
 ```
 
-100 req/min per IP. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers.
+100 req/min per client IP on Bun.serve. Done. Works with **Bun.serve**, **Elysia**, and **Hono** — no adapter packages, no wrappers. On Elysia, pass a `key` function (the default key is shared by every client); on Hono, the default key is read from `X-Forwarded-For`/`X-Real-IP`.
 
 **[Full Docs](https://hitlimit.jointops.dev/docs/bun)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
@@ -87,7 +87,7 @@ One line to swap. Your rate limiting logic stays exactly the same.
 
 > Redis, Valkey, DragonflyDB, Postgres, and MySQL are network-bound. Full numbers at [hitlimit.jointops.dev/docs/benchmarks](https://hitlimit.jointops.dev/docs/benchmarks).
 
-### Memory — default, zero config, zero dependencies
+### Memory — default, zero config, no driver needed
 
 ```typescript
 Bun.serve({ fetch: hitlimit({}, handler) })
@@ -222,15 +222,18 @@ hitlimit({
 
 When a client is banned: response includes `X-RateLimit-Ban: true` and `X-RateLimit-Ban-Expires`, body includes `banned: true`.
 
-### Group limits — shared quotas across clients
+### Group limits — namespace a client's counter by group
 
 ```typescript
+// Each client's counter is namespaced by team (key becomes group:<teamId>:<client key>)
 hitlimit({
   limit: 10000,
   window: '1h',
   group: (req) => new URL(req.url).searchParams.get('teamId') || 'default'
 }, handler)
 ```
+
+To make a whole team share one quota, also set a key that returns the same value for every member, e.g. `key: () => 'team'`.
 
 ### Custom rate limit key
 
@@ -277,19 +280,13 @@ hitlimit({
 
 ```typescript
 hitlimit({
+  // Called when an async store (Redis, Postgres, ...) throws.
+  // Sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
   onStoreError: (err, req) => {
     if (new URL(req.url).pathname.startsWith('/admin')) return 'deny'
     return 'allow'
   }
 }, handler)
-```
-
-### Built-in logger
-
-```typescript
-import { consoleLogger } from '@joint-ops/hitlimit-bun/loggers/console'
-
-hitlimit({ logger: consoleLogger() }, handler)
 ```
 
 ---
@@ -342,7 +339,7 @@ await limiter.reset('some-key')
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: IP)
+  key: (req) => req.headers.get('x-api-key') || 'anon',  // what to rate limit by (default: client IP on Bun.serve; Hono reads X-Forwarded-For/X-Real-IP; Elysia has no IP default)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.headers.get('x-tier') || 'free',
@@ -359,9 +356,7 @@ hitlimit({
 
   store: redisStore({ url: 'redis://localhost:6379' }),
 
-  onStoreError: (err, req) => 'allow',
-
-  logger: consoleLogger()
+  onStoreError: (err, req) => 'allow'
 }, handler)
 ```
 

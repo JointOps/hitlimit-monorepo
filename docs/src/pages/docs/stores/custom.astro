@@ -4,7 +4,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 <DocsLayout
   title="Custom Rate Limit Stores - hitlimit | Build Your Own Storage Backend"
-  description="Create custom rate limit stores for MongoDB, PostgreSQL, DynamoDB, or any database. Simple Store interface with increment and reset methods. Full TypeScript support."
+  description="Create custom rate limit stores for MongoDB, PostgreSQL, DynamoDB, or any database. Simple Store interface with hit and reset methods. Full TypeScript support."
   keywords="custom rate limit store, mongodb rate limiter, postgresql rate limit, dynamodb rate limiting, custom storage backend, rate limit interface, database rate limiter, build rate limit store"
 >
   <h1>Custom Stores</h1>
@@ -18,6 +18,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  isSync?: <span class="str">boolean</span>
+
+  <span class="cm">// Optional — needed for the `ban` option</span>
+  <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
+  <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
+  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt;
 {"}"}
 
 <span class="kw">interface</span> StoreResult {"{"}
@@ -25,6 +32,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   resetAt: <span class="str">number</span>
 {"}"}</code></pre>
   </div>
+
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with your store. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
 
   <h2 id="basic-example">Basic Example</h2>
 
@@ -110,8 +119,8 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
       `</span>, [key, resetAt, now])
 
       <span class="kw">return</span> {"{"}
-        count: result.rows[<span class="num">0</span>].count,
-        resetAt: result.rows[<span class="num">0</span>].reset_at
+        count: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].count),
+        resetAt: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].reset_at)  <span class="cm">// pg returns BIGINT as a string</span>
       {"}"}
     {"}"},
 

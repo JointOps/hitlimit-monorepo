@@ -132,7 +132,7 @@ echo -e "${GREEN}============================================================${N
 echo ""
 echo "Next steps:"
 echo "  Run tests:       pnpm test"
-echo "  Run benchmarks:  pnpm benchmark"
+echo "  Run benchmarks:  pnpm benchmark:cli quick"
 echo "  Start docs:      pnpm docs:dev"
 echo "  Start Redis:     pnpm docker:up"
 echo ""

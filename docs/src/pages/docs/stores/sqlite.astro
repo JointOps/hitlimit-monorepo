@@ -11,7 +11,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 >
   <h1>SQLite Store</h1>
 
-  <p>The SQLite store provides persistent rate limit storage using a local SQLite database. Perfect for single-server deployments that need data to survive restarts.</p>
+  <p>The SQLite store provides persistent rate limit storage using a local SQLite database file. Perfect for single-server deployments that need data to survive restarts. Persistence requires a file <code>path</code> — the default <code>':memory:'</code> database is lost on restart.</p>
 
   <h2 id="installation">Installation</h2>
 
@@ -36,7 +36,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -47,7 +47,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
         <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>path</code></td><td>string</td><td>':memory:'</td><td>Path to SQLite database file</td></tr>
+        <tr><td><code>path</code></td><td>string</td><td>':memory:'</td><td>Path to SQLite database file. The default <code>':memory:'</code> is not persistent.</td></tr>
       </tbody>
     </table>
   </div>
@@ -73,7 +73,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
   <div data-runtime-content="node">
     <ul>
       <li><strong>Speed:</strong> Fast — local file I/O with WAL mode (~{formatOps(bench.node.sqlite.multi10k.opsPerSec)} ops/sec)</li>
-      <li><strong>Persistence:</strong> Data survives restarts</li>
+      <li><strong>Persistence:</strong> Data survives restarts when <code>path</code> points to a file</li>
       <li><strong>Scalability:</strong> Single server only</li>
       <li><strong>Dependencies:</strong> Requires <code>better-sqlite3</code></li>
     </ul>
@@ -93,7 +93,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
   <ul>
     <li>Single-server production deployments</li>
     <li>When rate limits must persist across restarts</li>
-    <li>Edge or embedded environments where Redis is not available</li>
+    <li>Embedded or single-host environments where Redis is not available</li>
     <li>Serverless functions with persistent storage</li>
   </ul>
 

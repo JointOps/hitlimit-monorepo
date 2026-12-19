@@ -57,7 +57,7 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
 <span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">5</span>,
   window: <span class="str">'15m'</span>,
-  message: <span class="str">'Too many login attempts'</span>
+  response: {"{"} hitlimit: <span class="kw">true</span>, message: <span class="str">'Too many login attempts'</span> {"}"}
 {"}"})
 
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, apiLimiter)
@@ -111,7 +111,7 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>

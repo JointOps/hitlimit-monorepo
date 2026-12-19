@@ -66,7 +66,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
           </div>
         </div>
         <p class="text-sm text-[var(--color-text-secondary)] mb-4">
-          Bun.serve, Elysia, and Hono on Bun. {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec with native bun:sqlite.
+          Bun.serve, Elysia, and Hono on Bun. {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec (memory store). Native bun:sqlite store included.
         </p>
         <div class="flex items-center gap-2 px-3 py-2 rounded-lg bg-[var(--color-bg-elevated)] font-mono text-xs text-[var(--color-text-muted)] mb-4">
           <span>$</span> bun add @joint-ops/hitlimit-bun
@@ -81,14 +81,14 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
     </div>
 
     <p class="text-sm text-[var(--color-text-muted)] text-center mb-12">
-      Not sure? Both use the same API and config. Start with your runtime and switch anytime.
+      Not sure? Both share the same options; the entry points differ per runtime. Start with your runtime and switch anytime.
     </p>
 
     <!-- What is hitlimit -->
     <h2 class="text-2xl font-semibold mb-4">What is hitlimit?</h2>
     <p class="text-[var(--color-text-secondary)] mb-6">
       hitlimit is a high-performance rate limiting library for JavaScript. It provides sub-millisecond
-      request throttling with built-in support for tiered limits, multiple storage backends (Memory, SQLite, Redis, Postgres),
+      request throttling with built-in support for tiered limits, multiple storage backends (Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL),
       and 8 framework adapters across Node.js and Bun.
     </p>
 
@@ -104,7 +104,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">8 storage backends</strong> — Memory, SQLite, Redis, and Postgres</span>
+        <span><strong class="text-white">8 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, and MySQL</span>
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -112,7 +112,7 @@ import { bench, formatOps, formatOpsPlus } from '../../data/benchmarks';
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">100% TypeScript</strong> — fully typed, zero dependencies</span>
+        <span><strong class="text-white">100% TypeScript</strong> — fully typed, no third-party runtime dependencies; store drivers are optional peer dependencies</span>
       </li>
     </ul>
 
@@ -173,18 +173,16 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
           </div>
           <span class="code-filename">server.ts</span>
         </div>
-        <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+        <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
 
 Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)
-
-    <span class="kw">if</span> (!result.allowed) {"{"}
-      <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Rate limited'</span>, {"{"} status: <span class="num">429</span> {"}"})
-    {"}"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+    <span class="cm">// Returns a 429 Response if blocked, or null if allowed</span>
+    <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
+    <span class="kw">if</span> (blocked) <span class="kw">return</span> blocked
 
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello from Bun!'</span>)
   {"}"}
@@ -200,10 +198,10 @@ Bun.<span class="fn">serve</span>({"{"}
 
       <h3 class="text-lg font-semibold mb-3">Next Steps</h3>
       <ul class="text-[var(--color-text-secondary)]">
-        <li><a href="/docs/bun/installation">Installation</a></li>
+        <li><a href="/docs/installation">Installation</a></li>
         <li><a href="/docs/bun/quick-start">Quick Start Guide</a></li>
         <li><a href="/docs/bun/elysia">Elysia Plugin</a></li>
-        <li><a href="/docs/bun/stores">Storage Backends</a></li>
+        <li><a href="/docs/bun/api/stores">Storage Backends</a></li>
         <li><a href="/docs/benchmarks">Benchmarks</a></li>
       </ul>
     </div>

@@ -75,11 +75,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   {"}"})
 {"}"})
 
-<span class="cm">// Leaderboard submission - one per game session</span>
+<span class="cm">// Leaderboard submission - one per game session within an hour</span>
 <span class="kw">export const</span> leaderboardLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">1</span>,
-  window: <span class="str">'1h'</span>, <span class="cm">// Per game session</span>
+  window: <span class="str">'1h'</span>, <span class="cm">// After 1h the key expires and the session could submit again;</span>
+            <span class="cm">// enforce true one-time submission in your database</span>
   key: (req) => {"{"}
     <span class="kw">const</span> gameSessionId = req.body.sessionId
     <span class="kw">return</span> <span class="str">`leaderboard:</span>${"{"} req.player.id {"}"}:<span class="str"></span>${"{"} gameSessionId {"}"}<span class="str">`</span>
@@ -88,7 +89,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     error: <span class="str">'SCORE_ALREADY_SUBMITTED'</span>,
     message: <span class="str">'Score already submitted for this game.'</span>
   {"}"}),
-  onStoreError: () => <span class="str">'deny'</span> <span class="cm">// Critical - prevent duplicate submissions</span>
+  onStoreError: () => <span class="str">'deny'</span> <span class="cm">// Critical - fail closed</span>
 {"}"})
 
 <span class="cm">// Daily reward claims - once per day</span>
@@ -179,20 +180,25 @@ router.<span class="fn">post</span>(<span class="str">'/gifts/send'</span>, limi
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
+<span class="kw">import</span> pino <span class="kw">from</span> <span class="str">'pino'</span>
+
 <span class="kw">const</span> redis = <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"})
+<span class="kw">const</span> logger = <span class="fn">pino</span>()
 
 <span class="cm">// Detect impossible action speeds</span>
 <span class="kw">export const</span> humanActionLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">10</span>,
-  window: <span class="str">'100ms'</span>, <span class="cm">// 10 actions per 100ms = impossible for humans</span>
+  window: <span class="num">100</span>, <span class="cm">// milliseconds; strings only accept s/m/h/d units</span>
   key: (req) => <span class="str">`human:</span>${"{"} req.player.id {"}"}<span class="str">`</span>,
-  response: () => ({"{"}
-    error: <span class="str">'SUSPICIOUS_ACTIVITY'</span>,
-    message: <span class="str">'Unusual activity detected.'</span>,
-    <span class="cm">// Flag for review but don't reveal detection</span>
-    _internal: {"{"} flag: <span class="str">'possible_automation'</span> {"}"}
-  {"}"})
+  response: (info) => {"{"}
+    <span class="cm">// The returned object is sent to the client, so flag for review server-side</span>
+    logger.<span class="fn">warn</span>({"{"} flag: <span class="str">'possible_automation'</span>, key: info.key {"}"})
+    <span class="kw">return</span> {"{"}
+      error: <span class="str">'SUSPICIOUS_ACTIVITY'</span>,
+      message: <span class="str">'Unusual activity detected.'</span>
+    {"}"}
+  {"}"}
 {"}"})
 
 <span class="cm">// Prevent rapid-fire purchases (exploit prevention)</span>
@@ -279,8 +285,8 @@ router.<span class="fn">post</span>(<span class="str">'/gifts/send'</span>, limi
 
   <ul>
     <li><strong>Always fail closed for economy:</strong> Currency, items, and rewards must use <code>onStoreError: () => 'deny'</code></li>
-    <li><strong>Sub-second windows for action detection:</strong> Use 100ms windows to catch automation</li>
-    <li><strong>Per-game-session keys:</strong> Prevent score re-submission by keying on session ID</li>
+    <li><strong>Sub-second windows for action detection:</strong> Use 100ms windows (<code>window: 100</code>, in milliseconds) to catch automation</li>
+    <li><strong>Per-game-session keys:</strong> Limit score re-submission by keying on session ID (only for as long as the window lasts)</li>
     <li><strong>Separate limits per action type:</strong> Chat, movement, abilities need different thresholds</li>
     <li><strong>Log rate limit hits:</strong> They can indicate cheating attempts</li>
     <li><strong>Don't reveal detection:</strong> Use generic messages to avoid helping cheaters</li>

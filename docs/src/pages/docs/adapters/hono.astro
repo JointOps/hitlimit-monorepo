@@ -23,6 +23,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <p>Use hitlimit as Hono middleware:</p>
 
+  <p><strong>Default key:</strong> the Hono adapter (Node.js and Bun) keys on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>. It does not read the socket address. Without a proxy that sets these headers, every client shares the <code>'unknown'</code> counter, and clients can spoof the headers. Pass a <code>key</code> function (see <a href="#custom-key">Custom Key Extraction</a>) unless a trusted proxy sets them.</p>
+
   <div data-runtime-content="node">
     <div class="code-block">
       <div class="code-header"><span class="code-label">app.ts</span></div>
@@ -156,7 +158,7 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/hono&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
@@ -191,8 +193,8 @@ app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>({"{"}
   <ul>
     <li><strong>Human-readable time windows</strong> — <code>'1m'</code> instead of milliseconds</li>
     <li><strong>Built-in tiered limits</strong> — No manual tier management needed</li>
-    <li><strong>Zero runtime dependencies</strong> — no external packages needed</li>
-    <li><strong>More stores</strong> — Memory, SQLite, Redis built-in (no separate packages)</li>
+    <li><strong>No third-party runtime dependencies</strong> — store drivers are optional peer dependencies</li>
+    <li><strong>More stores</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB and MySQL stores ship in the package (install the matching driver, e.g. <code>better-sqlite3</code> or <code>ioredis</code> on Node.js)</li>
     <li><strong>Better TypeScript</strong> — Full type inference for all options</li>
   </ul>
 </DocsLayout>

@@ -33,9 +33,11 @@ import type {
   HitLimitStore,
   StoreResult,
   HeadersConfig,
-  TierConfig,
-  HitLimitLogger
+  TierConfig
 } from '@joint-ops/hitlimit'
+
+// HitLimitLogger (and HitWithBanResult) are not re-exported by the main packages
+import type { HitLimitLogger, HitWithBanResult } from '@joint-ops/hitlimit-types'
 
 // Or from hitlimit-bun
 import type { HitLimitOptions, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-bun'
@@ -56,8 +58,8 @@ interface HitLimitOptions<TRequest = any> {
   headers?: HeadersConfig
   store?: HitLimitStore
   skip?: (req: TRequest) => boolean | Promise<boolean>
-  onStoreError?: (error: Error, req: TRequest) => void
-  logger?: HitLimitLogger
+  onStoreError?: (error: Error, req: TRequest) => 'allow' | 'deny' | Promise<'allow' | 'deny'>
+  logger?: HitLimitLogger  // accepted but not currently used by the limiter
   ban?: { threshold: number; duration: string | number }
   group?: string | ((req: TRequest) => string | Promise<string>)
 }
@@ -65,14 +67,14 @@ interface HitLimitOptions<TRequest = any> {
 
 ### HitLimitInfo
 
-Rate limit state passed to `response` callbacks and available on request objects:
+Rate limit state passed to `response` formatter functions and returned (inside `HitLimitResult.info`) by `checkLimit()` and by the Node `createHitLimit().check()`:
 
 ```typescript
 interface HitLimitInfo {
   limit: number
   remaining: number
-  resetIn: number    // seconds until window resets
-  resetAt: number    // unix timestamp (ms) when window resets
+  resetIn: number    // seconds until window resets (or until the ban expires when banned)
+  resetAt: number    // unix timestamp (ms) when window resets (or the ban expires when banned)
   key: string
   tier?: string
   banned?: boolean
@@ -92,11 +94,22 @@ interface HitLimitStore {
   hit(key: string, windowMs: number, limit: number): Promise<StoreResult> | StoreResult
   reset(key: string): Promise<void> | void
   shutdown?(): Promise<void> | void
+  // Optional ban support: implement hitWithBan, or isBanned + recordViolation + ban
+  isBanned?(key: string): Promise<boolean> | boolean
+  ban?(key: string, durationMs: number): Promise<void> | void
+  recordViolation?(key: string, windowMs: number): Promise<number> | number
+  hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult>
 }
 
 interface StoreResult {
   count: number    // current request count in this window
   resetAt: number  // unix timestamp (ms) when the window resets
+}
+
+interface HitWithBanResult extends StoreResult {
+  banned: boolean
+  violations: number
+  banExpiresAt: number
 }
 ```
 
@@ -120,6 +133,8 @@ interface TierConfig {
 ```
 
 ### HitLimitLogger
+
+The `logger` option accepts this type but is not currently used by the limiter.
 
 ```typescript
 interface HitLimitLogger {

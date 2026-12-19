@@ -16,7 +16,7 @@ import { hitlimit } from '@joint-ops/hitlimit'
 app.use(hitlimit()) // 100 req/min per IP. Done.
 ```
 
-Works with **Express**, **Fastify**, **Hono**, **NestJS**, and raw **Node.js HTTP** — no framework-specific adapters to install, no wrappers, no boilerplate.
+Works with **Express**, **Fastify**, **Hono**, **NestJS**, and raw **Node.js HTTP** — no separate adapter packages (the Fastify adapter needs `fastify-plugin`), no wrappers, no boilerplate.
 
 **[Full Docs](https://hitlimit.jointops.dev)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
@@ -117,7 +117,7 @@ One line to swap. Your rate limiting logic stays exactly the same.
 
 > Redis, Valkey, DragonflyDB, Postgres, and MySQL are network-bound. Full numbers at [hitlimit.jointops.dev/docs/benchmarks](https://hitlimit.jointops.dev/docs/benchmarks).
 
-### Memory — default, zero config, zero dependencies
+### Memory — default, zero config, no driver needed
 
 ```javascript
 app.use(hitlimit()) // memory store is the default
@@ -232,16 +232,18 @@ hitlimit({
 
 When a client is banned: response includes `X-RateLimit-Ban: true` and `X-RateLimit-Ban-Expires`, body includes `banned: true`.
 
-### Group limits — shared quotas across clients
+### Group limits — namespace a client's counter by group
 
 ```javascript
-// Everyone on the same team shares one limit
+// Each client's counter is namespaced by team (key becomes group:<teamId>:<client key>)
 hitlimit({
   limit: 10000,
   window: '1h',
   group: (req) => req.user.teamId
 })
 ```
+
+To make a whole team share one quota, also set a key that returns the same value for every member, e.g. `key: () => 'team'`.
 
 ### Custom rate limit key
 
@@ -289,14 +291,17 @@ hitlimit({
 ```javascript
 hitlimit({
   onStoreError: (err, req) => {
-    // Called when the store throws — decide per-request what to do
+    // Called when an async store (Redis, Postgres, ...) throws — decide per-request what to do.
+    // Sync stores (memory, SQLite) on the default fast path do not route errors through onStoreError.
     if (req.path.startsWith('/admin')) return 'deny'
     return 'allow' // fail open for everything else
   }
 })
 ```
 
-### Built-in logger adapters
+### Logger adapters
+
+Logger adapters are exported, but hitlimit does not emit log events yet — the `logger` option is accepted and currently unused.
 
 ```javascript
 import { pinoLogger }   from '@joint-ops/hitlimit/loggers/pino'
@@ -328,7 +333,7 @@ hitlimit({ logger: pinoLogger(pino) })
 hitlimit({
   limit: 100,              // max requests per window (default: 100)
   window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.ip,    // what to rate limit by (default: IP)
+  key: (req) => req.ip,    // what to rate limit by (default: client IP on Express/NestJS/Node HTTP; Hono reads X-Forwarded-For/X-Real-IP)
 
   tiers: { free: { limit: 100, window: '1h' } },
   tier:  (req) => req.user?.plan || 'free',
@@ -347,7 +352,7 @@ hitlimit({
 
   onStoreError: (err, req) => 'allow',
 
-  logger: consoleLogger()
+  logger: consoleLogger()  // accepted, but no log events are emitted yet
 })
 ```
 

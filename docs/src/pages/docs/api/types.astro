@@ -4,7 +4,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 <DocsLayout
   title="TypeScript Types - hitlimit | Type Definitions & Interfaces"
-  description="Complete TypeScript type definitions for hitlimit. HitlimitOptions, RateLimitInfo, Store interface, middleware types, and augmented request types."
+  description="Complete TypeScript type definitions for hitlimit. HitLimitOptions, HitLimitInfo, HitLimitStore interface, HeadersConfig and store option types."
   keywords="hitlimit typescript, rate limit types, typescript interfaces, hitlimit type definitions, rate limiter typescript, type safety, store interface types, middleware types"
 >
   <h1>TypeScript Types</h1>
@@ -42,21 +42,34 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   store?: HitLimitStore
 
   <span class="cm">/** Handler called when the store throws */</span>
-  onStoreError?: (err: <span class="kw">unknown</span>, req: TRequest) => <span class="kw">void</span>
+  onStoreError?: (error: Error, req: TRequest) => <span class="str">'allow'</span> | <span class="str">'deny'</span> | Promise&lt;<span class="str">'allow'</span> | <span class="str">'deny'</span>&gt;
 
   <span class="cm">/** Skip rate limiting for certain requests */</span>
   skip?: (req: TRequest) => <span class="kw">boolean</span> | Promise&lt;<span class="kw">boolean</span>&gt;
 
-  <span class="cm">/** Logger for internal events */</span>
-  logger?: {"{"} warn(msg: <span class="kw">string</span>): <span class="kw">void</span> {"}"}
+  <span class="cm">/** Logger (accepted but not currently used by the limiter) */</span>
+  logger?: HitLimitLogger
 
   <span class="cm">/** Ban configuration */</span>
   ban?: {"{"} threshold: <span class="kw">number</span>; duration: <span class="kw">string</span> | <span class="kw">number</span> {"}"}
 
   <span class="cm">/** Group identifier for shared rate limits */</span>
-  group?: <span class="kw">string</span> | ((req: TRequest) => <span class="kw">string</span>)
+  group?: <span class="kw">string</span> | ((req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;)
 {"}"}</code></pre>
   </div>
+
+  <h2 id="logger">HitLimitLogger</h2>
+
+  <div class="code-block">
+    <pre><code><span class="kw">interface</span> HitLimitLogger {"{"}
+  <span class="fn">debug</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
+  <span class="fn">info</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
+  <span class="fn">warn</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
+  <span class="fn">error</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
+{"}"}</code></pre>
+  </div>
+
+  <p>The <code>logger</code> option is accepted but not currently used by the limiter.</p>
 
   <h2 id="headers-config">HeadersConfig</h2>
 
@@ -81,8 +94,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="kw">interface</span> HitLimitInfo {"{"}
   limit: <span class="kw">number</span>
   remaining: <span class="kw">number</span>
-  resetIn: <span class="kw">number</span>    <span class="cm">// seconds until window resets</span>
-  resetAt: <span class="kw">number</span>    <span class="cm">// unix timestamp (ms)</span>
+  resetIn: <span class="kw">number</span>    <span class="cm">// seconds until window resets (or until the ban expires when banned)</span>
+  resetAt: <span class="kw">number</span>    <span class="cm">// unix timestamp (ms) of window reset (or ban expiry when banned)</span>
   key: <span class="kw">string</span>
   tier?: <span class="kw">string</span>
   banned?: <span class="kw">boolean</span>
@@ -98,14 +111,25 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
+  isSync?: <span class="kw">boolean</span>
   <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
+  <span class="fn">ban</span>?(key: <span class="kw">string</span>, durationMs: <span class="kw">number</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">recordViolation</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>): Promise&lt;<span class="kw">number</span>&gt; | <span class="kw">number</span>
+  <span class="fn">hitWithBan</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt;
 {"}"}
 
 <span class="kw">interface</span> StoreResult {"{"}
   count: <span class="kw">number</span>
   resetAt: <span class="kw">number</span>
+{"}"}
+
+<span class="kw">interface</span> HitWithBanResult <span class="kw">extends</span> StoreResult {"{"}
+  banned: <span class="kw">boolean</span>
+  violations: <span class="kw">number</span>
+  banExpiresAt: <span class="kw">number</span>
 {"}"}</code></pre>
   </div>
 
@@ -132,17 +156,35 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 {"}"}</code></pre>
   </div>
 
-  <h2 id="augmented-types">Augmented Request</h2>
-
-  <p>The request object is augmented with rate limit info:</p>
+  <h3>PostgresStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> Request {"{"}
-  rateLimit?: {"{"}
-    limit: <span class="kw">number</span>
-    remaining: <span class="kw">number</span>
-    resetAt: <span class="kw">number</span>
-  {"}"}
+    <pre><code><span class="kw">interface</span> PostgresStoreOptions {"{"}
+  pool: <span class="kw">any</span>                   <span class="cm">// pg.Pool</span>
+  tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'</span>
+  cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
+  skipTableCreation?: <span class="kw">boolean</span>
+{"}"}</code></pre>
+  </div>
+
+  <h3>MongoStoreOptions</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">interface</span> MongoStoreOptions {"{"}
+  db: <span class="kw">any</span>                     <span class="cm">// Db instance from MongoClient.db()</span>
+  collectionPrefix?: <span class="kw">string</span>     <span class="cm">// default: 'hitlimit'</span>
+  skipIndexCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
+{"}"}</code></pre>
+  </div>
+
+  <h3>MySQLStoreOptions</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">interface</span> MySQLStoreOptions {"{"}
+  pool: <span class="kw">any</span>                   <span class="cm">// mysql2/promise Pool</span>
+  tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'</span>
+  cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
+  skipTableCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
 {"}"}</code></pre>
   </div>
 
@@ -158,7 +200,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 {"}"}
 
 <span class="kw">const</span> customStore: HitLimitStore = {"{"}
-  <span class="fn">hit</span>(key, windowMs) {"{"} <span class="cm">/* ... */</span> {"}"},
+  <span class="fn">hit</span>(key, windowMs) {"{"} <span class="cm">/* ... */</span> <span class="kw">return</span> {"{"} count: <span class="num">1</span>, resetAt: Date.<span class="fn">now</span>() + windowMs {"}"} {"}"},
   <span class="fn">reset</span>(key) {"{"} <span class="cm">/* ... */</span> {"}"}
 {"}"}</code></pre>
   </div>

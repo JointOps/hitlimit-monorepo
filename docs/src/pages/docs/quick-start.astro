@@ -61,6 +61,8 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class=
 
   <p>Using Hono? Use hitlimit as middleware:</p>
 
+  <p>By default the Hono adapter keys on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, then the constant <code>'unknown'</code>. It does not read the socket address. Without a proxy that sets these headers, every client shares the <code>'unknown'</code> counter, and clients can spoof the headers. Pass a <code>key</code> function unless a trusted proxy sets them.</p>
+
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.ts</span></div>
     <pre><code><span class="kw">import</span> {"{"} Hono {"}"} <span class="kw">from</span> <span class="str">'hono'</span>
@@ -68,7 +70,7 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class=
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Hono</span>()
 
-<span class="cm">// 100 requests per minute per IP</span>
+<span class="cm">// 100 requests per minute per client, keyed by X-Forwarded-For / X-Real-IP</span>
 app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))
 
 app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span class="fn">text</span>(<span class="str">'Hello!'</span>))</code></pre>
@@ -118,14 +120,19 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
 
   <h2 id="response-headers">Response Headers</h2>
 
-  <p>hitlimit automatically adds rate limit headers:</p>
+  <p>hitlimit automatically adds rate limit headers. The <code>*-Reset</code> headers are a Unix timestamp in seconds:</p>
 
   <div class="code-block">
     <pre><code>RateLimit-Limit: 100
 RateLimit-Remaining: 73
 RateLimit-Reset: 1640000000
+X-RateLimit-Limit: 100
+X-RateLimit-Remaining: 73
+X-RateLimit-Reset: 1640000000
 Retry-After: 27  <span class="cm">(only when rate limited)</span></code></pre>
   </div>
+
+  <p>The legacy <code>X-RateLimit-*</code> headers are on by default. Turn them off with <code>headers: {"{"} legacy: false {"}"}</code>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

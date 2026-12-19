@@ -3,9 +3,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Rate Limit Time Windows - hitlimit | Sliding Window & Fixed Window"
-  description="Configure rate limit time windows with human-readable strings like '1m', '1h', '1d'. Learn about sliding window vs fixed window algorithms. Millisecond precision support."
-  keywords="rate limit window, sliding window rate limit, fixed window rate limit, time window configuration, rate limit duration, throttle window, api rate limit time, rate limiter algorithm"
+  title="Rate Limit Time Windows - hitlimit | Fixed Window Configuration"
+  description="Configure rate limit time windows with human-readable strings like '1m', '1h', '1d' or milliseconds. hitlimit uses a fixed-window counter."
+  keywords="rate limit window, fixed window rate limit, time window configuration, rate limit duration, throttle window, api rate limit time, rate limiter algorithm"
 >
   <h1>Time Windows</h1>
   <p>Configure rate limit time windows using human-readable strings or milliseconds.</p>
@@ -20,13 +20,15 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 <span class="str">'1d'</span>   <span class="cm">// 1 day</span></code></pre>
   </div>
 
+  <p>Strings must be a whole number followed by one unit: <code>s</code>, <code>m</code>, <code>h</code> or <code>d</code> (for example <code>'90s'</code>). Decimals, spaces and other units such as <code>ms</code> or <code>w</code> are not accepted and throw <code>Invalid window format</code> (for the top-level <code>window</code>, when the limiter is created; a tier's <code>window</code> is parsed on each request that uses the tier, and the error is passed to <code>onStoreError</code>, which allows the request by default). Use a number of milliseconds for anything else.</p>
+
   <h2 id="milliseconds">Milliseconds</h2>
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="num">60000</span> {"}"}) <span class="cm">// 1 minute in ms</span></code></pre>
   </div>
 
-  <h2 id="sliding-window">Sliding Window</h2>
-  <p>By default, hitlimit uses a sliding window algorithm for smoother rate limiting.</p>
+  <h2 id="fixed-window">Fixed Window</h2>
+  <p>hitlimit uses a fixed-window counter: the window starts on a key's first request, and the count resets when that window expires. The next request after expiry starts a new window.</p>
 </DocsLayout>
 
 <style>

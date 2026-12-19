@@ -117,7 +117,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/fastify'</span>
@@ -195,7 +195,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <h2 id="advanced">Advanced: Ban + Group Features</h2>
 
-  <p>hitlimit supports auto-banning repeat offenders and shared rate limits across groups.</p>
+  <p>hitlimit supports auto-banning repeat offenders and grouped rate limits.</p>
 
   <h3>Auto-Ban After Threshold Violations</h3>
 
@@ -212,24 +212,26 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 {"}"})</code></pre>
   </div>
 
-  <p>When a client exceeds the rate limit 5 times within the tracking window, they'll be banned for 15 minutes. During the ban, all requests return 429 immediately.</p>
+  <p>Every rejected (over-limit) request counts as one violation, and violations are counted within the ban <code>duration</code>. After 5 rejected requests within 15 minutes, the client is banned for 15 minutes. Those 5 can all come from a single burst. During the ban every request gets a 429 with <code>banned: true</code> in the body and an <code>X-RateLimit-Ban</code> header.</p>
 
-  <h3>Shared Rate Limits via GroupId</h3>
+  <h3>Grouped Rate Limits via GroupId</h3>
 
-  <p>Share rate limits across multiple clients using a group identifier:</p>
+  <p><code>group</code> namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code>. With the default key (client IP), each client still gets its own counter inside the group. To share one counter across the whole group, also set a constant <code>key</code>:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">await</span> app.<span class="fn">register</span>(hitlimit, {"{"}
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   group: (request) => {"{"}
-    <span class="cm">// Share limit across user's team</span>
-    <span class="kw">return</span> request.user?.teamId || request.user?.tier || <span class="str">'free'</span>
-  {"}"}
+    <span class="cm">// One counter per team</span>
+    <span class="kw">return</span> request.user?.teamId || <span class="str">'anonymous'</span>
+  {"}"},
+  <span class="cm">// Constant key so every member of the group hits the same counter</span>
+  key: () => <span class="str">'shared'</span>
 {"}"})</code></pre>
   </div>
 
-  <p>All requests with the same group ID share the same rate limit counter. Perfect for team-based limits in SaaS applications.</p>
+  <p>With a constant <code>key</code>, all requests that resolve to the same group ID share one rate limit counter, which suits team-based limits in SaaS applications. Without it, the limit applies per client within each group.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

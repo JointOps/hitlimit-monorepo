@@ -114,7 +114,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.user?.id || req.ip,
+  <span class="cm">// Namespace the key: limiters on the same store and prefix share counters for equal keys</span>
+  key: (req) => <span class="str">`search:</span>${"{"}req.user?.id || req.ip{"}"}<span class="str">`</span>,
   response: () => ({"{"}
     error: {"{"}
       code: <span class="str">'SEARCH_RATE_LIMITED'</span>,
@@ -131,9 +132,15 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
   limit: <span class="num">5</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => req.user?.workspaceId || req.ip
+  key: (req) => <span class="str">`export:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
 {"}"})</code></pre>
   </div>
+
+  <p>
+    Each <code>redisStore()</code> call opens its own connection. You can also create one store and share it; either way,
+    give every limiter its own key namespace (or its own <code>keyPrefix</code>), because limiters that produce the same
+    key on the same store and prefix share one counter.
+  </p>
 
   <h2 id="usage">Usage in Routes</h2>
 
@@ -207,14 +214,23 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
     <span class="kw">return</span> <span class="kw">this</span>.projectsService.<span class="fn">findAll</span>()
   {"}"}
 
+  <span class="cm">// Route options are merged over the module options, so clear the module's</span>
+  <span class="cm">// tiers (otherwise the tier limit wins) and use a separate key (otherwise</span>
+  <span class="cm">// the route shares the module-wide counter).</span>
   <span class="kw">@Get</span>(<span class="str">'search'</span>)
-  <span class="kw">@HitLimit</span>({"{"} limit: <span class="num">30</span>, window: <span class="str">'1m'</span> {"}"}) <span class="cm">// Stricter for search</span>
+  <span class="kw">@HitLimit</span>({"{"}
+    limit: <span class="num">30</span>, window: <span class="str">'1m'</span>, tiers: <span class="kw">undefined</span>,
+    key: (req) => <span class="str">`search:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
+  {"}"}) <span class="cm">// Stricter for search</span>
   <span class="fn">search</span>(<span class="kw">@Query</span>(<span class="str">'q'</span>) query: string) {"{"}
     <span class="kw">return</span> <span class="kw">this</span>.projectsService.<span class="fn">search</span>(query)
   {"}"}
 
   <span class="kw">@Post</span>(<span class="str">'export'</span>)
-  <span class="kw">@HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'1h'</span> {"}"}) <span class="cm">// Very strict for exports</span>
+  <span class="kw">@HitLimit</span>({"{"}
+    limit: <span class="num">5</span>, window: <span class="str">'1h'</span>, tiers: <span class="kw">undefined</span>,
+    key: (req) => <span class="str">`export:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
+  {"}"}) <span class="cm">// Very strict for exports</span>
   <span class="fn">export</span>(<span class="kw">@Body</span>() dto: ExportDto) {"{"}
     <span class="kw">return</span> <span class="kw">this</span>.exportService.<span class="fn">export</span>(dto)
   {"}"}
@@ -226,14 +242,17 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
   <ul>
     <li><strong>100/hour for free tier:</strong> Enough for basic integrations, but encourages upgrade for heavy use</li>
     <li><strong>5,000/hour for pro:</strong> ~83 req/min - sufficient for most SaaS integrations</li>
-    <li><strong>Per-workspace:</strong> Prevents one power user from exhausting team's quota</li>
+    <li><strong>Per-workspace:</strong> The whole workspace shares one quota matching its plan, so adding users doesn't multiply the limit (one heavy user can use up the shared quota; add a per-user limiter if that matters)</li>
     <li><strong>Search at 30/min:</strong> Search is expensive; prevents abuse while allowing normal use</li>
     <li><strong>Export at 5/hour:</strong> Exports are very expensive; prevents bulk data scraping</li>
   </ul>
 
   <h2 id="team-limits">Team-Wide Rate Limits</h2>
 
-  <p>Share rate limits across an entire team instead of per-user using the <code>group</code> option:</p>
+  <p>
+    To share one quota across an entire team, make the team the rate limit <strong>key</strong>. Every request with
+    the same key increments the same counter:
+  </p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Team-wide limit (not per-user)</span></div>
@@ -241,10 +260,8 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
   store: redis,
   limit: <span class="num">10000</span>,
   window: <span class="str">'1h'</span>,
-  group: (req) => {"{"}
-    <span class="cm">// Share limit across entire team</span>
-    <span class="kw">return</span> req.user.teamId  <span class="cm">// All team members share same counter</span>
-  {"}"}
+  <span class="cm">// All team members share the same counter</span>
+  key: (req) => <span class="str">`team:</span>${"{"}req.user.teamId{"}"}<span class="str">`</span>
 {"}"})
 
 <span class="cm">// Usage</span>
@@ -253,8 +270,8 @@ app.<span class="fn">use</span>(<span class="str">'/api'</span>, teamApiLimit)</
 
   <p>
     This is perfect for SaaS applications where teams purchase API quotas together. Instead of each user getting
-    10,000 requests/hour, the entire team shares a pool of 10,000 requests. The rate limit counter is keyed by
-    <code>teamId</code> rather than individual user IDs.
+    10,000 requests/hour, the entire team shares a pool of 10,000 requests, because the counter is keyed by
+    <code>teamId</code> rather than by user or IP.
   </p>
 
   <div class="code-block">
@@ -267,15 +284,21 @@ app.<span class="fn">use</span>(<span class="str">'/api'</span>, teamApiLimit)</
     enterprise: {"{"} limit: <span class="num">100000</span>, window: <span class="str">'1h'</span> {"}"}
   {"}"},
   tier: (req) => req.user.team.tier,
-  group: (req) => req.user.teamId  <span class="cm">// Team shares their tier's quota</span>
+  key: (req) => <span class="str">`team:</span>${"{"}req.user.teamId{"}"}<span class="str">`</span>  <span class="cm">// Team shares their tier's quota</span>
 {"}"})
 
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, hybridLimit)</code></pre>
   </div>
 
   <p>
-    This combines tiered limits with team grouping. A "pro" team shares 10,000 requests/hour across all members,
+    This combines tiered limits with a team key. A "pro" team shares 10,000 requests/hour across all members,
     while an "enterprise" team shares 100,000 requests/hour.
+  </p>
+
+  <p>
+    <strong>What <code>group</code> does:</strong> the <code>group</code> option does <em>not</em> pool a team. It prefixes the key
+    (<code>group:&lt;groupId&gt;:&lt;key&gt;</code>), so with the default IP key each member still gets their own counter inside the group.
+    Use it to keep separate counters for the same key under different groups; use <code>key</code> for a shared pool.
   </p>
 
 </DocsLayout>

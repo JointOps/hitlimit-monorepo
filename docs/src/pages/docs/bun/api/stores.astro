@@ -5,9 +5,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 ---
 
 <DocsLayout
-  title="Stores API (Bun) - hitlimit-bun | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres Store Reference"
-  description="API reference for hitlimit-bun storage backends. HitLimitStore interface, memoryStore(), sqliteStore(), redisStore(), valkeyStore(), dragonflyStore(), and postgresStore() function signatures and options."
-  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun postgres store api, hitlimit store interface"
+  title="Stores API (Bun) - hitlimit-bun | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL Store Reference"
+  description="API reference for hitlimit-bun storage backends. HitLimitStore interface, memoryStore(), sqliteStore(), redisStore(), valkeyStore(), dragonflyStore(), postgresStore(), mongoStore(), and mysqlStore() function signatures and options."
+  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun postgres store api, bun mongodb store api, bun mysql store api, hitlimit store interface"
 >
   <h1>Stores API (Bun)</h1>
 
@@ -21,12 +21,13 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
     Stores manage rate limit data persistence in hitlimit-bun. Every store implements
     the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) set
     <code>isSync = true</code> so the limiter can skip <code>await</code> on the hot path
-    for maximum throughput.
+    for maximum throughput when no <code>key</code>, <code>skip</code>, <code>tiers</code>,
+    <code>ban</code> or <code>group</code> options are set (<code>hitlimit()</code>, Elysia and Hono adapters).
   </p>
 
   <h2 id="interface">HitLimitStore Interface</h2>
 
-  <p>All stores implement this interface from <code>@joint-ops/hitlimit-types</code>:</p>
+  <p>All stores implement this interface (types re-exported from <code>@joint-ops/hitlimit-bun</code>):</p>
 
   <div class="code-block">
     <div class="code-header">
@@ -107,9 +108,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">memory.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">memoryStore</span>()  <span class="cm">// Default — can be omitted</span>
@@ -168,10 +169,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">sqlite.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">sqliteStore</span>({"{"}
@@ -238,10 +239,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">redis.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">redisStore</span>({"{"}
@@ -286,7 +287,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       <tr>
         <td><code>url</code></td>
         <td><code>string</code></td>
-        <td>—</td>
+        <td><code>'redis://localhost:6379'</code></td>
         <td>Valkey connection URL (uses <code>redis://</code> scheme).</td>
       </tr>
       <tr>
@@ -309,10 +310,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">valkey.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} valkeyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">valkeyStore</span>({"{"}
@@ -356,7 +357,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       <tr>
         <td><code>url</code></td>
         <td><code>string</code></td>
-        <td>—</td>
+        <td><code>'redis://localhost:6379'</code></td>
         <td>DragonflyDB connection URL (uses <code>redis://</code> scheme).</td>
       </tr>
       <tr>
@@ -379,10 +380,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">dragonfly.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} dragonflyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">dragonflyStore</span>({"{"}
@@ -394,8 +395,11 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <h2 id="postgres-store">postgresStore()</h2>
 
   <p>
-    PostgreSQL-backed storage for distributed deployments. Uses named prepared statements
-    for query plan caching and atomic upserts for race-condition-free increments.
+    PostgreSQL-backed storage for distributed deployments. Uses atomic upserts for
+    race-condition-free increments. The native <code>url</code>/<code>client</code> modes run
+    parameterised queries via Bun <code>SQL.unsafe()</code>; only the deprecated <code>pool</code>
+    mode uses named prepared statements. Exactly one of <code>url</code>, <code>client</code> or
+    <code>pool</code> is required — the store throws otherwise.
   </p>
 
   <h3>Signature</h3>
@@ -444,7 +448,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
         <td><code>tablePrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit'</code></td>
-        <td>Prefix for rate limit table names.</td>
+        <td>Prefix for rate limit table names. Must match <code>/^[A-Za-z_][A-Za-z0-9_]*$/</code>; the store throws otherwise.</td>
       </tr>
       <tr>
         <td><code>cleanupInterval</code></td>
@@ -472,13 +476,177 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">postgres.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} postgresStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">postgresStore</span>({"{"} url: <span class="str">'postgres://localhost:5432/mydb'</span> {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="mongodb-store">mongoStore()</h2>
+
+  <p>
+    MongoDB-backed storage for distributed deployments. Increments use atomic
+    <code>findOneAndUpdate</code> with <code>$inc</code>/<code>$setOnInsert</code>. Expired documents
+    are removed by MongoDB TTL indexes — the store runs no cleanup timer. Requires the
+    <code>mongodb</code> driver (peer dependency, <code>&gt;=6.0.0</code>). The store does not close
+    the client on <code>shutdown()</code>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">mongoStore</span>(options: MongoStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>db</code></td>
+        <td><code>Db</code></td>
+        <td>—</td>
+        <td><strong>Required.</strong> A MongoDB <code>Db</code> instance from <code>MongoClient.db()</code>.</td>
+      </tr>
+      <tr>
+        <td><code>collectionPrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix for the <code>_hits</code>, <code>_bans</code> and <code>_violations</code> collections.</td>
+      </tr>
+      <tr>
+        <td><code>skipIndexCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Skip TTL and unique index creation. If skipped, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all three collections yourself.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">mongodb.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span>
+<span class="kw">import</span> {"{"} MongoClient {"}"} <span class="kw">from</span> <span class="str">'mongodb'</span>
+
+<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">'mongodb://localhost:27017'</span>)
+<span class="kw">await</span> client.<span class="fn">connect</span>()
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">mongoStore</span>({"{"} db: client.<span class="fn">db</span>(<span class="str">'myapp'</span>) {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="mysql-store">mysqlStore()</h2>
+
+  <p>
+    MySQL-backed storage for distributed deployments. Increments use atomic per-statement
+    <code>INSERT … ON DUPLICATE KEY UPDATE</code> with <code>LAST_INSERT_ID()</code> on InnoDB tables.
+    Expired rows are deleted by a periodic timer. Requires <code>mysql2</code> (peer dependency,
+    <code>&gt;=3.0.0</code>). The store does not close the pool on <code>shutdown()</code>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">mysqlStore</span>(options: MySQLStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>pool</code></td>
+        <td><code>Pool</code></td>
+        <td>—</td>
+        <td><strong>Required.</strong> A <code>mysql2/promise</code> Pool instance. Caller-owned.</td>
+      </tr>
+      <tr>
+        <td><code>tablePrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix for the <code>_hits</code>, <code>_bans</code> and <code>_violations</code> tables.</td>
+      </tr>
+      <tr>
+        <td><code>cleanupInterval</code></td>
+        <td><code>number</code></td>
+        <td><code>60000</code></td>
+        <td>Interval (ms) to clean expired entries.</td>
+      </tr>
+      <tr>
+        <td><code>skipTableCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Skip automatic table creation on startup.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">mysql.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span>
+<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">'mysql2/promise'</span>
+
+<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({"{"} host: <span class="str">'localhost'</span>, user: <span class="str">'root'</span>, database: <span class="str">'myapp'</span> {"}"})
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">mysqlStore</span>({"{"} pool {"}"})
 {"}"})</code></pre>
   </div>
 
@@ -486,7 +654,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <p>
     Implement the <code>HitLimitStore</code> interface to create a custom storage backend.
-    At minimum, provide <code>hit()</code> and <code>reset()</code> methods.
+    At minimum, provide <code>hit()</code> and <code>reset()</code> methods. To support the
+    <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and
+    <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect.
   </p>
 
   <div class="code-block">
@@ -498,7 +668,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">custom-store.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-types'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
 <span class="kw">class</span> MyStore <span class="kw">implements</span> HitLimitStore {"{"}
   isSync = <span class="kw">true</span> <span class="kw">as const</span>
@@ -531,7 +701,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <p>
     Set <code>isSync = true</code> if your store's <code>hit()</code> method returns
     a <code>StoreResult</code> directly (not a <code>Promise</code>). This lets the
-    limiter skip <code>await</code> on the hot path for better performance.
+    limiter skip <code>await</code> on the hot path for better performance when no
+    <code>key</code>, <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>
+    options are set.
   </p>
 
   <h2 id="store-comparison">Store Comparison</h2>

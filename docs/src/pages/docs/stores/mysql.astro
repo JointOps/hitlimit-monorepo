@@ -5,7 +5,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
 <DocsLayout
   title="MySQL Rate Limiting Store - hitlimit | SQL Rate Limiter for Node.js & Bun"
-  description="MySQL store for hitlimit distributed rate limiting. Atomic INSERT ON DUPLICATE KEY UPDATE, InnoDB transactions, and connection pooling via mysql2. Works with MySQL 5.7+, MariaDB, PlanetScale, and AWS RDS."
+  description="MySQL store for hitlimit distributed rate limiting. Atomic per-statement INSERT ON DUPLICATE KEY UPDATE upserts on InnoDB tables, and connection pooling via mysql2. Works with MySQL 5.7+, MariaDB, PlanetScale, and AWS RDS."
   keywords="mysql rate limit, mysql rate limiter, mysql throttle, mysql2 rate limit, sql rate limit, mariadb rate limit, planetscale rate limit, rds mysql rate limit, bun mysql rate limit, node mysql rate limit, distributed rate limiting mysql, mysql api protection"
 >
   <h1>MySQL Store</h1>
@@ -25,7 +25,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -72,7 +72,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Aspect</th><th>MySQL</th><th>PostgreSQL</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Atomicity</strong></td><td><code>INSERT ON DUPLICATE KEY UPDATE</code> + <code>LAST_INSERT_ID()</code></td><td><code>ON CONFLICT DO UPDATE</code> + named prepared statements</td></tr>
+      <tr><td><strong>Atomicity</strong></td><td><code>INSERT ON DUPLICATE KEY UPDATE</code> + <code>LAST_INSERT_ID()</code></td><td><code>ON CONFLICT DO UPDATE</code> ... <code>RETURNING</code></td></tr>
       <tr><td><strong>Cleanup</strong></td><td>Timer-based (<code>DELETE WHERE expired</code>)</td><td>Timer-based (<code>DELETE WHERE expired</code>)</td></tr>
       <tr><td><strong>Driver</strong></td><td><code>mysql2</code></td><td><code>pg</code> (Node) / Bun native SQL — no <code>pg</code> needed</td></tr>
       <tr><td><strong>Extra infra</strong></td><td>None (use existing DB)</td><td>None (use existing DB)</td></tr>

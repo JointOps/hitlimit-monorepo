@@ -4,21 +4,21 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 <DocsLayout
   title="Custom Rate Limit Response - hitlimit | 429 Error Customization"
-  description="Customize the 429 rate limit response body, status code, and headers. Return JSON, HTML, or dynamic responses with request context. Full control over error handling."
+  description="Customize the JSON body of the 429 rate limit response with hitlimit. Use a static object or a function that receives the rate limit info."
   keywords="rate limit response, 429 error custom, rate limit error message, custom throttle response, rate limit json response, api error response, rate limited message, http 429 customization"
 >
   <h1>Custom Response</h1>
   <p>Customize the 429 response body when a client exceeds the rate limit.</p>
 
   <h2 id="default-response">Default Response</h2>
-  <p>By default, hitlimit returns a simple JSON error message.</p>
+  <p>By default, hitlimit returns this JSON body with status 429:</p>
 
   <div class="code-block">
-    <pre><code>{"{"} <span class="str">"error"</span>: <span class="str">"Too many requests, please try again later."</span> {"}"}</code></pre>
+    <pre><code>{"{"} <span class="str">"hitlimit"</span>: <span class="kw">true</span>, <span class="str">"message"</span>: <span class="str">"Whoa there! Rate limit exceeded."</span>, <span class="str">"limit"</span>: <span class="num">100</span>, <span class="str">"remaining"</span>: <span class="num">0</span>, <span class="str">"resetIn"</span>: <span class="num">42</span> {"}"}</code></pre>
   </div>
 
   <h2 id="static-response">Static Response Object</h2>
-  <p>Provide a custom object to return when rate limited.</p>
+  <p>Provide a custom object to return when rate limited. hitlimit adds <code>limit</code>, <code>remaining</code> and <code>resetIn</code> to your fields.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
@@ -33,54 +33,18 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   </div>
 
   <h2 id="dynamic-response">Dynamic Response Function</h2>
-  <p>Use a function to generate a custom response with request context.</p>
+  <p>Use a function to build the body from the rate limit info. The function receives only the info object, not the request; its return value is sent as-is.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (req, info) => ({"{"}
+  response: (info) => ({"{"}
     error: <span class="str">'Too many requests'</span>,
     limit: info.limit,
     remaining: info.remaining,
-    resetAt: info.reset,
-    path: req.path
+    resetAt: info.resetAt
   {"}"})
-{"}"})</code></pre>
-  </div>
-
-  <h2 id="custom-status">Custom Status Code</h2>
-  <p>Change the HTTP status code for rate limited responses.</p>
-
-  <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  statusCode: <span class="num">503</span>, <span class="cm">// Service Unavailable</span>
-  response: {"{"}
-    error: <span class="str">'Service temporarily unavailable'</span>,
-    retryAfter: <span class="num">60</span>
-  {"}"}
-{"}"})</code></pre>
-  </div>
-
-  <h2 id="html-response">HTML Response</h2>
-  <p>Return HTML instead of JSON by using a handler function.</p>
-
-  <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  handler: (req, res) => {"{"}
-    res.<span class="fn">status</span>(<span class="num">429</span>).<span class="fn">send</span>(<span class="str">`
-      &lt;html&gt;
-        &lt;body&gt;
-          &lt;h1&gt;Rate Limit Exceeded&lt;/h1&gt;
-          &lt;p&gt;Please try again later.&lt;/p&gt;
-        &lt;/body&gt;
-      &lt;/html&gt;
-    `</span>);
-  {"}"}
 {"}"})</code></pre>
   </div>
 
@@ -94,8 +58,14 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>Maximum requests allowed</td></tr>
       <tr><td><code>remaining</code></td><td>number</td><td>Requests remaining (always 0 when limited)</td></tr>
-      <tr><td><code>reset</code></td><td>number</td><td>Unix timestamp when the window resets</td></tr>
-      <tr><td><code>retryAfter</code></td><td>number</td><td>Seconds until the window resets</td></tr>
+      <tr><td><code>resetIn</code></td><td>number</td><td>Seconds until the window resets (or until the ban expires when banned)</td></tr>
+      <tr><td><code>resetAt</code></td><td>number</td><td>Unix timestamp in milliseconds when the window resets (or the ban expires when banned)</td></tr>
+      <tr><td><code>key</code></td><td>string</td><td>The rate limit key for this request</td></tr>
+      <tr><td><code>tier</code></td><td>string | undefined</td><td>Resolved tier name, when using <code>tiers</code></td></tr>
+      <tr><td><code>banned</code></td><td>boolean | undefined</td><td>Whether the key is banned</td></tr>
+      <tr><td><code>banExpiresAt</code></td><td>number | undefined</td><td>When the ban expires (ms timestamp), if banned</td></tr>
+      <tr><td><code>violations</code></td><td>number | undefined</td><td>Current violation count, when using <code>ban</code></td></tr>
+      <tr><td><code>group</code></td><td>string | undefined</td><td>Group ID, when using <code>group</code></td></tr>
     </tbody>
   </table>
 </DocsLayout>

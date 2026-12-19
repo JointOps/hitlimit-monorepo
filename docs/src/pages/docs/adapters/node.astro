@@ -63,7 +63,8 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   window: <span class="str">'1m'</span>,
   key: (req) => {"{"}
     <span class="cm">// Extract API key from header</span>
-    <span class="kw">return</span> req.headers[<span class="str">'x-api-key'</span>] || <span class="fn">getClientIp</span>(req)
+    <span class="cm">// (fall back to the socket address, which is also the default key)</span>
+    <span class="kw">return</span> <span class="fn">String</span>(req.headers[<span class="str">'x-api-key'</span>] ?? req.socket.remoteAddress ?? <span class="str">'unknown'</span>)
   {"}"}
 {"}"})</code></pre>
   </div>
@@ -110,11 +111,13 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
 console.<span class="fn">log</span>(result)
 <span class="cm">// {"{"}
 //   allowed: true,
-//   info: {"{"} limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000, key: '...' {"}"},
+//   info: {"{"} limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000000, key: '...' {"}"},
 //   headers: {"{"} 'RateLimit-Limit': '100', ... {"}"},
 //   body: {"{"}{"}"}
 // {"}"}</span></code></pre>
   </div>
+
+  <p><code>info.resetAt</code> is a Unix timestamp in milliseconds. The <code>RateLimit-Reset</code> and <code>X-RateLimit-Reset</code> headers carry the same moment in seconds.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

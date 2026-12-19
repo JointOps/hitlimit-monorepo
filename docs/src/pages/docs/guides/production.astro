@@ -22,7 +22,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     </thead>
     <tbody>
       <tr><td>Single instance</td><td>memoryStore</td><td>Fast, no setup required</td></tr>
-      <tr><td>Single server, persistence</td><td>sqliteStore</td><td>Survives restarts</td></tr>
+      <tr><td>Single server, persistence</td><td>sqliteStore</td><td>Survives restarts when given a file <code>path</code> (default is in-memory)</td></tr>
       <tr><td>Multiple instances</td><td>redisStore</td><td>Shared state across nodes</td></tr>
       <tr><td>Multiple instances (open-source)</td><td>valkeyStore</td><td>BSD-licensed Redis alternative</td></tr>
       <tr><td>Multiple instances (high-throughput)</td><td>dragonflyStore</td><td>Multi-threaded Redis alternative</td></tr>
@@ -33,15 +33,15 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="redis-setup">Redis Setup for Production</h2>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: process.env.REDIS_URL,\n    prefix: <span class="str">&#39;api:rl:&#39;</span>\n  })\n})'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: Bun.env.REDIS_URL,\n    prefix: <span class="str">&#39;api:rl:&#39;</span>\n  })\n})'
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: process.env.REDIS_URL,\n    keyPrefix: <span class="str">&#39;api:rl:&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="cm">// hitlimit(options, handler) returns a Bun.serve fetch handler</span>\n<span class="kw">const</span> fetchHandler = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: Bun.env.REDIS_URL,\n    keyPrefix: <span class="str">&#39;api:rl:&#39;</span>\n  })\n}, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n\nBun.<span class="fn">serve</span>({ port: <span class="num">3000</span>, fetch: fetchHandler })'
   />
 
   <h2 id="environment-config">Environment-Based Configuration</h2>
 
   <RuntimeCodeTabs
-    node='<span class="kw">const</span> isProd = process.env.NODE_ENV === <span class="str">&#39;production&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: isProd ? <span class="num">100</span> : <span class="num">1000</span>,  <span class="cm">// Relaxed in dev</span>\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: isProd\n    ? <span class="fn">redisStore</span>({ url: process.env.REDIS_URL })\n    : <span class="fn">memoryStore</span>(),\n  skip: (req) => !isProd &amp;&amp; req.headers[<span class="str">&#39;x-skip-ratelimit&#39;</span>]\n})'
-    bun='<span class="kw">const</span> isProd = Bun.env.NODE_ENV === <span class="str">&#39;production&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: isProd ? <span class="num">100</span> : <span class="num">1000</span>,  <span class="cm">// Relaxed in dev</span>\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: isProd\n    ? <span class="fn">redisStore</span>({ url: Bun.env.REDIS_URL })\n    : <span class="fn">memoryStore</span>(),\n  skip: (req) => !isProd &amp;&amp; req.headers.<span class="fn">get</span>(<span class="str">&#39;x-skip-ratelimit&#39;</span>)\n})'
+    node='<span class="kw">const</span> isProd = process.env.NODE_ENV === <span class="str">&#39;production&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: isProd ? <span class="num">100</span> : <span class="num">1000</span>,  <span class="cm">// Relaxed in dev</span>\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: isProd\n    ? <span class="fn">redisStore</span>({ url: process.env.REDIS_URL })\n    : <span class="fn">memoryStore</span>(),\n  skip: (req) => !isProd &amp;&amp; !!req.headers[<span class="str">&#39;x-skip-ratelimit&#39;</span>]\n})'
+    bun='<span class="kw">const</span> isProd = Bun.env.NODE_ENV === <span class="str">&#39;production&#39;</span>\n\n<span class="kw">const</span> fetchHandler = <span class="fn">hitlimit</span>({\n  limit: isProd ? <span class="num">100</span> : <span class="num">1000</span>,  <span class="cm">// Relaxed in dev</span>\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: isProd\n    ? <span class="fn">redisStore</span>({ url: Bun.env.REDIS_URL })\n    : <span class="fn">memoryStore</span>(),\n  skip: (req) => !isProd &amp;&amp; req.headers.<span class="fn">has</span>(<span class="str">&#39;x-skip-ratelimit&#39;</span>)\n}, handler)  <span class="cm">// handler: your own fetch handler</span>'
   />
 
   <div data-runtime-content="bun">
@@ -63,7 +63,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 <span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"})
 
 process.<span class="fn">on</span>(<span class="str">'SIGTERM'</span>, <span class="kw">async</span> () => {"{"}
-  <span class="kw">await</span> store.<span class="fn">close</span>()
+  <span class="kw">await</span> store.<span class="fn">shutdown</span>?.()  <span class="cm">// Redis store: closes the ioredis connection</span>
   process.<span class="fn">exit</span>(<span class="num">0</span>)
 {"}"})</code></pre>
     </div>
@@ -71,19 +71,18 @@ process.<span class="fn">on</span>(<span class="str">'SIGTERM'</span>, <span cla
 
   <div data-runtime-content="bun">
     <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+      <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
 <span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} url: Bun.env.REDIS_URL {"}"})
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"})
 
 <span class="kw">const</span> server = Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)
-    <span class="kw">if</span> (!result.allowed) {"{"}
-      <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Rate limited'</span>, {"{"} status: <span class="num">429</span> {"}"})
-    {"}"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, srv) {"{"}
+    <span class="cm">// check() returns a ready-made 429 Response, or null when allowed</span>
+    <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, srv)
+    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
   {"}"}
 {"}"})
@@ -91,7 +90,7 @@ process.<span class="fn">on</span>(<span class="str">'SIGTERM'</span>, <span cla
 <span class="cm">// Graceful shutdown on SIGINT (Ctrl+C)</span>
 process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span class="kw">async</span> () => {"{"}
   server.<span class="fn">stop</span>()
-  <span class="kw">await</span> store.<span class="fn">close</span>()
+  <span class="kw">await</span> store.<span class="fn">shutdown</span>?.()
   process.<span class="fn">exit</span>(<span class="num">0</span>)
 {"}"})</code></pre>
     </div>
@@ -107,9 +106,9 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store,
-  <span class="fn">onError</span>(err) {"{"}
+  <span class="fn">onStoreError</span>(err, req) {"{"}
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, err)
-    <span class="kw">return</span> <span class="str">'allow'</span>  <span class="cm">// Let request through</span>
+    <span class="kw">return</span> <span class="str">'allow'</span>  <span class="cm">// Let request through (this is also the default)</span>
   {"}"}
 {"}"})
 
@@ -118,7 +117,7 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   store,
-  <span class="fn">onError</span>(err) {"{"}
+  <span class="fn">onStoreError</span>(err, req) {"{"}
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, err)
     <span class="kw">return</span> <span class="str">'deny'</span>  <span class="cm">// Block request</span>
   {"}"}
@@ -130,16 +129,39 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
     Use fail-closed (<code>'deny'</code>) for sensitive endpoints like authentication or payment processing.
   </p>
 
+  <p class="note">
+    <strong>How it behaves:</strong> without <code>onStoreError</code> the limiter fails open (<code>'allow'</code>).
+    The handler is called for any error thrown while checking the limit, including errors thrown by your own
+    <code>key</code> function or <code>response</code> formatter. A <code>'deny'</code> answers with status 429 and the fixed body
+    <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, without rate limit headers or your custom <code>response</code>.
+    The synchronous fast path (memory or SQLite store with the default key and no <code>skip</code>, <code>tiers</code>,
+    <code>ban</code> or <code>group</code>) does not call <code>onStoreError</code>.
+  </p>
+
+  <p class="note">
+    <strong>When Redis is down:</strong> the Redis-compatible stores use ioredis with its default settings, so a command issued
+    while Redis is unreachable waits in ioredis's offline queue and retry loop before it fails. Only then does
+    <code>onStoreError</code> run, so requests are delayed rather than answered immediately. The store options are only
+    <code>url</code> and <code>keyPrefix</code>; there is no timeout option.
+  </p>
+
   <h2 id="headers">Security Headers</h2>
 
-  <p>hitlimit sets standard rate limit headers:</p>
+  <p>By default hitlimit sets both the standard and the legacy <code>X-</code> rate limit headers:</p>
 
   <div class="code-block">
     <pre><code>RateLimit-Limit: <span class="num">100</span>
 RateLimit-Remaining: <span class="num">42</span>
-RateLimit-Reset: <span class="num">1640000060</span>
-Retry-After: <span class="num">27</span>  <span class="cm">// Only when limited</span></code></pre>
+RateLimit-Reset: <span class="num">1640000060</span>  <span class="cm">// Unix timestamp (seconds)</span>
+X-RateLimit-Limit: <span class="num">100</span>
+X-RateLimit-Remaining: <span class="num">42</span>
+X-RateLimit-Reset: <span class="num">1640000060</span>
+Retry-After: <span class="num">27</span>  <span class="cm">// Only when limited</span>
+X-RateLimit-Ban: true  <span class="cm">// Only when the key is banned (ban option)</span>
+X-RateLimit-Ban-Expires: <span class="num">1640001800</span></code></pre>
   </div>
+
+  <p>Turn groups off with <code>headers: {"{"} standard, legacy, retryAfter {"}"}</code> (each defaults to <code>true</code>).</p>
 
   <h2 id="custom-response">Custom Error Responses</h2>
 
@@ -147,7 +169,7 @@ Retry-After: <span class="num">27</span>  <span class="cm">// Only when limited<
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  statusCode: <span class="num">429</span>,
+  <span class="cm">// Status is always 429; limit, remaining and resetIn are added to an object response</span>
   response: {"{"}
     error: <span class="str">'rate_limit_exceeded'</span>,
     message: <span class="str">'Too many requests. Please try again later.'</span>,
@@ -162,10 +184,12 @@ Retry-After: <span class="num">27</span>  <span class="cm">// Only when limited<
 
   <div data-runtime-content="node">
     <div class="code-block">
-      <pre><code><span class="cm">// Trust X-Forwarded-For header</span>
-app.<span class="fn">set</span>(<span class="str">'trust proxy'</span>, <span class="kw">true</span>)
+      <pre><code><span class="cm">// Express: req.ip (the default key) honours the trust proxy setting.</span>
+<span class="cm">// Trust exactly the number of proxy hops you run; `true` takes the</span>
+<span class="cm">// left-most X-Forwarded-For entry, which the client can forge.</span>
+app.<span class="fn">set</span>(<span class="str">'trust proxy'</span>, <span class="num">1</span>)
 
-<span class="cm">// Or use custom key extraction</span>
+<span class="cm">// Or use custom key extraction (only safe if your proxy overwrites the header)</span>
 <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
@@ -179,20 +203,34 @@ app.<span class="fn">set</span>(<span class="str">'trust proxy'</span>, <span cl
 
   <div data-runtime-content="bun">
     <div class="code-block">
-      <pre><code><span class="cm">// Use server.requestIP() or X-Forwarded-For</span>
-Bun.<span class="fn">serve</span>({"{"}
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
-    <span class="kw">const</span> forwarded = req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)
-    <span class="kw">const</span> ip = forwarded?.split(<span class="str">','</span>)[<span class="num">0</span>].trim()
-      || <span class="kw">this</span>.<span class="fn">requestIP</span>(req)?.address
-      || <span class="str">'127.0.0.1'</span>
+      <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(ip)
+<span class="cm">// The default key is server.requestIP(req). Behind a proxy, key on the</span>
+<span class="cm">// forwarded address instead (the key function only receives the Request).</span>
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  key: (req) => req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
+{"}"})
+
+Bun.<span class="fn">serve</span>({"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+    <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
+    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
     <span class="cm">// ...</span>
   {"}"}
 {"}"})</code></pre>
     </div>
   </div>
+
+  <p class="note">
+    <strong>Default keys differ by adapter:</strong> Express and NestJS use <code>req.ip</code>, Fastify uses <code>request.ip</code>
+    (configure Fastify's <code>trustProxy</code>), and <code>Bun.serve</code> uses <code>server.requestIP()</code>.
+    The Hono adapters use the left-most <code>X-Forwarded-For</code> value, then <code>X-Real-IP</code>, then the constant
+    <code>'unknown'</code>, without checking for a trusted proxy, so the header can be forged and clients without it share one bucket.
+    The Elysia plugin's default key is always <code>'unknown'</code>, so every client shares one bucket.
+    With Hono and Elysia, pass an explicit <code>key</code>.
+  </p>
 
   <h2 id="checklist">Production Checklist</h2>
 

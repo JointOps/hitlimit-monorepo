@@ -320,14 +320,14 @@ function generateBarChart(value: number, maxValue: number, maxBars: number = 20)
 function generateNodeHero(data: OutputJson): string {
   const multi10k = data.node.memory?.multi10k
   if (!multi10k) return '**High-performance rate limiting** for Node.js.'
-  return `**${formatOps(multi10k.opsPerSec)} ops/sec** at 10K unique IPs. Zero dependencies. One line to protect any Node.js API.`
+  return `**${formatOps(multi10k.opsPerSec)} ops/sec** at 10K unique IPs. No third-party runtime dependencies. One line to protect any Node.js API.`
 }
 
 function generateBunHero(data: OutputJson): string {
   const singleIp = data.bun.memory?.singleIp
   const multi10k = data.bun.memory?.multi10k
   if (!singleIp || !multi10k) return '**High-performance rate limiting** built for Bun.'
-  return `**${formatOps(singleIp.opsPerSec)} ops/sec** on memory. **${formatOps(multi10k.opsPerSec)} at 10K IPs**. Native bun:sqlite. Atomic Redis Lua. Postgres. Zero dependencies.`
+  return `**${formatOps(singleIp.opsPerSec)} ops/sec** on memory. **${formatOps(multi10k.opsPerSec)} at 10K IPs**. Native bun:sqlite. Atomic Redis Lua. Postgres. No third-party runtime dependencies.`
 }
 
 function generateNodeStoreTable(data: OutputJson): string {

@@ -18,8 +18,8 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <p>For small deployments, the memory store works well:</p>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>({\n    cleanupInterval: <span class="num">60000</span>\n  })\n})'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>\n})'
+    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>()  <span class="cm">// expired entries are swept every 10s</span>\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// Memory store is the default</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>\n  }, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n})'
   />
 
   <h2 id="horizontal-scaling">Horizontal Scaling with Redis</h2>
@@ -27,23 +27,17 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <p>For multiple instances, use Redis to share state:</p>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis-cluster:6379&#39;</span>,\n    prefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis-cluster:6379&#39;</span>,\n    prefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis:6379&#39;</span>,\n    keyPrefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> fetchHandler = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis:6379&#39;</span>,\n    keyPrefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n}, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n\nBun.<span class="fn">serve</span>({ fetch: fetchHandler })'
   />
 
-  <h2 id="redis-cluster">Redis Cluster Configuration</h2>
+  <h2 id="redis-cluster">Redis Cluster</h2>
 
-  <div class="code-block">
-    <pre><code><span class="kw">import</span> Redis <span class="kw">from</span> <span class="str">'ioredis'</span>
-
-<span class="kw">const</span> cluster = <span class="kw">new</span> Redis.<span class="fn">Cluster</span>([
-  {"{"} host: <span class="str">'node1'</span>, port: <span class="num">6379</span> {"}"},
-  {"{"} host: <span class="str">'node2'</span>, port: <span class="num">6379</span> {"}"},
-  {"{"} host: <span class="str">'node3'</span>, port: <span class="num">6379</span> {"}"}
-])
-
-<span class="fn">redisStore</span>({"{"} client: cluster {"}"})</code></pre>
-  </div>
+  <p>
+    The Redis store takes only two options, <code>url</code> and <code>keyPrefix</code>, and opens its own single-node
+    ioredis connection from the URL. You cannot pass in an existing client, and Redis Cluster is not supported.
+    Point all instances at the same Redis (or Valkey / Dragonfly) server.
+  </p>
 
   <h2 id="multi-tier">Multi-Tier Rate Limiting</h2>
 
@@ -144,8 +138,8 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
     <li><strong>Keep keys short</strong> — Shorter keys reduce memory and storage overhead.</li>
     <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters.</li>
     <li><strong>Skip health checks</strong> — Exclude <code>/health</code> and monitoring endpoints from rate limiting.</li>
-    <li><strong>Set prefix per service</strong> — When multiple services share Redis, use distinct prefixes to avoid key collisions.</li>
-    <li><strong>Fail open in production</strong> — Configure <code>onError</code> to return <code>'allow'</code> so a Redis outage doesn't block all requests.</li>
+    <li><strong>Set <code>keyPrefix</code> per service</strong> — When multiple services share Redis, use distinct <code>keyPrefix</code> values to avoid key collisions. Limiters that share one store must also use different keys (for example <code>auth:</code> / <code>read:</code> as above), or they share a counter.</li>
+    <li><strong>Fail open in production</strong> — <code>onStoreError</code> defaults to <code>'allow'</code>, so a Redis outage doesn't block all requests. While Redis is unreachable, each check first waits in ioredis's offline queue and retry loop before <code>onStoreError</code> runs; the store has no timeout option.</li>
   </ul>
 </DocsLayout>
 

@@ -38,7 +38,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
       </div>
       <span class="code-filename">server.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
 <span class="cm">// Tier configuration from your pricing page</span>
@@ -48,7 +48,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
   enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
 {"}"} <span class="kw">as const</span>
 
-<span class="kw">const</span> apiLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>({"{"}
   store: <span class="fn">redisStore</span>({"{"} url: Bun.env.REDIS_URL {"}"}),
 
   tiers: TIER_LIMITS,
@@ -58,10 +58,14 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
     <span class="kw">return</span> <span class="fn">getUserTier</span>(req) || <span class="str">'free'</span>
   {"}"},
 
-  <span class="cm">// Rate limit by workspace, not individual user</span>
+  <span class="cm">// Rate limit by workspace, not individual user.</span>
+  <span class="cm">// The key function receives only the Request (no server), so for</span>
+  <span class="cm">// anonymous callers use a header set by your proxy.</span>
   key: (req) => {"{"}
     <span class="kw">const</span> user = <span class="fn">getUser</span>(req)
-    <span class="kw">return</span> user ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span> : <span class="fn">getIP</span>(req)
+    <span class="kw">return</span> user
+      ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span>
+      : <span class="str">`ip:</span>${"{"}req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>{"}"}<span class="str">`</span>
   {"}"},
 
   <span class="cm">// Custom response matching your API style</span>
@@ -74,7 +78,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 
 Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
     <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
 
     <span class="cm">// Skip rate limiting for health checks</span>
@@ -82,35 +86,25 @@ Bun.<span class="fn">serve</span>({"{"}
       <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
     {"}"}
 
-    <span class="kw">const</span> {"{"} allowed, remaining, reset, limit {"}"} = <span class="kw">await</span> apiLimiter.<span class="fn">check</span>(req)
-
-    <span class="kw">const</span> headers = {"{"}
-      <span class="str">'X-RateLimit-Limit'</span>: String(limit),
-      <span class="str">'X-RateLimit-Remaining'</span>: String(remaining),
-      <span class="str">'X-RateLimit-Reset'</span>: String(reset),
-      <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>
-    {"}"}
-
-    <span class="kw">if</span> (!allowed) {"{"}
-      <span class="kw">return</span> Response.<span class="fn">json</span>(
-        {"{"}
-          error: <span class="str">'RATE_LIMITED'</span>,
-          message: <span class="str">'Rate limit exceeded'</span>,
-          upgrade: <span class="str">'https://example.com/pricing'</span>
-        {"}"},
-        {"{"} status: <span class="num">429</span>, headers: {"{"} ...headers, <span class="str">'Retry-After'</span>: String(reset) {"}"} {"}"}
-      )
-    {"}"}
+    <span class="cm">// check() returns null when allowed, or a 429 Response with the JSON body</span>
+    <span class="cm">// from `response` plus RateLimit-*, X-RateLimit-* and Retry-After headers</span>
+    <span class="kw">const</span> limited = <span class="kw">await</span> apiLimiter.<span class="fn">check</span>(req, server)
+    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
 
     <span class="cm">// Route handling</span>
     <span class="kw">if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/api/projects'</span>)) {"{"}
-      <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} projects: [] {"}"}, {"{"} headers {"}"})
+      <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} projects: [] {"}"})
     {"}"}
 
-    <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} status: <span class="str">'ok'</span> {"}"}, {"{"} headers {"}"})
+    <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} status: <span class="str">'ok'</span> {"}"})
   {"}"}
 {"}"})</code></pre>
   </div>
+
+  <p>
+    <code>check()</code> does not add rate limit headers to allowed responses. If you want them on every response,
+    use <code>hitlimit(options, handler)</code> as the <code>fetch</code> handler instead; it adds the headers to the handler's response.
+  </p>
 
   <h2 id="elysia-version">Elysia Version</h2>
 
@@ -142,6 +136,8 @@ Bun.<span class="fn">serve</span>({"{"}
     tier: ({"{"} request {"}"}) => {"{"}
       <span class="kw">return</span> <span class="fn">getUserTier</span>(request) || <span class="str">'free'</span>
     {"}"},
+    <span class="cm">// Always pass a key: the plugin's default key is the constant 'unknown'.</span>
+    <span class="cm">// Here all anonymous callers deliberately share one 'anonymous' bucket.</span>
     key: ({"{"} request {"}"}) => {"{"}
       <span class="kw">const</span> user = <span class="fn">getUser</span>(request)
       <span class="kw">return</span> user ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span> : <span class="str">'anonymous'</span>
@@ -161,14 +157,15 @@ Bun.<span class="fn">serve</span>({"{"}
   <h2 id="key-points">Key Points</h2>
 
   <ul>
-    <li><strong>Per-workspace limits:</strong> Rate limits are shared across all users in a workspace, preventing one power user from exhausting the team's quota</li>
+    <li><strong>Per-workspace limits:</strong> Rate limits are shared across all users in a workspace, so the quota matches the plan rather than growing with the number of users (one heavy user can use up the shared quota; add a per-user limiter if that matters)</li>
     <li><strong>Redis for distributed state:</strong> When running multiple Bun instances behind a load balancer, Redis ensures rate limit counters are shared across all nodes</li>
     <li><strong>Bun.env for configuration:</strong> Uses <code>Bun.env.REDIS_URL</code> instead of <code>process.env</code> for Bun-native environment variable access</li>
     <li><strong>100/hour for free tier:</strong> Enough for basic integrations, but encourages upgrade for heavy use</li>
     <li><strong>5,000/hour for pro:</strong> ~83 req/min — sufficient for most SaaS integrations</li>
-    <li><strong>Infinity for enterprise:</strong> No rate limit enforced, but requests are still tracked for analytics</li>
+    <li><strong>Infinity for enterprise:</strong> No rate limit enforced; these requests skip the store entirely, so they are not counted or tracked</li>
     <li><strong>Custom JSON responses:</strong> Return structured error bodies that match your API convention, including an upgrade URL for monetization</li>
     <li><strong>Health check skip:</strong> Always bypass rate limiting for health check endpoints used by load balancers and uptime monitors</li>
+    <li><strong><code>createHitLimit</code> vs <code>hitlimit</code>:</strong> <code>createHitLimit(options).check(req, server)</code> returns a ready 429 <code>Response</code> or <code>null</code>, for use inside your own <code>fetch</code>; <code>hitlimit(options, handler)</code> wraps a handler and adds rate limit headers to every response</li>
   </ul>
 
 </DocsLayout>

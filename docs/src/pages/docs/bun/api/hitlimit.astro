@@ -17,7 +17,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
   />
 
   <p>
-    The <code>@joint-ops/hitlimit-bun</code> package exports two functions for rate limiting:
+    The <code>@joint-ops/hitlimit-bun</code> package exports two main functions for rate limiting (it also exports <code>memoryStore</code>, <code>checkLimit</code>, the <code>DEFAULT_*</code> constants and types; other stores are imported from <code>@joint-ops/hitlimit-bun/stores/*</code>):
   </p>
   <ul>
     <li><code>hitlimit(options, handler)</code> — wraps a request handler, returns a Bun-compatible fetch function</li>
@@ -60,7 +60,7 @@ Bun.<span class="fn">serve</span>({"{"}
   <div class="code-block">
     <pre><code><span class="kw">function</span> <span class="fn">createHitLimit</span>(options: HitLimitOptions): {"{"}
   <span class="fn">check</span>(req: Request, server: BunServer): Promise&lt;Response | <span class="kw">null</span>&gt;
-  <span class="fn">reset</span>(key: <span class="kw">string</span>): <span class="kw">void</span>
+  <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
 {"}"}</code></pre>
   </div>
 
@@ -99,23 +99,24 @@ Bun.<span class="fn">serve</span>({"{"}
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Maximum requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window duration (e.g., <code>'1m'</code>, <code>'1h'</code>, or milliseconds)</td></tr>
-      <tr><td><code>key</code></td><td>(req, server) =&gt; string</td><td>-</td><td>Key extraction function</td></tr>
+      <tr><td><code>key</code></td><td>(req: Request) =&gt; string | Promise&lt;string&gt;</td><td>client IP via <code>server.requestIP(req)</code>, else <code>'unknown'</code></td><td>Key extraction function. It receives only <code>req</code>, not <code>server</code></td></tr>
       <tr><td><code>store</code></td><td>HitLimitStore</td><td>memoryStore()</td><td>Storage backend (memory, sqlite, redis)</td></tr>
-      <tr><td><code>skip</code></td><td>(req, server) =&gt; boolean</td><td>-</td><td>Skip rate limiting for certain requests</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td>-</td><td>Rate limit response headers configuration</td></tr>
-      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td>-</td><td>Custom error response body</td></tr>
+      <tr><td><code>skip</code></td><td>(req: Request) =&gt; boolean | Promise&lt;boolean&gt;</td><td>-</td><td>Skip rate limiting for certain requests</td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers configuration</td></tr>
+      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object bodies also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code>; a function's return value is sent as-is</td></tr>
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations with per-tier <code>limit</code> and <code>window</code></td></tr>
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Function to resolve which tier a request belongs to</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban clients after repeated violations (<code>threshold</code> + <code>duration</code>)</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; void</td><td>-</td><td>Handler called when the store throws</td></tr>
+      <tr><td><code>group</code></td><td>string | (req) =&gt; string</td><td>-</td><td>Group identifier; namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code></td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code></td><td>Handler called when the store (or key function) throws. <code>'deny'</code> sends a 429</td></tr>
     </tbody>
   </table>
 
   <h2 id="adapter-usage">Adapter Usage</h2>
 
   <p>
-    For Elysia and Hono, use the built-in adapters.
-    Adapters handle key extraction, headers, and error responses automatically.
+    For Elysia and Hono, use the built-in adapters. They set rate limit headers and send the 429 response automatically.
+    Default keys differ. The Hono adapter keys on <code>X-Forwarded-For</code>, then <code>X-Real-IP</code>, then <code>'unknown'</code>. The Elysia plugin does not extract a client IP: its default key is the constant <code>'unknown'</code> (one counter shared by all clients), so always pass a <code>key</code> with Elysia.
   </p>
 
   <h3>Elysia Plugin</h3>
@@ -133,7 +134,12 @@ Bun.<span class="fn">serve</span>({"{"}
 <span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
-  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    limit: <span class="num">100</span>,
+    window: <span class="str">'1m'</span>,
+    <span class="cm">// Required for per-client limits (default key is the constant 'unknown')</span>
+    <span class="fn">key</span>: ({"{"} request {"}"}) => request.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>]?.<span class="fn">trim</span>() || <span class="str">'anonymous'</span>
+  {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello!'</span>)
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
@@ -163,7 +169,7 @@ Bun.<span class="fn">serve</span>({"{"} port: <span class="num">3000</span>, fet
     For full adapter documentation, see
     <a href="/docs/bun/bun-serve">Bun.serve</a>,
     <a href="/docs/bun/elysia">Elysia Plugin</a>, and
-    <a href="/docs/bun/hono">Hono Middleware</a>.
+    <a href="/docs/adapters/hono">Hono Middleware</a>.
   </p>
 
   <h2 id="advanced">Advanced Usage</h2>
@@ -282,6 +288,7 @@ Bun.<span class="fn">serve</span>({"{"}
   store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"}),
   <span class="fn">onStoreError</span>(error) {"{"}
     console.<span class="fn">error</span>(<span class="str">'Store error:'</span>, error)
+    <span class="kw">return</span> <span class="str">'allow'</span> <span class="cm">// fail-open; return 'deny' to send a 429 instead</span>
   {"}"}
 {"}"})</code></pre>
   </div>

@@ -96,7 +96,7 @@ const requirements: Requirement[] = [
     name: 'pnpm',
     command: 'pnpm',
     versionFlag: '--version',
-    minVersion: '8.0.0',
+    minVersion: '9.0.0',
     installUrl: 'https://pnpm.io/installation',
     installInstructions: [
       'Install via npm:',
@@ -263,7 +263,7 @@ function runTests(): boolean {
 
   // Run Node.js tests
   log.info('Testing hitlimit...')
-  if (!runCommand('pnpm turbo run test --filter=hitlimit', 'Node.js tests')) {
+  if (!runCommand('pnpm turbo run test --filter=@joint-ops/hitlimit', 'Node.js tests')) {
     return false
   }
 
@@ -342,7 +342,7 @@ ${c.bold}Quick Commands:${c.reset}
 
   ${c.cyan}pnpm test${c.reset}              Run all tests
   ${c.cyan}pnpm build${c.reset}             Build all packages
-  ${c.cyan}pnpm benchmark${c.reset}         Run benchmarks
+  ${c.cyan}pnpm benchmark:cli quick${c.reset} Run benchmarks
   ${c.cyan}pnpm docs:dev${c.reset}          Start docs dev server
 
 ${c.bold}Package-Specific:${c.reset}

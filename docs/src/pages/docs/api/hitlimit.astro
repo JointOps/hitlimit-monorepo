@@ -20,7 +20,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <h2 id="signature">Function Signature</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">function</span> <span class="fn">hitlimit</span>(options: HitlimitOptions): Middleware</code></pre>
+    <pre><code><span class="kw">function</span> <span class="fn">hitlimit</span>(options?: HitLimitOptions&lt;Request&gt;): Middleware</code></pre>
   </div>
 
   <h2 id="parameters">Parameters</h2>
@@ -30,7 +30,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><th>Parameter</th><th>Type</th><th>Required</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>options</code></td><td>HitlimitOptions</td><td>Yes</td><td>Configuration object</td></tr>
+      <tr><td><code>options</code></td><td>HitLimitOptions</td><td>No</td><td>Configuration object (defaults to <code>{"{}"}</code>)</td></tr>
     </tbody>
   </table>
 
@@ -43,26 +43,26 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Max requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window duration</td></tr>
-      <tr><td><code>key</code></td><td>(req) => string</td><td>req.ip</td><td>Key extraction function</td></tr>
+      <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Key extraction function</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
-      <tr><td><code>skip</code></td><td>(req) => boolean</td><td>undefined</td><td>Skip rate limiting</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td>-</td><td>Rate limit response headers</td></tr>
-      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td>-</td><td>Custom error response body</td></tr>
+      <tr><td><code>skip</code></td><td>(req) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Skip rate limiting</td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers</td></tr>
+      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations</td></tr>
       <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Resolve tier name per request</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban after repeated violations</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; void</td><td>-</td><td>Handler when the store throws</td></tr>
-      <tr><td><code>logger</code></td><td>{"{"} warn(msg): void {"}"}</td><td>-</td><td>Logger for internal events</td></tr>
-      <tr><td><code>group</code></td><td>string | (req) =&gt; string</td><td>-</td><td>Group identifier for shared limits</td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store, or the <code>key</code>/<code>tier</code>/<code>group</code> function, throws. <code>'deny'</code> responds 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code></td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Accepted but not currently used by the limiter</td></tr>
+      <tr><td><code>group</code></td><td>string | (req) =&gt; string | Promise&lt;string&gt;</td><td>-</td><td>Namespaces the key as <code>group:&lt;id&gt;:&lt;key&gt;</code>. To share one limit across all clients in a group, also set <code>key</code> to a constant</td></tr>
     </tbody>
   </table>
 
   <h2 id="returns">Return Value</h2>
 
-  <p>Returns a middleware function compatible with Express, Fastify, Hono, and other frameworks.</p>
+  <p>Returns Express (Connect-style) middleware. For other frameworks use the matching subpath export: <code>@joint-ops/hitlimit/fastify</code>, <code>@joint-ops/hitlimit/hono</code> or <code>@joint-ops/hitlimit/nest</code>.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">type</span> Middleware = (req: Request, res: Response, next: NextFunction) => <span class="kw">void</span></code></pre>
+    <pre><code><span class="kw">type</span> Middleware = (req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;</code></pre>
   </div>
 
   <h2 id="basic-example">Basic Example</h2>
@@ -94,15 +94,15 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <h2 id="advanced-example">Advanced Example</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => req.headers[<span class="str">'x-api-key'</span>] || req.socket.remoteAddress,
+  key: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || req.ip || <span class="str">'unknown'</span>,
   store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"}),
-  skip: (req) => req.url === <span class="str">'/health'</span>,
+  skip: (req) => req.path === <span class="str">'/health'</span>,
   headers: {"{"} standard: <span class="kw">true</span>, retryAfter: <span class="kw">true</span> {"}"},
   response: (info) => ({"{"}
     error: <span class="str">'Rate limit exceeded'</span>,
@@ -120,9 +120,12 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 RateLimit-Limit: <span class="num">100</span>
 RateLimit-Remaining: <span class="num">0</span>
 RateLimit-Reset: <span class="num">1640000060</span>
+X-RateLimit-Limit: <span class="num">100</span>
+X-RateLimit-Remaining: <span class="num">0</span>
+X-RateLimit-Reset: <span class="num">1640000060</span>
 Retry-After: <span class="num">60</span>
 
-{"{"} <span class="str">"error"</span>: <span class="str">"Too Many Requests"</span> {"}"}</code></pre>
+{"{"} <span class="str">"hitlimit"</span>: <span class="kw">true</span>, <span class="str">"message"</span>: <span class="str">"Whoa there! Rate limit exceeded."</span>, <span class="str">"limit"</span>: <span class="num">100</span>, <span class="str">"remaining"</span>: <span class="num">0</span>, <span class="str">"resetIn"</span>: <span class="num">60</span> {"}"}</code></pre>
   </div>
 </DocsLayout>
 

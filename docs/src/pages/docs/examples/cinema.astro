@@ -70,7 +70,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   limit: <span class="num">5</span>,
   window: <span class="str">'10m'</span>,
   key: (req) => {"{"}
-    <span class="cm">// Combine user and IP to catch multi-account abuse</span>
+    <span class="cm">// One counter per account + IP pair. Each account still gets its own</span>
+    <span class="cm">// counter on a shared IP, so add an IP-only limiter to catch multi-account abuse.</span>
     <span class="kw">return</span> <span class="str">`hold:</span>${"{"} req.user?.id || <span class="str">'guest'</span> {"}"}:<span class="str"></span>${"{"} req.ip {"}"}<span class="str">`</span>
   {"}"},
   response: (info) => ({"{"}
@@ -87,7 +88,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   limit: <span class="num">3</span>,
   window: <span class="str">'1h'</span>,
   key: (req) => {"{"}
-    <span class="cm">// Track by user, IP, and payment method</span>
+    <span class="cm">// Track by user and IP</span>
     <span class="kw">const</span> userId = req.user?.id || <span class="str">'guest'</span>
     <span class="kw">return</span> <span class="str">`purchase:</span>${"{"} userId {"}"}:<span class="str"></span>${"{"} req.ip {"}"}<span class="str">`</span>
   {"}"},
@@ -98,10 +99,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   onStoreError: () => <span class="str">'deny'</span> <span class="cm">// Critical - always fail closed</span>
 {"}"})
 
-<span class="cm">// Per-showing ticket limit (max tickets per person per showing)</span>
+<span class="cm">// Per-showing limit (max purchase requests per person per showing).</span>
+<span class="cm">// Rate limits count requests, not tickets: cap tickets per order in your handler.</span>
 <span class="kw">export const</span> perShowingLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
-  limit: <span class="num">10</span>, <span class="cm">// Max 10 tickets per person per showing</span>
+  limit: <span class="num">10</span>, <span class="cm">// Max 10 purchase requests per person per showing</span>
   window: <span class="str">'7d'</span>,
   key: (req) => {"{"}
     <span class="kw">const</span> showingId = req.body.showingId
@@ -109,7 +111,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   {"}"},
   response: () => ({"{"}
     error: <span class="str">'TICKET_LIMIT'</span>,
-    message: <span class="str">'Maximum ticket limit reached for this showing.'</span>
+    message: <span class="str">'Maximum number of purchases reached for this showing.'</span>
   {"}"}),
   onStoreError: () => <span class="str">'deny'</span>
 {"}"})</code></pre>
@@ -202,10 +204,10 @@ router.<span class="fn">post</span>(<span class="str">'/purchase'</span>,
   onStoreError: () => <span class="str">'deny'</span>
 {"}"})
 
-<span class="cm">// Limit tickets per premiere showing</span>
+<span class="cm">// Limit purchase requests per premiere showing (count tickets in your handler)</span>
 <span class="kw">export const</span> premiereTicketLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
-  limit: <span class="num">4</span>, <span class="cm">// Max 4 tickets during premiere</span>
+  limit: <span class="num">4</span>, <span class="cm">// Max 4 purchase requests during premiere</span>
   window: <span class="str">'7d'</span>,
   key: (req) => <span class="str">`premiere:tickets:</span>${"{"} req.user?.id {"}"}:<span class="str"></span>${"{"} req.body.showingId {"}"}<span class="str">`</span>,
   skip: <span class="kw">async</span> (req) => {"{"}
@@ -213,7 +215,7 @@ router.<span class="fn">post</span>(<span class="str">'/purchase'</span>,
   {"}"},
   response: () => ({"{"}
     error: <span class="str">'PREMIERE_TICKET_LIMIT'</span>,
-    message: <span class="str">'Maximum 4 tickets per person during premiere period.'</span>
+    message: <span class="str">'Maximum 4 purchases per person during premiere period.'</span>
   {"}"}),
   onStoreError: () => <span class="str">'deny'</span>
 {"}"})</code></pre>
@@ -262,8 +264,8 @@ router.<span class="fn">post</span>(<span class="str">'/purchase'</span>,
   <h2 id="best-practices">Cinema Booking Best Practices</h2>
 
   <ul>
-    <li><strong>Combine user + IP:</strong> Catch multi-account abuse by keying on both identifiers</li>
-    <li><strong>Per-showing limits:</strong> Prevent bulk buying for specific showtimes</li>
+    <li><strong>Key on the identifier you want to cap:</strong> A user + IP key gives every account its own counter; to catch multi-account abuse from one IP, add a limiter keyed on IP alone</li>
+    <li><strong>Per-showing limits:</strong> Limit purchase requests for specific showtimes; cap ticket quantity per order in your handler</li>
     <li><strong>Dynamic premiere detection:</strong> Automatically apply stricter limits for new releases</li>
     <li><strong>Seat hold timeouts:</strong> Combine rate limiting with short hold expiration (5-10 min)</li>
     <li><strong>Virtual queues for mega-releases:</strong> Rate limiting alone won't handle viral demand</li>

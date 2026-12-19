@@ -26,6 +26,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 
   <ul>
     <li><strong>Login:</strong> 5 attempts per 15 minutes (per email + IP)</li>
+    <li><strong>Login (email-only):</strong> 10 attempts per 15 minutes per account, across all IPs</li>
     <li><strong>Registration:</strong> 3 accounts per hour (per IP)</li>
     <li><strong>Password reset:</strong> 3 requests per hour (prevents enumeration)</li>
   </ul>
@@ -34,7 +35,7 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/rate-limits/auth.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
 <span class="kw">const</span> redis = <span class="fn">redisStore</span>({"{"}
@@ -42,16 +43,20 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
   keyPrefix: <span class="str">'auth:rl:'</span>
 {"}"})
 
-<span class="cm">// Login - strict limits per email + IP</span>
-<span class="kw">export const</span> loginLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="cm">// Key functions only receive the Request. Behind a proxy that sets</span>
+<span class="cm">// X-Forwarded-For, take its first entry (clients can forge it otherwise).</span>
+<span class="kw">const</span> <span class="fn">clientIp</span> = (req: Request) =>
+  req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
+
+<span class="cm">// Login - strict limits per (email, IP) pair</span>
+<span class="kw">export const</span> loginLimit = <span class="fn">createHitLimit</span>({"{"}
   store: redis,
   limit: <span class="num">5</span>,
   window: <span class="str">'15m'</span>,
   key: <span class="kw">async</span> (req) => {"{"}
     <span class="kw">const</span> body = <span class="kw">await</span> req.<span class="fn">clone</span>().<span class="fn">json</span>()
     <span class="kw">const</span> email = body.email?.<span class="fn">toLowerCase</span>() ?? <span class="str">''</span>
-    <span class="kw">const</span> ip = req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>) ?? <span class="str">'unknown'</span>
-    <span class="kw">return</span> <span class="str">`login:</span>${"{"}email{"}"}<span class="str">:</span>${"{"}ip{"}"}<span class="str">`</span>
+    <span class="kw">return</span> <span class="str">`login:</span>${"{"}email{"}"}<span class="str">:</span>${"{"}<span class="fn">clientIp</span>(req){"}"}<span class="str">`</span>
   {"}"},
   response: (info) => ({"{"}
     error: <span class="str">'LOGIN_RATE_LIMITED'</span>,
@@ -61,15 +66,28 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
   onStoreError: () => <span class="str">'deny'</span> <span class="cm">// Security-critical: always fail closed</span>
 {"}"})
 
+<span class="cm">// Login - per account across all IPs (catches many IPs targeting one email)</span>
+<span class="kw">export const</span> loginEmailLimit = <span class="fn">createHitLimit</span>({"{"}
+  store: redis,
+  limit: <span class="num">10</span>,
+  window: <span class="str">'15m'</span>,
+  key: <span class="kw">async</span> (req) => {"{"}
+    <span class="kw">const</span> body = <span class="kw">await</span> req.<span class="fn">clone</span>().<span class="fn">json</span>()
+    <span class="kw">return</span> <span class="str">`login:email:</span>${"{"}body.email?.<span class="fn">toLowerCase</span>() ?? <span class="str">''</span>{"}"}<span class="str">`</span>
+  {"}"},
+  response: () => ({"{"}
+    error: <span class="str">'ACCOUNT_RATE_LIMITED'</span>,
+    message: <span class="str">'Too many login attempts for this account. Please try again later.'</span>
+  {"}"}),
+  onStoreError: () => <span class="str">'deny'</span>
+{"}"})
+
 <span class="cm">// Registration - prevent spam accounts</span>
-<span class="kw">export const</span> registrationLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> registrationLimit = <span class="fn">createHitLimit</span>({"{"}
   store: redis,
   limit: <span class="num">3</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => {"{"}
-    <span class="kw">const</span> ip = req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>) ?? <span class="str">'unknown'</span>
-    <span class="kw">return</span> <span class="str">`register:</span>${"{"}ip{"}"}<span class="str">`</span>
-  {"}"},
+  key: (req) => <span class="str">`register:</span>${"{"}<span class="fn">clientIp</span>(req){"}"}<span class="str">`</span>,
   response: () => ({"{"}
     error: <span class="str">'REGISTRATION_LIMIT'</span>,
     message: <span class="str">'Too many registration attempts. Please try again later.'</span>
@@ -78,15 +96,14 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 {"}"})
 
 <span class="cm">// Password reset - strict (prevent enumeration + spam)</span>
-<span class="kw">export const</span> passwordResetLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> passwordResetLimit = <span class="fn">createHitLimit</span>({"{"}
   store: redis,
   limit: <span class="num">3</span>,
   window: <span class="str">'1h'</span>,
   key: <span class="kw">async</span> (req) => {"{"}
     <span class="kw">const</span> body = <span class="kw">await</span> req.<span class="fn">clone</span>().<span class="fn">json</span>()
     <span class="kw">const</span> email = body.email?.<span class="fn">toLowerCase</span>() ?? <span class="str">''</span>
-    <span class="kw">const</span> ip = req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>) ?? <span class="str">'unknown'</span>
-    <span class="kw">return</span> <span class="str">`password-reset:</span>${"{"}email{"}"}<span class="str">:</span>${"{"}ip{"}"}<span class="str">`</span>
+    <span class="kw">return</span> <span class="str">`password-reset:</span>${"{"}email{"}"}<span class="str">:</span>${"{"}<span class="fn">clientIp</span>(req){"}"}<span class="str">`</span>
   {"}"},
   response: () => ({"{"}
     <span class="cm">// Intentionally vague to prevent email enumeration</span>
@@ -104,16 +121,20 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/server.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} loginLimit, registrationLimit, passwordResetLimit {"}"} <span class="kw">from</span> <span class="str">'./rate-limits/auth'</span>
+    <pre><code><span class="kw">import</span> {"{"} loginLimit, loginEmailLimit, registrationLimit, passwordResetLimit {"}"} <span class="kw">from</span> <span class="str">'./rate-limits/auth'</span>
 
 Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
     <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
+
+    <span class="cm">// check(req, server) returns a 429 Response, or null when allowed</span>
 
     <span class="cm">// POST /auth/login</span>
     <span class="kw">if</span> (url.pathname === <span class="str">'/auth/login'</span> && req.method === <span class="str">'POST'</span>) {"{"}
-      <span class="kw">const</span> limited = <span class="kw">await</span> <span class="fn">loginLimit</span>(req)
+      <span class="kw">const</span> limited =
+        (<span class="kw">await</span> loginEmailLimit.<span class="fn">check</span>(req, server)) ??
+        (<span class="kw">await</span> loginLimit.<span class="fn">check</span>(req, server))
       <span class="kw">if</span> (limited) <span class="kw">return</span> limited
       <span class="cm">// ... handle login</span>
       <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} ok: <span class="kw">true</span> {"}"})
@@ -121,7 +142,7 @@ Bun.<span class="fn">serve</span>({"{"}
 
     <span class="cm">// POST /auth/register</span>
     <span class="kw">if</span> (url.pathname === <span class="str">'/auth/register'</span> && req.method === <span class="str">'POST'</span>) {"{"}
-      <span class="kw">const</span> limited = <span class="kw">await</span> <span class="fn">registrationLimit</span>(req)
+      <span class="kw">const</span> limited = <span class="kw">await</span> registrationLimit.<span class="fn">check</span>(req, server)
       <span class="kw">if</span> (limited) <span class="kw">return</span> limited
       <span class="cm">// ... handle registration</span>
       <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} ok: <span class="kw">true</span> {"}"})
@@ -129,7 +150,7 @@ Bun.<span class="fn">serve</span>({"{"}
 
     <span class="cm">// POST /auth/password/forgot</span>
     <span class="kw">if</span> (url.pathname === <span class="str">'/auth/password/forgot'</span> && req.method === <span class="str">'POST'</span>) {"{"}
-      <span class="kw">const</span> limited = <span class="kw">await</span> <span class="fn">passwordResetLimit</span>(req)
+      <span class="kw">const</span> limited = <span class="kw">await</span> passwordResetLimit.<span class="fn">check</span>(req, server)
       <span class="kw">if</span> (limited) <span class="kw">return</span> limited
       <span class="cm">// ... handle password reset</span>
       <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} ok: <span class="kw">true</span> {"}"})
@@ -146,14 +167,19 @@ Bun.<span class="fn">serve</span>({"{"}
     <li>
       <strong>Always fail closed for auth:</strong> Every limiter uses <code>onStoreError: () =&gt; 'deny'</code>.
       If your Redis store is unavailable, it is safer to reject requests than to allow unlimited login attempts.
+      Note that the rejection is not immediate: each command first waits in ioredis's offline queue and retry loop,
+      and only when it fails does <code>onStoreError</code> run. The store has no timeout option. The deny response is
+      the fixed body <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>. A key function that throws
+      (for example on a body that isn't JSON) is handled the same way.
     </li>
     <li>
       <strong>Clone the request before reading the body:</strong> <code>req.clone().json()</code> ensures the
       original request body remains available for your route handler.
     </li>
     <li>
-      <strong>Combine email + IP keys for login:</strong> This prevents both credential stuffing (many emails
-      from one IP) and targeted brute force (many IPs targeting one email).
+      <strong>Layer login keys:</strong> a key is one exact string, so an email + IP key gives every IP its own
+      counter for the same account. <code>loginEmailLimit</code>, keyed on the email alone, is what stops targeted brute force
+      (many IPs targeting one email); add an IP-only limiter to cap credential stuffing (many emails from one IP).
     </li>
     <li>
       <strong>Use vague password reset messages:</strong> A generic "If an account exists..." response prevents

@@ -24,6 +24,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="basic-usage">Basic Usage</h2>
 
+  <p><strong>Important: always pass a <code>key</code>.</strong> The Elysia plugin's default key is the constant string <code>'unknown'</code>, and it does not extract a client IP. Without a <code>key</code> function, every client shares one counter: <code>limit: 100</code> means 100 requests per window for the whole app, not per client. The <code>key</code> function receives <code>{"{"} request {"}"}</code>. The examples below key on the first <code>X-Forwarded-For</code> entry, which is only trustworthy behind a proxy that sets it.</p>
+
   <p>Add rate limiting to your Elysia application:</p>
 
   <div class="code-block">
@@ -41,7 +43,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
-    window: <span class="str">'1m'</span>
+    window: <span class="str">'1m'</span>,
+    <span class="cm">// Required for per-client limits (default key is the constant 'unknown')</span>
+    <span class="fn">key</span>({"{"} request {"}"}) {"{"}
+      <span class="kw">return</span> request.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>]?.<span class="fn">trim</span>() || <span class="str">'anonymous'</span>
+    {"}"}
   {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello World!'</span>)
   .<span class="fn">get</span>(<span class="str">'/api/data'</span>, () => ({"{"} data: <span class="str">'protected'</span> {"}"}))
@@ -66,9 +72,13 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
     <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
 <span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
 
+<span class="cm">// Per-client key (the plugin's default key is the constant 'unknown')</span>
+<span class="kw">const</span> key = ({"{"} request {"}"}: {"{"} request: Request {"}"}) =>
+  request.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>]?.<span class="fn">trim</span>() || <span class="str">'anonymous'</span>
+
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
   <span class="cm">// Global rate limit</span>
-  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, name: <span class="str">'global'</span> {"}"}))
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, name: <span class="str">'global'</span>, key {"}"}))
 
   <span class="cm">// Public routes</span>
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Welcome'</span>)
@@ -76,7 +86,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
   <span class="cm">// Stricter limit for auth routes</span>
   .<span class="fn">group</span>(<span class="str">'/auth'</span>, (app) =>
     app
-      .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span>, name: <span class="str">'auth'</span> {"}"}))
+      .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span>, name: <span class="str">'auth'</span>, key {"}"}))
       .<span class="fn">post</span>(<span class="str">'/login'</span>, ({"{"} body {"}"}) => <span class="str">'Login'</span>)
       .<span class="fn">post</span>(<span class="str">'/register'</span>, ({"{"} body {"}"}) => <span class="str">'Register'</span>)
   )
@@ -84,7 +94,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
   <span class="cm">// Higher limit for API routes</span>
   .<span class="fn">group</span>(<span class="str">'/api'</span>, (app) =>
     app
-      .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, name: <span class="str">'api'</span> {"}"}))
+      .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, name: <span class="str">'api'</span>, key {"}"}))
       .<span class="fn">get</span>(<span class="str">'/users'</span>, () => [])
       .<span class="fn">get</span>(<span class="str">'/posts'</span>, () => [])
   )
@@ -133,6 +143,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
     window: <span class="str">'1m'</span>,
+    key, <span class="cm">// per-client key, as defined above</span>
     response: {"{"}
       error: <span class="str">'Too many requests'</span>,
       message: <span class="str">'Please slow down'</span>
@@ -156,12 +167,13 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
     </div>
     <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
 <span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
-<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
     window: <span class="str">'1m'</span>,
+    key, <span class="cm">// per-client key, as defined above</span>
     store: <span class="fn">sqliteStore</span>({"{"}
       path: <span class="str">'./rate-limits.db'</span>
     {"}"})
@@ -188,8 +200,8 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
       </tr>
       <tr>
         <td><code>window</code></td>
-        <td><code>string</code></td>
-        <td>Time window (e.g., '1m', '1h') (default: '1m')</td>
+        <td><code>string | number</code></td>
+        <td>Time window (e.g., '1m', '1h', or milliseconds) (default: '1m')</td>
       </tr>
       <tr>
         <td><code>name</code></td>
@@ -199,7 +211,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
       <tr>
         <td><code>key</code></td>
         <td><code>function</code></td>
-        <td>Custom key extraction function</td>
+        <td>Key extraction function, receives <code>{"{"} request {"}"}</code>. Default: the constant <code>'unknown'</code> (one counter shared by all clients), so set this for per-client limits</td>
       </tr>
       <tr>
         <td><code>store</code></td>
@@ -225,6 +237,26 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
         <td><code>tier</code></td>
         <td><code>function</code></td>
         <td>Function to resolve which tier a request belongs to</td>
+      </tr>
+      <tr>
+        <td><code>headers</code></td>
+        <td><code>object</code></td>
+        <td><code>{"{"} standard, legacy, retryAfter {"}"}</code> toggles (all default to <code>true</code>)</td>
+      </tr>
+      <tr>
+        <td><code>ban</code></td>
+        <td><code>object</code></td>
+        <td>Auto-ban after repeated violations (<code>threshold</code> + <code>duration</code>)</td>
+      </tr>
+      <tr>
+        <td><code>group</code></td>
+        <td><code>string | function</code></td>
+        <td>Group identifier; namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code></td>
+      </tr>
+      <tr>
+        <td><code>onStoreError</code></td>
+        <td><code>function</code></td>
+        <td>Called when the store throws; return <code>'allow'</code> (default) or <code>'deny'</code></td>
       </tr>
     </tbody>
   </table>

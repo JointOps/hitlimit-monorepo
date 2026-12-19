@@ -38,7 +38,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/dragonfly&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">dragonflyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/dragonfly&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">dragonflyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/dragonfly&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">dragonflyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -48,7 +48,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td>DragonflyDB connection URL (uses <code>redis://</code> scheme)</td></tr>
+      <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>DragonflyDB connection URL (uses <code>redis://</code> scheme)</td></tr>
       <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
     </tbody>
   </table>

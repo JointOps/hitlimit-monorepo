@@ -4,8 +4,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
-  title="Store API Reference - hitlimit | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres Store Interfaces"
-  description="API reference for hitlimit storage backends. Store interface methods (get, increment, reset, close), built-in stores (Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres), and how to create custom stores."
+  title="Store API Reference - hitlimit | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL Store Interfaces"
+  description="API reference for hitlimit storage backends. Store interface methods (hit, reset, shutdown, plus optional ban methods), built-in stores (Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL), and how to create custom stores."
   keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, postgres store api, custom rate limit store, store methods, rate limit storage"
 >
   <h1>Store API</h1>
@@ -21,16 +21,30 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
+  <span class="cm">/** If true, hit() is guaranteed to return StoreResult (not Promise) */</span>
+  isSync?: <span class="kw">boolean</span>
   <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">shutdown</span>?(): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
+  <span class="fn">ban</span>?(key: <span class="kw">string</span>, durationMs: <span class="kw">number</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
+  <span class="fn">recordViolation</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>): Promise&lt;<span class="kw">number</span>&gt; | <span class="kw">number</span>
+  <span class="fn">hitWithBan</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt;
 {"}"}
 
 <span class="kw">interface</span> StoreResult {"{"}
   count: <span class="kw">number</span>
   resetAt: <span class="kw">number</span>
+{"}"}
+
+<span class="kw">interface</span> HitWithBanResult <span class="kw">extends</span> StoreResult {"{"}
+  banned: <span class="kw">boolean</span>
+  violations: <span class="kw">number</span>
+  banExpiresAt: <span class="kw">number</span>
 {"}"}</code></pre>
   </div>
+
+  <p>Only <code>hit</code> and <code>reset</code> are required. The <code>ban</code> option needs either <code>hitWithBan</code> (one round-trip), or <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>; without them, bans are not applied. Set <code>isSync: true</code> only if <code>hit()</code> always returns synchronously, which lets the middleware skip <code>await</code>.</p>
 
   <h2 id="methods">Methods</h2>
 
@@ -127,6 +141,40 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   pool,
   tablePrefix: <span class="str">'hitlimit'</span>,  <span class="cm">// Table name prefix</span>
   cleanupInterval: <span class="num">60000</span>    <span class="cm">// Cleanup every 60s</span>
+{"}"})</code></pre>
+  </div>
+
+  <h3>mongoStore()</h3>
+  <p>MongoDB storage for teams already using MongoDB. Pass a <code>Db</code> instance from <code>MongoClient.db()</code>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/mongodb'</span>
+<span class="kw">import</span> {"{"} MongoClient {"}"} <span class="kw">from</span> <span class="str">'mongodb'</span>
+
+<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">'mongodb://localhost:27017'</span>)
+<span class="kw">await</span> client.<span class="fn">connect</span>()
+
+<span class="kw">const</span> store = <span class="fn">mongoStore</span>({"{"}
+  db: client.<span class="fn">db</span>(<span class="str">'myapp'</span>),
+  collectionPrefix: <span class="str">'hitlimit'</span>,  <span class="cm">// Collection name prefix (default)</span>
+  skipIndexCreation: <span class="kw">false</span>      <span class="cm">// Set true if you manage TTL indexes yourself</span>
+{"}"})</code></pre>
+  </div>
+
+  <h3>mysqlStore()</h3>
+  <p>MySQL/MariaDB storage for teams already using MySQL. Pass a <code>mysql2/promise</code> pool.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/mysql'</span>
+<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">'mysql2/promise'</span>
+
+<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>(<span class="str">'mysql://root@localhost:3306/mydb'</span>)
+
+<span class="kw">const</span> store = <span class="fn">mysqlStore</span>({"{"}
+  pool,
+  tablePrefix: <span class="str">'hitlimit'</span>,   <span class="cm">// Table name prefix (default)</span>
+  cleanupInterval: <span class="num">60000</span>,    <span class="cm">// Cleanup every 60s (default)</span>
+  skipTableCreation: <span class="kw">false</span>  <span class="cm">// Set true if you manage the schema yourself</span>
 {"}"})</code></pre>
   </div>
 

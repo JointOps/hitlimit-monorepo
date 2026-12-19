@@ -5,8 +5,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
 <DocsLayout
   title="Redis Rate Limiting Store - hitlimit | Distributed Rate Limiter"
-  description="Redis store for hitlimit distributed rate limiting. Scale your rate limiter across multiple servers with Redis. ioredis support, Lua scripts, cluster mode, and high availability."
-  keywords="redis rate limit, redis rate limiter, distributed rate limiting, redis throttle, ioredis rate limit, redis api protection, multi-server rate limit, redis cluster rate limit, bun redis rate limit"
+  description="Redis store for hitlimit distributed rate limiting. Scale your rate limiter across multiple servers with Redis. ioredis support and atomic Lua scripts."
+  keywords="redis rate limit, redis rate limiter, distributed rate limiting, redis throttle, ioredis rate limit, redis api protection, multi-server rate limit, bun redis rate limit"
 >
   <h1>Redis Store</h1>
 
@@ -25,7 +25,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -35,14 +35,14 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td>Redis connection URL</td></tr>
+      <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>Redis connection URL</td></tr>
       <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
     </tbody>
   </table>
 
   <h2 id="connection-options">Connection Options</h2>
 
-  <p>Connect using a URL:</p>
+  <p>Connect using a URL. The store creates its own single-node <code>ioredis</code> client from this URL; Redis Cluster and Sentinel clients are not supported.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">redisStore</span>({"{"}
