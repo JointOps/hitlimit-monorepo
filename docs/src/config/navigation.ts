@@ -36,6 +36,8 @@ export const nodeNavigation: NavSection[] = [
       { label: 'Introduction', href: '/docs' },
       { label: 'Installation', href: '/docs/installation' },
       { label: 'Quick Start', href: '/docs/quick-start' },
+      { label: 'Evaluating hitlimit', href: '/docs/why-hitlimit' },
+      { label: 'Comparison', href: '/docs/comparison' },
     ],
   },
   {
@@ -134,6 +136,8 @@ export const bunNavigation: NavSection[] = [
       { label: 'Introduction', href: '/docs' },
       { label: 'Installation', href: '/docs/installation' },
       { label: 'Quick Start', href: '/docs/bun/quick-start' },
+      { label: 'Evaluating hitlimit', href: '/docs/why-hitlimit' },
+      { label: 'Comparison', href: '/docs/comparison' },
     ],
   },
   {

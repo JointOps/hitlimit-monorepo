@@ -10,6 +10,8 @@
 bun add @joint-ops/hitlimit-bun
 ```
 
+Evaluating it? hitlimit is a young project. [Evaluating hitlimit](https://hitlimit.jointops.dev/docs/why-hitlimit) lists what to check before adopting it, the known limitations and when not to use it, and the [comparison](https://hitlimit.jointops.dev/docs/comparison) covers what other rate limiters do that hitlimit does not.
+
 ```typescript
 import { hitlimit } from '@joint-ops/hitlimit-bun'
 

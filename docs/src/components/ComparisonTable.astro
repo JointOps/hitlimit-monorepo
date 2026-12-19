@@ -1,14 +1,15 @@
 ---
 const features = [
   { name: 'Framework adapters', hitlimit: '11 (8 on Node.js, 3 on Bun)', expressRL: '1', rateFlexible: 'DIY', nestThrottler: '1', highlight: true },
-  { name: 'Human time windows', hitlimit: "'15m'", expressRL: '900000', rateFlexible: '900', nestThrottler: '60000', highlight: true },
+  { name: 'Human time windows', hitlimit: "'15m'", expressRL: '900000', rateFlexible: '900', nestThrottler: 'minutes(15)', highlight: true },
   { name: 'Tiered limits (SaaS)', hitlimit: 'Built-in', expressRL: 'Manual', rateFlexible: 'Manual', nestThrottler: 'Per-route', highlight: true },
   { name: 'Bun native support', hitlimit: 'bun:sqlite', expressRL: false, rateFlexible: false, nestThrottler: false, highlight: true },
   { name: 'Auto-ban on abuse', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: true },
-  { name: 'Storage backends', hitlimit: '9', expressRL: '5', rateFlexible: '14', nestThrottler: '2' },
+  { name: 'Built-in storage backends', hitlimit: '9', expressRL: 'External', rateFlexible: '10', nestThrottler: 'External' },
   { name: 'Standard headers', hitlimit: 'Both', expressRL: 'Both', rateFlexible: 'Manual', nestThrottler: 'Legacy' },
-  { name: 'MongoDB / MySQL / Postgres', hitlimit: true, expressRL: 'External', rateFlexible: true, nestThrottler: false },
+  { name: 'MongoDB / MySQL / Postgres', hitlimit: true, expressRL: 'External', rateFlexible: true, nestThrottler: 'External' },
   { name: 'Weighted requests', hitlimit: false, expressRL: false, rateFlexible: true, nestThrottler: false, gap: true },
+  { name: 'Skip successful / failed responses', hitlimit: false, expressRL: true, rateFlexible: 'DIY', nestThrottler: false, gap: true },
 ] as const;
 
 type Feature = (typeof features)[number];
@@ -65,7 +66,7 @@ function renderCell(val: ReturnType<typeof renderValue>) {
                   <td class="p-4 text-sm font-medium text-white">
                     {feature.name}
                     {isGap && (
-                      <span class="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/15 text-yellow-400 uppercase">Planned</span>
+                      <span class="ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/15 text-yellow-400 uppercase">Gap</span>
                     )}
                   </td>
                   {[hitlimitVal, expressVal, flexVal, nestVal].map((val) => (
@@ -104,9 +105,14 @@ function renderCell(val: ReturnType<typeof renderValue>) {
         External / DIY
       </div>
       <div class="flex items-center gap-1.5">
-        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/15 text-yellow-400 uppercase">Planned</span>
-        On roadmap
+        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-yellow-500/15 text-yellow-400 uppercase">Gap</span>
+        hitlimit lacks it
       </div>
     </div>
+
+    <p class="mt-6 text-center text-sm text-[var(--color-text-secondary)] px-2">
+      Versions checked: express-rate-limit 7.5.1, rate-limiter-flexible 5.0.5, @nestjs/throttler 6.5.0.
+      <a href="/docs/comparison" class="text-[var(--color-accent)] hover:underline">Full comparison, including hono-rate-limiter and elysia-rate-limit</a>.
+    </p>
   </div>
 </section>

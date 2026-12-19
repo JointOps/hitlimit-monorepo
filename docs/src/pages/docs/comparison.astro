@@ -1,0 +1,295 @@
+---
+import DocsLayout from '../../layouts/DocsLayout.astro';
+import BenchmarkNote from '../../components/BenchmarkNote.astro';
+import {
+  bench,
+  formatOpsMeasured,
+  verdictText,
+  topConcurrency,
+  storeInfo,
+  type Comparison,
+  type Pairing,
+} from '../../data/benchmarks';
+
+/*
+ * Feature facts about other libraries come from their own package.json, README
+ * and type declarations, as installed in benchmarks/node_modules (versions below).
+ * A feature we could not confirm there is left out rather than guessed.
+ * Performance figures come only from the generated benchmark data.
+ */
+
+const libraries = [
+  {
+    name: 'hitlimit',
+    version: '1.5.0',
+    license: 'MIT',
+    deps: '1 (its own types package)',
+    frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v2, Node.js http, Web Request/Response, Bun.serve, Elysia',
+    window: "window: '15m' string or ms",
+    stores: 'Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL (built in)',
+  },
+  {
+    name: 'express-rate-limit',
+    version: '7.5.1',
+    license: 'MIT',
+    deps: '0',
+    frameworks: 'Express',
+    window: 'windowMs (ms)',
+    stores: 'Memory built in; others as separate store packages',
+  },
+  {
+    name: 'rate-limiter-flexible',
+    version: '5.0.5',
+    license: 'ISC',
+    deps: '0',
+    frameworks: 'Any: you call consume() yourself',
+    window: 'duration (seconds)',
+    stores: 'Memory, Redis, Memcached, MongoDB, MySQL, PostgreSQL, DynamoDB, Prisma, Node cluster, PM2 (built in)',
+  },
+  {
+    name: '@nestjs/throttler',
+    version: '6.5.0',
+    license: 'MIT',
+    deps: '0',
+    frameworks: 'NestJS',
+    window: 'ttl (ms), with seconds() / minutes() / hours() helpers',
+    stores: 'Memory built in; community Redis and MongoDB storage packages',
+  },
+  {
+    name: 'hono-rate-limiter',
+    version: '0.5.3',
+    license: 'MIT',
+    deps: '0',
+    frameworks: 'Hono',
+    window: 'windowMs (ms)',
+    stores: 'MemoryStore, RedisStore, UnstorageStore (built in)',
+  },
+  {
+    name: 'elysia-rate-limit',
+    version: '4.5.0',
+    license: 'MIT',
+    deps: '2 (@alloc/quick-lru, debug)',
+    frameworks: 'Elysia',
+    window: 'duration (ms)',
+    stores: 'In-memory LRU (5,000 entries by default); custom Context interface',
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Benchmarks: every head-to-head pairing in the generated data
+// ---------------------------------------------------------------------------
+const top = topConcurrency;
+const isNetwork = (store: string) => storeInfo(store)?.network ?? false;
+
+interface Row {
+  runtime: string;
+  framework: string;
+  store: string;
+  mode: string;
+  p: Pairing;
+}
+
+function rowsFor(c: Comparison): Row[] {
+  const base = {
+    runtime: c.runtime === 'bun' ? 'Bun' : 'Node.js',
+    framework: c.framework === 'store' ? 'Store only' : c.frameworkLabel,
+    store: c.storeLabel,
+  };
+  const rows: Row[] = [];
+  const serial = c.serial.multi10k;
+  if (serial) rows.push({ ...base, mode: isNetwork(c.store) ? '1 at a time' : 'in-process', p: serial });
+  const conc = top ? c.concurrent[String(top)]?.multi10k : undefined;
+  if (conc) rows.push({ ...base, mode: `${top} in flight`, p: conc });
+  return rows;
+}
+
+const competitorsInData = [...new Set(bench.comparisons.map((c) => c.competitor))];
+const benchByCompetitor = competitorsInData.map((name) => ({
+  name,
+  rows: bench.comparisons.filter((c) => c.competitor === name).flatMap(rowsFor),
+}));
+
+const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict === 'behind' ? 'warn' : 'muted');
+---
+
+<DocsLayout
+  title="Rate Limiter Comparison: hitlimit vs express-rate-limit"
+  description="hitlimit compared with express-rate-limit, rate-limiter-flexible, @nestjs/throttler, hono-rate-limiter and elysia-rate-limit, gaps included."
+  keywords="express-rate-limit alternative, rate-limiter-flexible alternative, nestjs throttler alternative, hono-rate-limiter, elysia-rate-limit, node.js rate limiter comparison"
+>
+  <h1>hitlimit Compared with Other Rate Limiters</h1>
+
+  <p>
+    How hitlimit differs from express-rate-limit, rate-limiter-flexible, @nestjs/throttler, hono-rate-limiter and
+    elysia-rate-limit. The facts about each library come from its own <code>package.json</code>, README and type
+    declarations at the version listed; anything we could not confirm there is left out. These libraries have larger
+    communities than hitlimit, which is young. Each section starts with what the other library does that hitlimit
+    does not.
+  </p>
+  <p>
+    If you are deciding whether to adopt hitlimit at all, start with <a href="/docs/why-hitlimit">Evaluating hitlimit</a>.
+  </p>
+
+  <h2 id="overview">Overview</h2>
+
+  <table>
+    <thead>
+      <tr><th>Library</th><th>Version checked</th><th>License</th><th>Runtime deps</th><th>Frameworks</th><th>Window option</th><th>Stores</th></tr>
+    </thead>
+    <tbody>
+      {libraries.map((l) => (
+        <tr>
+          <td><strong>{l.name}</strong></td>
+          <td>{l.version}</td>
+          <td>{l.license}</td>
+          <td>{l.deps}</td>
+          <td>{l.frameworks}</td>
+          <td>{l.window}</td>
+          <td>{l.stores}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+
+  <p>
+    All of these count requests per key over a time window. hitlimit and rate-limiter-flexible both document a
+    fixed window; hitlimit has no sliding window or token bucket (<a href="/docs/why-hitlimit#limitations">known limitations</a>).
+  </p>
+
+  <h2 id="express-rate-limit">hitlimit vs express-rate-limit</h2>
+
+  <p><strong>What express-rate-limit has that hitlimit does not:</strong></p>
+  <ul>
+    <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code>, to stop counting responses by status.</li>
+    <li>The combined <code>RateLimit</code> header of the IETF draft-7 and draft-8 formats (<code>standardHeaders: 'draft-8'</code>), and <code>RateLimit-Policy</code>.</li>
+    <li>A <code>limit</code> that can be a function, and <code>handler</code>, <code>statusCode</code>, <code>requestPropertyName</code>, <code>identifier</code> and <code>validate</code> options.</li>
+    <li>A much larger user base and community, and a choice of external store packages.</li>
+  </ul>
+  <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
+  <ul>
+    <li>The same options on nine other frameworks and on Bun.</li>
+    <li>Nine stores in the package itself (SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and memory).</li>
+    <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
+    <li><code>'15m'</code>-style windows.</li>
+  </ul>
+  <p>
+    <strong>Different defaults:</strong> when the store fails, express-rate-limit blocks traffic
+    (<code>passOnStoreError</code> defaults to <code>false</code>); hitlimit lets it through (<code>onStoreError</code>
+    defaults to <code>'allow'</code>). The two-line swap in either direction, and what else changes, is in
+    <a href="/docs/why-hitlimit#small-api">Evaluating hitlimit</a>. Express setup: <a href="/docs/adapters/express">Express adapter</a>.
+  </p>
+
+  <h2 id="rate-limiter-flexible">hitlimit vs rate-limiter-flexible</h2>
+
+  <p><strong>What rate-limiter-flexible has that hitlimit does not:</strong></p>
+  <ul>
+    <li>Points: a request can consume more than one point (<code>consume(key, 2)</code>), plus <code>penalty</code>, <code>reward</code>, <code>get</code>, <code>set</code>, <code>block</code> and <code>delete</code> methods.</li>
+    <li>More backends: Memcached, DynamoDB, Prisma, and Node.js cluster or PM2 without an external store.</li>
+    <li><code>RateLimiterQueue</code>, <code>BurstyRateLimiter</code>, <code>RateLimiterUnion</code> and an allow/deny-list wrapper.</li>
+    <li>An insurance strategy (a fallback limiter while the store is down) and in-memory blocking to avoid store round-trips for blocked keys.</li>
+    <li>A documented Deno example.</li>
+  </ul>
+  <p><strong>What hitlimit has that rate-limiter-flexible does not:</strong></p>
+  <ul>
+    <li>Ready-made middleware for each framework, including the 429 response and the rate limit headers; with rate-limiter-flexible you call <code>consume()</code> and write those yourself.</li>
+    <li>Valkey, DragonflyDB, KiviDB and SQLite stores (<code>bun:sqlite</code> on Bun), and a dedicated Bun package.</li>
+    <li>Named tiers and <code>'15m'</code>-style windows.</li>
+  </ul>
+
+  <h2 id="nestjs-throttler">hitlimit vs @nestjs/throttler</h2>
+
+  <p><strong>What @nestjs/throttler has that hitlimit does not:</strong></p>
+  <ul>
+    <li>Several named throttlers at once (for example 3 per second, 20 per 10 seconds and 100 per minute) on the same routes.</li>
+    <li><code>@SkipThrottle()</code> per controller or route, <code>skipIf</code>, and <code>blockDuration</code>.</li>
+    <li>It is the NestJS project's own package, with WebSocket support through guard extension.</li>
+  </ul>
+  <p><strong>What hitlimit has that @nestjs/throttler does not:</strong></p>
+  <ul>
+    <li>Built-in Redis, Postgres, MongoDB, MySQL and other stores; for @nestjs/throttler, Redis and MongoDB storage come from community packages.</li>
+    <li>Named tiers, bans after repeated violations, groups, and the IETF-style <code>RateLimit-*</code> headers alongside <code>X-RateLimit-*</code>.</li>
+    <li>The same limiter configuration outside NestJS.</li>
+  </ul>
+  <p>Setup: <a href="/docs/adapters/nestjs">NestJS adapter</a> (<code>HitLimitModule</code>, <code>HitLimitGuard</code>, <code>@HitLimit()</code>).</p>
+
+  <h2 id="hono-rate-limiter">hitlimit vs hono-rate-limiter</h2>
+
+  <p><strong>What hono-rate-limiter has that hitlimit does not:</strong></p>
+  <ul>
+    <li><code>webSocketLimiter</code> for Hono WebSocket handlers.</li>
+    <li>A Cloudflare rate limit binding option and an <code>unstorage</code>-backed store (so any unstorage driver).</li>
+    <li><code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, a <code>limit</code> function, and draft-7 headers.</li>
+  </ul>
+  <p><strong>What hitlimit has that hono-rate-limiter does not:</strong></p>
+  <ul>
+    <li>SQLite, Postgres, MongoDB, MySQL, Valkey, DragonflyDB and KiviDB stores, tiers, bans and groups.</li>
+  </ul>
+  <p>
+    Note that hitlimit's Hono adapter keys on <code>X-Forwarded-For</code> by default; set <code>key</code> unless a
+    trusted proxy overwrites it. Setup and migration: <a href="/docs/adapters/hono">Hono adapter</a>.
+  </p>
+
+  <h2 id="elysia-rate-limit">hitlimit vs elysia-rate-limit</h2>
+
+  <p><strong>What elysia-rate-limit has that hitlimit does not:</strong></p>
+  <ul>
+    <li><code>scoping</code> (<code>'global'</code> or <code>'scoped'</code>) to apply the plugin to one Elysia instance and its descendants.</li>
+    <li>Refunds a request's count when the request errors (<code>countFailedRequest: false</code>, the default), and a <code>max</code> that can be a function.</li>
+  </ul>
+  <p><strong>What hitlimit has that elysia-rate-limit does not:</strong></p>
+  <ul>
+    <li>Built-in shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite and others) for limits across instances.</li>
+    <li>Tiers, bans and groups.</li>
+  </ul>
+  <p>Setup: <a href="/docs/bun/elysia">Elysia plugin</a>.</p>
+
+  <h2 id="benchmarks">Benchmarks</h2>
+
+  <p>
+    Every head-to-head pairing in the current benchmark data, at 10,000 unique keys. For network stores, "1 at a time"
+    is bound by the network round-trip, so libraries land close together; "{top ?? 'N'} in flight" is closer to a busy
+    server. Results where hitlimit ties or trails are included. Full method and every scenario:
+    <a href="/docs/benchmarks">Benchmarks</a>.
+  </p>
+
+  {benchByCompetitor.map((c) => (
+    <>
+      <h3>vs {c.name}</h3>
+      <table>
+        <thead>
+          <tr><th>Runtime</th><th>Framework</th><th>Store</th><th>Mode</th><th>hitlimit</th><th>{c.name}</th><th>Result</th></tr>
+        </thead>
+        <tbody>
+          {c.rows.map((r) => (
+            <tr>
+              <td>{r.runtime}</td>
+              <td>{r.framework}</td>
+              <td>{r.store}</td>
+              <td>{r.mode}</td>
+              <td>{formatOpsMeasured(r.p.hitlimit)}</td>
+              <td>{formatOpsMeasured(r.p.competitor)}</td>
+              <td class={verdictClass(r.p)}>{verdictText(r.p)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  ))}
+
+  <p>ops/sec. Figures marked ~ had a large run-to-run spread and are rounded.</p>
+
+  <BenchmarkNote />
+
+  <h2 id="next-steps">Next Steps</h2>
+  <ul>
+    <li><a href="/docs/why-hitlimit">Evaluating hitlimit: checks, limitations and when not to use it</a></li>
+    <li><a href="/docs/benchmarks">Benchmarks: method, every result, how to re-run</a></li>
+    <li><a href="/docs/installation">Install hitlimit</a></li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .good { color: #4ade80; }
+  .warn { color: #fbbf24; }
+  .muted { color: var(--color-text-muted); }
+</style>

@@ -6,28 +6,61 @@ import DocsSidebar from '../components/DocsSidebar.astro';
 import { getPageNavigation } from '../config/navigation';
 import SpeedInsights from '@vercel/speed-insights/astro';
 
+export interface FaqItem {
+  q: string;
+  a: string;
+}
+
 interface Props {
   title?: string;
   description?: string;
   keywords?: string;
+  /** Questions and answers that the page also shows visibly; emitted as FAQPage JSON-LD */
+  faq?: FaqItem[];
 }
 
 const {
-  title = 'Documentation - hitlimit | Rate Limiting for Node.js, Bun, Express, Fastify, Hono & NestJS',
-  description = 'Complete documentation for hitlimit rate limiter. Learn how to implement fast API rate limiting in Express, Fastify, Hono, NestJS, Koa, h3, Web Request/Response handlers, Bun, and Elysia with memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, or MySQL stores.',
-  keywords = 'hitlimit docs, rate limit documentation, express rate limit guide, fastify rate limit, hono rate limit, hono rate limiter, nestjs throttler tutorial, bun rate limiter, elysia rate limit plugin, api rate limiting tutorial, nodejs rate limit example, redis rate limit setup, sqlite rate limit, postgres rate limit, valkey rate limit, dragonflydb rate limit, dragonfly rate limiter, kividb rate limit, valkey rate limiter, mongodb rate limit, mysql rate limit'
+  title = 'hitlimit Docs: Rate Limiting for Node.js and Bun',
+  description = 'Documentation for hitlimit, a fixed-window rate limiter for Node.js and Bun with adapters for Express, Fastify, Hono, NestJS, Koa, h3, Web handlers, Bun.serve and Elysia.',
+  keywords: keywordsProp = 'hitlimit, rate limit, rate limiter, node.js rate limit, bun rate limit',
+  faq,
 } = Astro.props;
+
+// The keywords meta tag carries no ranking weight; keep it to a handful of terms
+const keywords = keywordsProp.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 8).join(', ');
 
 const siteUrl = 'https://hitlimit.jointops.dev';
 const ogImage = `${siteUrl}/og-image.png`;
 const canonical = `${siteUrl}${Astro.url.pathname}`;
+
+// Plain-Markdown copy of this page, written at build time by integrations/markdown-pages.mjs
+const markdownPath = `${Astro.url.pathname.replace(/\/+$/, '')}.md`;
+const markdownUrl = `${siteUrl}${markdownPath}`;
 
 // Detect runtime from URL path for server-side rendering
 const currentPath = Astro.url.pathname;
 const runtime = currentPath.startsWith('/docs/bun') ? 'bun' : 'node';
 
 // Get prev/next navigation
-const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' | 'bun');
+const { prev, next, current } = getPageNavigation(Astro.url.pathname, runtime as 'node' | 'bun');
+
+// Page name for structured data: the title without the " | hitlimit" suffix
+const pageName = title.replace(/\s*\|\s*hitlimit\s*$/i, '').trim();
+
+const software = {
+  '@type': 'SoftwareSourceCode',
+  name: 'hitlimit',
+  codeRepository: 'https://github.com/JointOps/hitlimit-monorepo',
+  programmingLanguage: 'TypeScript',
+  runtimePlatform: ['Node.js', 'Bun'],
+  license: 'https://opensource.org/licenses/MIT',
+};
+
+const breadcrumbs = [
+  { name: 'Home', item: `${siteUrl}/` },
+  { name: 'Documentation', item: `${siteUrl}/docs/` },
+  ...(Astro.url.pathname.replace(/\/+$/, '') !== '/docs' ? [{ name: current?.label ?? pageName, item: canonical }] : []),
+];
 ---
 
 <!DOCTYPE html>
@@ -50,7 +83,6 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
     <meta name="keywords" content={keywords} />
     <meta name="author" content="JointOps" />
     <meta name="robots" content="index, follow" />
-    <meta name="googlebot" content="index, follow" />
     <meta name="msvalidate.01" content="E0C78BE519D9EF6FB37805DBB1B59D85" />
     <meta name="theme-color" content="#050505" />
     <!-- Preconnect hints for performance -->
@@ -74,7 +106,7 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="3344" />
     <meta property="og:image:height" content="1924" />
-    <meta property="og:image:alt" content="hitlimit - Fast rate limiting for Node.js and Bun" />
+    <meta property="og:image:alt" content="hitlimit: rate limiting for Node.js and Bun" />
     <meta property="og:site_name" content="hitlimit" />
     <meta property="og:locale" content="en_US" />
 
@@ -84,18 +116,20 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
-    <meta name="twitter:image:alt" content="hitlimit - Fast rate limiting for Node.js and Bun" />
+    <meta name="twitter:image:alt" content="hitlimit: rate limiting for Node.js and Bun" />
 
-    <!-- JSON-LD Structured Data for Documentation -->
+    <link rel="alternate" type="text/markdown" href={markdownUrl} title="This page as Markdown" />
+    <link rel="alternate" type="text/plain" href={`${siteUrl}/llms.txt`} title="llms.txt" />
+
+    <!-- JSON-LD: this page as a technical article about hitlimit -->
     <script type="application/ld+json" set:html={JSON.stringify({
       "@context": "https://schema.org",
       "@type": "TechArticle",
-      "headline": title,
+      "headline": pageName,
       "description": description,
       "url": canonical,
       "image": ogImage,
-      "datePublished": "2025-01-15",
-      "dateModified": "2026-02-21",
+      "inLanguage": "en",
       "author": {
         "@type": "Organization",
         "name": "JointOps",
@@ -104,43 +138,42 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
       "publisher": {
         "@type": "Organization",
         "name": "JointOps",
-        "url": "https://github.com/JointOps",
-        "logo": {
-          "@type": "ImageObject",
-          "url": `${siteUrl}/og-image.png`
-        }
+        "url": "https://github.com/JointOps"
       },
       "mainEntityOfPage": {
         "@type": "WebPage",
         "@id": canonical
       },
-      "keywords": keywords
+      "about": software,
+      "encoding": {
+        "@type": "MediaObject",
+        "encodingFormat": "text/markdown",
+        "contentUrl": markdownUrl
+      }
     })} />
 
-    <!-- BreadcrumbList Schema for AI search visibility -->
     <script type="application/ld+json" set:html={JSON.stringify({
       "@context": "https://schema.org",
       "@type": "BreadcrumbList",
-      "itemListElement": [
-        {
-          "@type": "ListItem",
-          "position": 1,
-          "name": "Home",
-          "item": siteUrl
-        },
-        {
-          "@type": "ListItem",
-          "position": 2,
-          "name": "Documentation",
-          "item": `${siteUrl}/docs/`
-        },
-        {
-          "@type": "ListItem",
-          "position": 3,
-          "name": title.replace(' - hitlimit', '').replace(' | Rate Limiting for Node.js, Bun, Express, NestJS', '')
-        }
-      ]
+      "itemListElement": breadcrumbs.map((b, i) => ({
+        "@type": "ListItem",
+        "position": i + 1,
+        "name": b.name,
+        ...(b.item ? { "item": b.item } : {})
+      }))
     })} />
+
+    {faq && faq.length > 0 && (
+      <script type="application/ld+json" set:html={JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": faq.map((f) => ({
+          "@type": "Question",
+          "name": f.q,
+          "acceptedAnswer": { "@type": "Answer", "text": f.a }
+        }))
+      })} />
+    )}
   </head>
   <body class="min-h-screen">
     <!-- Subtle background gradient -->
@@ -228,6 +261,11 @@ const { prev, next } = getPageNavigation(Astro.url.pathname, runtime as 'node' |
             )}
           </div>
         </nav>
+
+        <p class="mt-8 text-sm text-[var(--color-text-muted)] break-words">
+          This page is also available as <a href={markdownPath} class="underline hover:text-white" type="text/markdown">Markdown</a>.
+          An index of all pages for AI assistants and other tools is at <a href="/llms.txt" class="underline hover:text-white">/llms.txt</a>.
+        </p>
       </main>
 
       <!-- Table of Contents -->
