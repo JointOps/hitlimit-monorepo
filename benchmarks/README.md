@@ -12,24 +12,24 @@ Performance benchmarks for hitlimit across every supported framework, store, and
 | Node.js | Store only | Postgres (64 in flight) | rate-limiter-flexible | 17.6K | 16.4K | within noise |
 | Node.js | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~12K | ~13K | within noise (rate-limiter-flexible slightly higher) |
 | Node.js | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.2K | hitlimit 1.4x |
-| Node.js | Express | Memory | express-rate-limit | ~6.5M | 750K | hitlimit 8.6x |
-| Node.js | Express | Memory | rate-limiter-flexible | ~6.5M | ~2.2M | hitlimit 2.9x |
+| Node.js | Express | Memory | express-rate-limit | ~6.3M | 750K | hitlimit 8.4x |
+| Node.js | Express | Memory | rate-limiter-flexible | ~6.3M | ~2.2M | hitlimit 2.9x |
 | Node.js | Express | Redis (64 in flight) | rate-limiter-flexible | ~200K | 118K | hitlimit 1.7x |
 | Node.js | Express | Postgres (64 in flight) | rate-limiter-flexible | 17.8K | 16.7K | within noise |
 | Node.js | Express | MongoDB (64 in flight) | rate-limiter-flexible | ~14K | ~12K | within noise |
 | Node.js | Express | MySQL (64 in flight) | rate-limiter-flexible | 4.3K | 3.4K | hitlimit 1.3x |
-| Node.js | Fastify | Memory | @fastify/rate-limit | ~54K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Node.js | Fastify | Memory | @fastify/rate-limit | ~59K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
 | Node.js | Fastify | Redis (64 in flight) | @fastify/rate-limit | 45.8K | ~33K | hitlimit 1.4x |
-| Node.js | Hono | Memory | hono-rate-limiter | 230K | 211K | hitlimit 1.1x |
+| Node.js | Hono | Memory | hono-rate-limiter | 235K | 211K | hitlimit 1.1x |
 | Node.js | Hono | Redis (64 in flight) | hono-rate-limiter | ~110K | 77.4K | hitlimit 1.5x |
-| Node.js | NestJS | Memory | @nestjs/throttler | ~410K | 128K | hitlimit 3.2x |
-| Bun | Store only | Memory | rate-limiter-flexible | ~12M | ~2.5M | hitlimit 4.6x |
+| Node.js | NestJS | Memory | @nestjs/throttler | 482K | 128K | hitlimit 3.8x |
+| Bun | Store only | Memory | rate-limiter-flexible | ~12M | ~2.5M | hitlimit 4.7x |
 | Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
 | Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
 | Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
 | Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.3K | within noise |
-| Bun | Elysia | Memory | elysia-rate-limit | 624K | 301K | hitlimit 2.1x |
-| Bun | Hono | Memory | hono-rate-limiter | ~390K | 379K | within noise |
+| Bun | Elysia | Memory | elysia-rate-limit | 638K | 301K | hitlimit 2.1x |
+| Bun | Hono | Memory | hono-rate-limiter | 426K | 379K | hitlimit 1.1x |
 | Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |
 
 10,000 unique IPs, ops/sec. Network stores are shown with 64 calls in flight; one call at a time they are bound by the round-trip and land close together (every scenario and mode is on the benchmarks page). Figures marked ~ had a run-to-run spread of 15% or more.
@@ -221,13 +221,13 @@ How the comparisons are kept honest:
 <!-- BENCH:ALGORITHMS -->
 | Runtime | Entry point | Store | Fixed window | Sliding window | Token bucket |
 |---------|-------------|-------|---|---|---|
-| Node.js | Express | Memory | ~5.2M | 3.8M | ~3.4M |
+| Node.js | Express | Memory | ~5.8M | ~3.8M | 4.31M |
 | Node.js | Express | Redis (64 in flight) | 210K | 89.7K | 85.4K |
-| Node.js | Store only | Memory | ~13M | ~9.4M | ~10M |
+| Node.js | Store only | Memory | ~12M | ~9M | ~10M |
 | Node.js | Store only | Redis (64 in flight) | 218K | 91K | 86.9K |
-| Bun | Bun.serve | Memory | ~3M | 2.12M | ~2.3M |
+| Bun | Bun.serve | Memory | 3.57M | 2.28M | ~2.3M |
 | Bun | Bun.serve | Redis (64 in flight) | ~200K | 89K | 85.1K |
-| Bun | Store only | Memory | ~12M | ~8.8M | ~8.5M |
+| Bun | Store only | Memory | ~12M | ~8.3M | ~8.7M |
 | Bun | Store only | Redis (64 in flight) | 211K | 85.7K | 86.6K |
 
 hitlimit only, 10,000 unique IPs, ops/sec. The other libraries benchmarked here implement a fixed window only; for sliding window and token bucket against another library, see the Upstash comparison. Figures marked ~ had a run-to-run spread of 15% or more.
@@ -237,20 +237,20 @@ hitlimit only, 10,000 unique IPs, ops/sec. The other libraries benchmarked here 
 | Runtime | Entry point | Store | Option | ops/sec | Against the default |
 |---------|-------------|-------|--------|---------|---------------------|
 | Node.js | Express | Memory | Default | ~5.9M | baseline |
-| Node.js | Express | Memory | Static cost | ~5.2M | within noise of default |
-| Node.js | Express | Memory | Cost function | 908K | 85% slower than default |
-| Node.js | Express | Memory | Two limits | ~290K | 95% slower than default |
-| Node.js | Express | Memory | Queue | ~880K | 85% slower than default |
+| Node.js | Express | Memory | Static cost | ~5.7M | within noise of default |
+| Node.js | Express | Memory | Cost function | ~910K | 85% slower than default |
+| Node.js | Express | Memory | Two limits | ~320K | 95% slower than default |
+| Node.js | Express | Memory | Queue | 1.05M | 82% slower than default |
 | Node.js | Express | Redis (64 in flight) | Default | 199K | baseline |
 | Node.js | Express | Redis (64 in flight) | Static cost | 180K | within noise of default |
 | Node.js | Express | Redis (64 in flight) | Two limits | 51.3K | 74% slower than default |
 | Node.js | Express | Redis (64 in flight) | Queue | 183K | within noise of default |
 | Node.js | Express | Redis (64 in flight) | Fallback store | 198K | within noise of default |
-| Bun | Bun.serve | Memory | Default | ~3.1M | baseline |
+| Bun | Bun.serve | Memory | Default | ~3.2M | baseline |
 | Bun | Bun.serve | Memory | Static cost | ~2.9M | within noise of default |
-| Bun | Bun.serve | Memory | Cost function | ~700K | 77% slower than default |
-| Bun | Bun.serve | Memory | Two limits | 343K | 89% slower than default |
-| Bun | Bun.serve | Memory | Queue | ~720K | 77% slower than default |
+| Bun | Bun.serve | Memory | Cost function | 761K | 76% slower than default |
+| Bun | Bun.serve | Memory | Two limits | 362K | 89% slower than default |
+| Bun | Bun.serve | Memory | Queue | 809K | 75% slower than default |
 
 hitlimit only, 10,000 unique IPs, every request allowed. Shows what an option costs, not a comparison with another library.
 <!-- /BENCH:FEATURES -->

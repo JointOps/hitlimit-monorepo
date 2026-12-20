@@ -13,7 +13,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-blue.svg)](https://www.typescriptlang.org/)
 
 <!-- BENCH:BUN_HERO -->
-**624K ops/sec on Elysia** (memory store, 10K unique IPs), against 301K for elysia-rate-limit in the same benchmark. Native bun:sqlite. Atomic Lua. Postgres via Bun SQL. No third-party runtime dependencies. <sub>Measured 2026-12-20 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
+**638K ops/sec on Elysia** (memory store, 10K unique IPs), against 301K for elysia-rate-limit in the same benchmark. Native bun:sqlite. Atomic Lua. Postgres via Bun SQL. No third-party runtime dependencies. <sub>Measured 2026-12-20 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
 <!-- /BENCH:BUN_HERO -->
 
 ```bash
@@ -45,7 +45,7 @@ Each Bun framework against its usual rate limiter. Same machine, same scenario, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-frameworks-dark.svg">
-  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.6x faster). Elysia: hitlimit 624K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit ~390K ops/s, hono-rate-limiter 379K ops/s (within noise)." src="../../assets/charts/bun-frameworks.svg">
+  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.7x faster). Elysia: hitlimit 638K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit 426K ops/s, hono-rate-limiter 379K ops/s (hitlimit 1.1x faster)." src="../../assets/charts/bun-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_FRAMEWORKS -->
@@ -238,9 +238,9 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 <!-- BENCH:BUN_COMPETITOR_TABLE -->
 | Framework | hitlimit | Competitor | Result |
 |-----------|----------|------------|--------|
-| Store only | ~12M | rate-limiter-flexible: ~2.5M | hitlimit 4.6x |
-| Elysia | 624K | elysia-rate-limit: 301K | hitlimit 2.1x |
-| Hono | ~390K | hono-rate-limiter: 379K | within noise |
+| Store only | ~12M | rate-limiter-flexible: ~2.5M | hitlimit 4.7x |
+| Elysia | 638K | elysia-rate-limit: 301K | hitlimit 2.1x |
+| Hono | 426K | hono-rate-limiter: 379K | hitlimit 1.1x |
 
 Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
 <!-- /BENCH:BUN_COMPETITOR_TABLE -->
