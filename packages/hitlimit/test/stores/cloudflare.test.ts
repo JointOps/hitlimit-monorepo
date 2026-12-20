@@ -28,10 +28,12 @@ let otherNamespace: HitLimitDurableObjectNamespace | undefined
 let probeNamespace: HitLimitDurableObjectNamespace | undefined
 
 // Miniflare's local HTTP bridge sometimes drops a socket when many requests start at once
-// ("fetch failed", cause EPIPE or ECONNRESET, before the request body is written). That is
-// the emulator's transport, not the store, so those sends are retried.
+// ("fetch failed", cause EPIPE, ECONNRESET, or on Node 18's undici UND_ERR_SOCKET "other
+// side closed"). That is the emulator's transport, not the store, so those sends are
+// retried. A retry cannot hide an over-admitting store: if the dropped request had been
+// applied, the resend only consumes more, so the tests see fewer admits, never more.
 function retryingTransport(ns: HitLimitDurableObjectNamespace): HitLimitDurableObjectNamespace {
-  const dropped = (e: any) => e instanceof TypeError && /EPIPE|ECONNRESET/.test(String(e?.cause?.code ?? e?.cause?.message ?? ''))
+  const dropped = (e: any) => e instanceof TypeError && /EPIPE|ECONNRESET|UND_ERR_SOCKET|other side closed/.test(`${e?.cause?.code ?? ''} ${e?.cause?.message ?? ''}`)
   return {
     idFromName: (name: string) => ns.idFromName(name),
     get: (id: any) => {

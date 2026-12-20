@@ -308,7 +308,18 @@ export default {
     const id = String(seq++)
     const prefix = lastPrefix = `hitlimit:wk:${unique()}:`
     const call = async (method: string, ...args: unknown[]) => {
-      const response = await mf!.dispatchFetch('http://worker/', { method: 'POST', body: JSON.stringify({ id, prefix, method, args }) })
+      // Miniflare's local HTTP bridge sometimes drops a socket under concurrency; that is
+      // the emulator's transport, not the store, so the send is retried. If the dropped
+      // request had been applied, the resend only consumes more, so a retry cannot make an
+      // over-admitting store pass.
+      const payload = JSON.stringify({ id, prefix, method, args })
+      let response: Awaited<ReturnType<Miniflare['dispatchFetch']>>
+      for (let attempt = 0; ; attempt++) {
+        try { response = await mf!.dispatchFetch('http://worker/', { method: 'POST', body: payload }); break } catch (e: any) {
+          const dropped = e instanceof TypeError && /EPIPE|ECONNRESET|UND_ERR_SOCKET|other side closed/.test(`${e?.cause?.code ?? ''} ${e?.cause?.message ?? ''}`)
+          if (attempt >= 3 || !dropped) throw e
+        }
+      }
       const body = await response.json() as { value?: any; error?: string }
       if (body.error !== undefined) throw new Error(body.error)
       return body.value
