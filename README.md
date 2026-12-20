@@ -145,18 +145,18 @@ Bun.serve({
 </td></tr>
 </table>
 
-The same options work on every framework; only the import changes.
+The same options work on every framework; only the import changes. (`queue` is the exception: it needs a middleware adapter or `withHitLimit`, not a bare `check()`.)
 
 | Framework | Import from | Use | Docs |
 |-----------|-------------|-----|------|
 | Express | `@joint-ops/hitlimit` | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Express](https://hitlimit.jointops.dev/docs/adapters/express) |
-| Fastify | `@joint-ops/hitlimit/fastify` | `await app.register(hitlimit, { limit: 100, window: '1m' })` | [Fastify](https://hitlimit.jointops.dev/docs/adapters/fastify) |
+| Fastify (needs `fastify-plugin`) | `@joint-ops/hitlimit/fastify` | `await app.register(hitlimit, { limit: 100, window: '1m' })` | [Fastify](https://hitlimit.jointops.dev/docs/adapters/fastify) |
 | Hono | `@joint-ops/hitlimit/hono` (Bun: `@joint-ops/hitlimit-bun/hono`) | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Hono](https://hitlimit.jointops.dev/docs/adapters/hono) |
 | NestJS | `@joint-ops/hitlimit/nest` | `HitLimitModule.register({ ... })` and `HitLimitGuard` as `APP_GUARD`; `@HitLimit()` per route | [NestJS](https://hitlimit.jointops.dev/docs/adapters/nestjs) |
 | Koa | `@joint-ops/hitlimit/koa` | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Koa](https://hitlimit.jointops.dev/docs/adapters/koa) |
 | h3 v1 / v2, Nuxt | `@joint-ops/hitlimit/h3` | `app.use(hitlimit({ ... }))`, or `defineEventHandler(hitlimit({ ... }))` in `server/middleware/` | [h3](https://hitlimit.jointops.dev/docs/adapters/h3) · [Nuxt](https://hitlimit.jointops.dev/docs/adapters/nuxt) |
-| Next.js, Remix, SvelteKit, Workers | `@joint-ops/hitlimit/web` | `const blocked = await createHitLimit({ ... }).check(request)` gives `null` or the 429 | [Web](https://hitlimit.jointops.dev/docs/adapters/web) |
-| Node.js `http` | `@joint-ops/hitlimit/node` | `await createHitLimit({ ... }).check(req)` | [Node.js](https://hitlimit.jointops.dev/docs/adapters/node) |
+| Next.js, Remix, SvelteKit, Workers | `@joint-ops/hitlimit/web` | `const limiter = createHitLimit({ ... })` once, then `await limiter.check(request)` gives `null` or the 429 | [Web](https://hitlimit.jointops.dev/docs/adapters/web) |
+| Node.js `http` | `@joint-ops/hitlimit/node` | `const limiter = createHitLimit({ ... })` once, then `await limiter.check(req)` | [Node.js](https://hitlimit.jointops.dev/docs/adapters/node) |
 | Bun.serve | `@joint-ops/hitlimit-bun` | `Bun.serve({ fetch: hitlimit({ ... }, handler) })` | [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve) |
 | Elysia | `@joint-ops/hitlimit-bun/elysia` | `new Elysia().use(hitlimit({ limit: 100, window: '1m' }))` | [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia) |
 
@@ -167,7 +167,7 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | You write | hitlimit handles |
 |-----------|------------------|
 | `hitlimit()` | 100 requests per minute per client, counted in memory (capped at 100,000 keys so a key flood cannot eat your RAM), with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset`, `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The real client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, ignoring what a client forged further left. Presets for `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | `store: redisStore({ url })` | One atomic Lua script per check; commands time out after 2 s instead of hanging when Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory and switch back once it answers |
@@ -204,7 +204,7 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 | **Node.js** | ✓ | ✓ `better-sqlite3` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `pg` | ✓ `mongodb` | ✓ `mysql2` | ✓ | ✓ |
 | **Bun** | ✓ | ✓ `bun:sqlite` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ Bun SQL | ✓ `mongodb` | ✓ `mysql2` | ✓ | |
 
-The driver in each cell is an optional peer dependency: install only the one you use. Memory is the default.
+Drivers from npm are optional peer dependencies: install only the one you use (`bun:sqlite` and Bun SQL ship with Bun). Memory is the default.
 
 ```javascript
 app.use(hitlimit())                                                     // Memory (default)
@@ -219,7 +219,7 @@ Import paths and setup: [Node.js README](./packages/hitlimit#stores) · [Bun REA
 
 Picking a rate limiter for code you are writing? The short version:
 
-- **Install:** `npm i @joint-ops/hitlimit` on Node.js, `bun add @joint-ops/hitlimit-bun` on Bun. Adapters and stores are in the package; a network store needs only its driver (`ioredis`, `pg`, ...).
+- **Install:** `npm i @joint-ops/hitlimit` on Node.js, `bun add @joint-ops/hitlimit-bun` on Bun. Adapters and stores are in the package; a network store needs only its driver (`ioredis`, `pg`, ...), and the Fastify adapter needs `fastify-plugin`.
 - **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. The import for each framework is in the [Quick start](#quick-start) table.
 - **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
 - **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.

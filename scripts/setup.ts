@@ -83,7 +83,7 @@ const requirements: Requirement[] = [
     name: 'Node.js',
     command: 'node',
     versionFlag: '--version',
-    minVersion: '18.0.0',
+    minVersion: '18.20.8',
     installUrl: 'https://nodejs.org',
     installInstructions: [
       'Download from https://nodejs.org (LTS recommended)',

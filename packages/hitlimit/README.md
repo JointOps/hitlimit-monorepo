@@ -59,7 +59,7 @@ Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 a
 | You write | hitlimit handles |
 |-----------|------------------|
 | `hitlimit()` | 100 requests per minute per client, counted in memory, with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset`, `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
@@ -179,7 +179,7 @@ Swap one option; the rest of your config stays the same. Drivers are optional pe
 | KiviDB | `/stores/kividb` | `ioredis` | Redis-compatible (needs a Lua-enabled build) |
 | Postgres | `/stores/postgres` | `pg` | the database you already run |
 | MongoDB | `/stores/mongodb` | `mongodb` | MEAN / MERN stacks |
-| MySQL / MariaDB | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
+| MySQL | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
 | Upstash | `/stores/upstash` | none (`fetch`) | serverless and edge, over the REST API |
 | Cloudflare Durable Objects | `/stores/cloudflare` | none | Workers: exact counts, no external database |
 
@@ -226,7 +226,7 @@ hitlimit({ onStoreError: (err, req) => req.path.startsWith('/admin') ? 'deny' : 
 
 // Logging: 429s, store errors, bans, fallback switches
 import { pinoLogger } from '@joint-ops/hitlimit/loggers/pino'
-hitlimit({ logger: pinoLogger(pino) })
+hitlimit({ logger: pinoLogger(pino()) })
 ```
 
 Read or reset a client from your own code (an admin endpoint, a test, a support tool):
