@@ -543,7 +543,10 @@ describe('RedisStore direct command path', () => {
     // Longer than the timeout: the timer runs several times with nothing pending
     await new Promise(resolve => setTimeout(resolve, 500))
     expect((await s.hit('many', 60000, 10000)).count).toBe(2001)
-    expect((s as any).watchdog.commands.length).toBeLessThan(2)
+    // One hit can be two commands (EVALSHA, then EVAL when another test file has flushed the
+    // script cache), so count after the timer has run again: nothing answered is kept
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect((s as any).watchdog.commands.length).toBe(0)
     // and the socket is no longer held back once the turn is over
     expect((s as any).corked).toBeNull()
   })
