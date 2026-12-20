@@ -4,7 +4,7 @@
 
 # @joint-ops/hitlimit
 
-> Rate limiting for Node.js. One line to start; the hard parts (proxies, headers, outages, bans, fairness) are handled for you.
+> One rate limiter for every Node.js framework, stores included. One line to start; the hard parts (proxies, headers, outages, bans, fairness) are handled for you.
 
 [![npm version](https://img.shields.io/npm/v/@joint-ops/hitlimit.svg)](https://www.npmjs.com/package/@joint-ops/hitlimit)
 [![CI](https://github.com/JointOps/hitlimit-monorepo/actions/workflows/ci.yml/badge.svg)](https://github.com/JointOps/hitlimit-monorepo/actions/workflows/ci.yml)
@@ -33,7 +33,7 @@ Works with **Express**, **Fastify**, **Hono**, **NestJS**, **Koa**, **h3 / Nuxt*
 
 **[Docs](https://hitlimit.jointops.dev)** · **[Benchmarks](https://hitlimit.jointops.dev/docs/benchmarks)** · **[Migrating from 1.x](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
-> Evaluating it? hitlimit is a young project. [Evaluating hitlimit](https://hitlimit.jointops.dev/docs/why-hitlimit) lists what to check before adopting it, the known limitations and when not to use it; the [comparison](https://hitlimit.jointops.dev/docs/comparison) covers what other rate limiters do that hitlimit does not.
+> hitlimit is a young project: [what to check before adopting it](https://hitlimit.jointops.dev/docs/why-hitlimit) and [what other rate limiters do that it does not](https://hitlimit.jointops.dev/docs/comparison).
 
 ---
 
@@ -50,7 +50,7 @@ Every framework, against the rate limiter people usually reach for on it. Same m
 
 <!-- /BENCH:CHART_NODE_FRAMEWORKS -->
 
-More charts (network stores, every store, 2.0 algorithms) and the method are in [Benchmarks](#benchmarks) below.
+Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 algorithms and the method are on the [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks).
 
 ---
 
@@ -89,23 +89,11 @@ Without `trustProxy`, Express, NestJS and Fastify key on `req.ip`, so their own 
 
 ---
 
-## What's new in 2.0
+## New in 2.0
 
-| Feature | In one line |
-|---------|-------------|
-| **Algorithms** | `algorithm: 'sliding-window'` (no double bursts at window edges) or `'token-bucket'` (with `burst`), on every built-in store. [Docs](https://hitlimit.jointops.dev/docs/configuration/algorithm) |
-| **Request cost** | `cost: (req) => req.path === '/export' ? 50 : 1`. A request that does not fit is blocked and counts nothing. [Docs](https://hitlimit.jointops.dev/docs/configuration/cost) |
-| **Several limits** | `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]`, all must pass. [Docs](https://hitlimit.jointops.dev/docs/configuration/limits) |
-| **Wait instead of 429** | `queue: true` holds a request until it fits (up to 5 s, 100 per key by default). [Docs](https://hitlimit.jointops.dev/docs/configuration/queue) |
-| **Fallback store** | `fallback: true` keeps limiting in memory while the store is down. [Docs](https://hitlimit.jointops.dev/docs/configuration/fallback) |
-| **Count by response** | `skipSuccessfulRequests` / `skipFailedRequests` / `isFailure`. [Docs](https://hitlimit.jointops.dev/docs/configuration/skip-responses) |
-| **Read or reset a client** | `limiter.get(req)` (without counting) and `limiter.reset(key)`. [Docs](https://hitlimit.jointops.dev/docs/api/hitlimit#get-reset) |
-| **Proxy-aware client IP** | `trustProxy` on every adapter. [Guide](https://hitlimit.jointops.dev/docs/guides/proxies) |
-| **IETF header drafts** | `headers: { standard: 'draft-6' \| 'draft-7' \| 'draft-8' }`. [Docs](https://hitlimit.jointops.dev/docs/configuration/headers) |
-| **New stores** | Redis Cluster ([docs](https://hitlimit.jointops.dev/docs/stores/redis#cluster)), Upstash REST ([docs](https://hitlimit.jointops.dev/docs/stores/upstash)), Cloudflare Durable Objects ([docs](https://hitlimit.jointops.dev/docs/stores/cloudflare)), KiviDB ([docs](https://hitlimit.jointops.dev/docs/stores/kividb)) |
-| **New adapters** | Koa, h3 v1 and v2 with Nuxt ([docs](https://hitlimit.jointops.dev/docs/adapters/nuxt)), Web `Request`/`Response` ([docs](https://hitlimit.jointops.dev/docs/adapters/web)) |
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
-Upgrading from 1.x? A few defaults changed (for example the Hono default key and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
+**Upgrading from 1.x?** A few defaults changed (for example the Hono default key and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
 ---
 
@@ -157,25 +145,12 @@ export class AppModule {}
 login() {}
 ```
 
-**Raw Node.js HTTP**:
-
-```javascript
-import http from 'node:http'
-import { createHitLimit } from '@joint-ops/hitlimit/node'
-
-const limiter = createHitLimit({ limit: 100, window: '1m' })
-
-http.createServer(async (req, res) => {
-  const result = await limiter.check(req)
-  if (!result.allowed) return res.writeHead(429, result.headers).end(JSON.stringify(result.body))
-  res.end('hello')
-}).listen(3000)
-```
+**Raw Node.js HTTP**: `createHitLimit()` from `@joint-ops/hitlimit/node`, then `const result = await limiter.check(req)` and answer with `result.headers` and `result.body` when `result.allowed` is false. [Example](https://hitlimit.jointops.dev/docs/adapters/node).
 
 **Web Request/Response** (Next.js route handlers, Remix, SvelteKit, Astro, Deno, Cloudflare Workers):
 
 ```typescript
-import { createHitLimit, withHitLimit } from '@joint-ops/hitlimit/web'
+import { createHitLimit } from '@joint-ops/hitlimit/web'
 
 const limiter = createHitLimit({ limit: 10, window: '1m', trustProxy: 'vercel' })
 
@@ -184,14 +159,9 @@ export async function GET(request: Request) {
   if (response) return response // the 429
   return Response.json({ hello: 'world' }, { headers })
 }
-
-// Or wrap a whole handler (Cloudflare Worker)
-export default {
-  fetch: withHitLimit({ limit: 100, window: '1m', trustProxy: 'cloudflare' }, (req) => new Response('Hello'))
-}
 ```
 
-A `Request` has no socket address: set `trustProxy` or pass a `key`. With neither, the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, and hitlimit warns once at start-up because clients can forge those headers. The Web adapter is tested with the standard `Request`/`Response` classes on Node.js, not inside Next.js, Deno or Workers.
+`withHitLimit(options, handler)` wraps a whole handler, for example a Cloudflare Worker's `fetch`. A `Request` has no socket address: set `trustProxy` or pass a `key`. With neither, the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, and hitlimit warns once at start-up because clients can forge those headers. The Web adapter is tested with the standard `Request`/`Response` classes on Node.js, not inside Next.js, Deno or Workers.
 
 ---
 
@@ -292,19 +262,6 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 
 <!-- /BENCH:CHART_NODE_NETWORK -->
 
-<!-- BENCH:CHART_NODE_STORES -->
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-stores-dark.svg?v=2026-12-19">
-  <img alt="Node.js: hitlimit throughput by store (store.hit() called directly (no framework), 10,000 unique IPs). In-process stores · one call at a time: Memory ~13M ops/s, SQLite 481K ops/s. Network stores · 64 calls in flight: Redis 134K ops/s, Valkey ~140K ops/s." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-stores.svg?v=2026-12-19">
-</picture>
-
-<!-- /BENCH:CHART_NODE_STORES -->
-
-<!-- BENCH:NODE_SUITE_CHARTS -->
-_The 2.0 suites (algorithms, Upstash, Redis Cluster) are not in this data yet._
-<!-- /BENCH:NODE_SUITE_CHARTS -->
-
 <details>
 <summary>The numbers as tables</summary>
 
@@ -339,11 +296,18 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 </details>
 
-**How these are measured.** One machine, a controlled environment, the same scenario for every library; each figure is a median, and a gap smaller than the run-to-run spread is reported as "within noise", not as a win. Your hardware, runtime and workload will give different numbers, so run them yourself: see [`benchmarks/README.md`](https://github.com/JointOps/hitlimit-monorepo/blob/main/benchmarks/README.md). Every scenario, spread and result file: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks).
-
 <!-- BENCH:NOTE -->
 > **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
+
+---
+
+## For AI agents
+
+- **Install:** `npm install @joint-ops/hitlimit`. The adapters for Express, Fastify, Hono, NestJS, Koa, h3 / Nuxt, Node.js `http` and Web `Request`/`Response` and every store are in this package; a network store needs only its driver.
+- **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. Imports per framework are in the [Frameworks](#frameworks) table.
+- **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
+- **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.
 
 ---
 

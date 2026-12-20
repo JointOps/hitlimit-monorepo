@@ -33,7 +33,7 @@ Works with **Bun.serve**, **Elysia** and **Hono**. One package, no adapter packa
 
 **[Docs](https://hitlimit.jointops.dev/docs/bun/quick-start)** · **[Benchmarks](https://hitlimit.jointops.dev/docs/benchmarks)** · **[Migrating from 1.x](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
 
-> Evaluating it? hitlimit is a young project. [Evaluating hitlimit](https://hitlimit.jointops.dev/docs/why-hitlimit) lists what to check before adopting it, the known limitations and when not to use it; the [comparison](https://hitlimit.jointops.dev/docs/comparison) covers what other rate limiters do that hitlimit does not.
+> hitlimit is a young project: [what to check before adopting it](https://hitlimit.jointops.dev/docs/why-hitlimit) and [what other rate limiters do that it does not](https://hitlimit.jointops.dev/docs/comparison).
 
 ---
 
@@ -54,7 +54,7 @@ Each Bun framework against its usual rate limiter. Same machine, same scenario, 
 <sub>Bun.serve: measured for hitlimit only; no other rate limiter for it is in the benchmark suite.</sub>
 <!-- /BENCH:BUN_SOLO_NOTE -->
 
-More charts (network stores, every store, 2.0 algorithms) and the method are in [Benchmarks](#benchmarks) below.
+Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 algorithms and the method are on the [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks).
 
 ---
 
@@ -93,22 +93,11 @@ Bun.serve({
 
 ---
 
-## What's new in 2.0
+## New in 2.0
 
-| Feature | In one line |
-|---------|-------------|
-| **Algorithms** | `algorithm: 'sliding-window'` (no double bursts at window edges) or `'token-bucket'` (with `burst`), on every built-in store. [Docs](https://hitlimit.jointops.dev/docs/configuration/algorithm) |
-| **Request cost** | `cost: (req) => new URL(req.url).pathname === '/export' ? 50 : 1`. A request that does not fit is blocked and counts nothing. [Docs](https://hitlimit.jointops.dev/docs/configuration/cost) |
-| **Several limits** | `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]`, all must pass. [Docs](https://hitlimit.jointops.dev/docs/configuration/limits) |
-| **Wait instead of 429** | `queue: true` holds a request until it fits (up to 5 s, 100 per key by default). [Docs](https://hitlimit.jointops.dev/docs/configuration/queue) |
-| **Fallback store** | `fallback: true` keeps limiting in memory while the store is down. [Docs](https://hitlimit.jointops.dev/docs/configuration/fallback) |
-| **Count by response** | `skipSuccessfulRequests` / `skipFailedRequests` / `isFailure`. [Docs](https://hitlimit.jointops.dev/docs/configuration/skip-responses) |
-| **Read or reset a client** | `fetch.get(req, server)` (without counting) and `fetch.reset(key)`. [Docs](https://hitlimit.jointops.dev/docs/bun/api/hitlimit#get-reset) |
-| **Proxy-aware client IP** | `trustProxy` on every adapter. [Guide](https://hitlimit.jointops.dev/docs/guides/proxies) |
-| **IETF header drafts** | `headers: { standard: 'draft-6' \| 'draft-7' \| 'draft-8' }`. [Docs](https://hitlimit.jointops.dev/docs/configuration/headers) |
-| **New stores** | Redis Cluster ([docs](https://hitlimit.jointops.dev/docs/stores/redis#cluster)), Upstash REST ([docs](https://hitlimit.jointops.dev/docs/stores/upstash)), KiviDB ([docs](https://hitlimit.jointops.dev/docs/stores/kividb)) |
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `get()` / `reset()` on every limiter, IETF header drafts, and the Redis Cluster, Upstash and KiviDB stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
-Upgrading from 1.x? A few defaults changed (for example the Hono default key, which no longer trusts `X-Forwarded-For`, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
+**Upgrading from 1.x?** A few defaults changed (for example the Hono default key and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
 ---
 
@@ -242,19 +231,6 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 
 <!-- /BENCH:CHART_BUN_NETWORK -->
 
-<!-- BENCH:CHART_BUN_STORES -->
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-stores-dark.svg?v=2026-12-19">
-  <img alt="Bun: hitlimit throughput by store (store.hit() called directly (no framework), 10,000 unique IPs). In-process stores · one call at a time: Memory ~11M ops/s, bun:sqlite 601K ops/s. Network stores · 64 calls in flight: Redis ~140K ops/s, Valkey 160K ops/s." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-stores.svg?v=2026-12-19">
-</picture>
-
-<!-- /BENCH:CHART_BUN_STORES -->
-
-<!-- BENCH:BUN_SUITE_CHARTS -->
-_The 2.0 suites (algorithms, Upstash, Redis Cluster) are not in this data yet._
-<!-- /BENCH:BUN_SUITE_CHARTS -->
-
 <details>
 <summary>The numbers as tables</summary>
 
@@ -286,11 +262,18 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 </details>
 
-**How these are measured.** One machine, a controlled environment, the same scenario for every library; each figure is a median, and a gap smaller than the run-to-run spread is reported as "within noise", not as a win. Your hardware, runtime and workload will give different numbers, so run them yourself: see [`benchmarks/README.md`](https://github.com/JointOps/hitlimit-monorepo/blob/main/benchmarks/README.md). Every scenario, spread and result file: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks).
-
 <!-- BENCH:NOTE -->
 > **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
+
+---
+
+## For AI agents
+
+- **Install:** `bun add @joint-ops/hitlimit-bun`. The adapters for Bun.serve, Elysia and Hono and every store are in this package; a network store needs only its driver.
+- **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. Imports per framework are in the [Frameworks](#frameworks) table.
+- **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
+- **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.
 
 ---
 

@@ -5,8 +5,8 @@
 <h1 align="center">hitlimit</h1>
 
 <p align="center">
-  <b>Rate limiting for Node.js and Bun. We handle the hard parts, so you write one line.</b><br>
-  Proxies, standard headers, outages, bans, tiers, sliding windows: built in, with sane defaults.
+  <b>One rate limiter for every Node.js and Bun framework, stores included.</b><br>
+  You write one line. Proxies, standard headers, outages, bans, tiers and sliding windows are handled, with sane defaults.
 </p>
 
 <p align="center">
@@ -37,7 +37,7 @@ app.use(hitlimit()) // 100 requests per minute per client IP. Headers, 429 body,
 - Every framework, store and competitor, including where hitlimit ties or trails: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks)
 <!-- /BENCH:ROOT_SUMMARY -->
 
-> Evaluating it? hitlimit is a young project. [Evaluating hitlimit](https://hitlimit.jointops.dev/docs/why-hitlimit) lists what to check before adopting it, the known limitations and when not to use it; the [comparison](https://hitlimit.jointops.dev/docs/comparison) covers what other rate limiters do that hitlimit does not.
+> hitlimit is a young project: [what to check before adopting it](https://hitlimit.jointops.dev/docs/why-hitlimit) and [what other rate limiters do that it does not](https://hitlimit.jointops.dev/docs/comparison).
 
 ## Packages
 
@@ -73,167 +73,8 @@ Each framework against the rate limiter people usually reach for on it. Same mac
 <sub>Bun.serve: measured for hitlimit only; no other rate limiter for it is in the benchmark suite.</sub>
 <!-- /BENCH:BUN_SOLO_NOTE -->
 
-Network stores, every store, the 2.0 algorithms, Upstash and Redis Cluster: [more benchmarks](#benchmarks) below.
-
-## Quick start
-
-<table>
-<tr><th>Express</th><th>Bun.serve</th></tr>
-<tr><td>
-
-```javascript
-import express from 'express'
-import { hitlimit } from '@joint-ops/hitlimit'
-
-const app = express()
-app.use(hitlimit({ limit: 100, window: '1m' }))
-app.listen(3000)
-```
-
-</td><td>
-
-```typescript
-import { hitlimit } from '@joint-ops/hitlimit-bun'
-
-Bun.serve({
-  port: 3000,
-  fetch: hitlimit({ limit: 100, window: '1m' }, () => new Response('Hello!'))
-})
-```
-
-</td></tr>
-<tr><th>Fastify</th><th>Elysia</th></tr>
-<tr><td>
-
-```typescript
-import { hitlimit } from '@joint-ops/hitlimit/fastify'
-
-await app.register(hitlimit, { limit: 100, window: '1m' })
-```
-
-</td><td>
-
-```typescript
-import { Elysia } from 'elysia'
-import { hitlimit } from '@joint-ops/hitlimit-bun/elysia'
-
-new Elysia().use(hitlimit({ limit: 100, window: '1m' })).listen(3000)
-```
-
-</td></tr>
-<tr><th>NestJS</th><th>Hono (Node.js or Bun)</th></tr>
-<tr><td>
-
-```typescript
-import { APP_GUARD } from '@nestjs/core'
-import { HitLimitModule, HitLimitGuard } from '@joint-ops/hitlimit/nest'
-
-@Module({
-  imports: [HitLimitModule.register({ limit: 100, window: '1m' })],
-  providers: [{ provide: APP_GUARD, useClass: HitLimitGuard }]
-})
-export class AppModule {}
-```
-
-</td><td>
-
-```typescript
-import { hitlimit } from '@joint-ops/hitlimit/hono'
-// on Bun: '@joint-ops/hitlimit-bun/hono'
-
-app.use(hitlimit({ limit: 100, window: '1m' }))
-```
-
-</td></tr>
-<tr><th>Next.js, Remix, SvelteKit, Workers (Web API)</th><th>Koa</th></tr>
-<tr><td>
-
-```typescript
-import { createHitLimit } from '@joint-ops/hitlimit/web'
-
-const limiter = createHitLimit({ limit: 100, window: '1m', trustProxy: 'vercel' })
-
-export async function GET(request: Request) {
-  const blocked = await limiter.check(request) // null, or the 429
-  return blocked ?? Response.json({ ok: true })
-}
-```
-
-</td><td>
-
-```typescript
-import Koa from 'koa'
-import { hitlimit } from '@joint-ops/hitlimit/koa'
-
-const app = new Koa()
-app.use(hitlimit({ limit: 100, window: '1m' })) // keyed on ctx.ip
-app.listen(3000)
-```
-
-</td></tr>
-</table>
-
-Also: h3 v1 / v2 and Nuxt (`@joint-ops/hitlimit/h3`) and raw Node.js `http` (`@joint-ops/hitlimit/node`). Examples for each are in the [Node.js README](./packages/hitlimit#frameworks).
-
-## What you get without thinking about it
-
-| You write | hitlimit handles |
-|-----------|------------------|
-| `hitlimit()` | 100 requests per minute per client, counted in memory (capped at 100,000 keys so a key flood cannot eat your RAM), with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every 429, all on by default |
-| `trustProxy: 1` | The real client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, ignoring what a client forged further left. Presets for `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
-| `store: redisStore({ url })` | One atomic Lua script per check; commands time out after 2 s instead of hanging when Redis is down |
-| `fallback: true` | Redis down? Keep limiting in memory and switch back once it answers |
-| `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with ban headers and the real time left in `Retry-After` |
-| `tiers` + `tier: (req) => req.user.plan` | Free, Pro and Enterprise limits in one config |
-| `skipSuccessfulRequests: true` | Login protection: only failed attempts count; successful ones are refunded once the response is sent |
-| a wrong value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration in production |
-
-```javascript
-app.use('/api', hitlimit({
-  trustProxy: 1,                                     // one load balancer in front
-  store: redisStore({ url: process.env.REDIS_URL }), // shared across instances
-  fallback: true,                                    // Redis down? count in memory meanwhile
-  algorithm: 'sliding-window',                       // no double bursts at window edges
-  tiers: { free: { limit: 100 }, pro: { limit: 5000 } },
-  tier: (req) => req.user?.plan ?? 'free',
-  ban: { threshold: 5, duration: '1h' }
-}))
-```
-
-## What's new in 2.0
-
-- **Algorithms:** `algorithm: 'sliding-window'` or `'token-bucket'` (with `burst`) on every built-in store ([docs](https://hitlimit.jointops.dev/docs/configuration/algorithm))
-- **Request cost and several limits:** `cost: (req) => 50` for expensive routes, `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]` ([cost](https://hitlimit.jointops.dev/docs/configuration/cost), [limits](https://hitlimit.jointops.dev/docs/configuration/limits))
-- **Wait instead of 429:** `queue: true` ([docs](https://hitlimit.jointops.dev/docs/configuration/queue))
-- **Fallback store:** `fallback: true` keeps limiting while Redis is down ([docs](https://hitlimit.jointops.dev/docs/configuration/fallback))
-- **Count by response:** `skipSuccessfulRequests`, `skipFailedRequests`, `isFailure` ([docs](https://hitlimit.jointops.dev/docs/configuration/skip-responses))
-- **Read or reset a client:** `limiter.get(req)` and `limiter.reset(key)` on every limiter ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#get-reset))
-- **Proxy-aware client IP:** `trustProxy` on every adapter ([guide](https://hitlimit.jointops.dev/docs/guides/proxies)); IETF header drafts 6, 7 and 8 ([docs](https://hitlimit.jointops.dev/docs/configuration/headers))
-- **New stores:** Redis Cluster, Upstash (REST, `fetch` only), KiviDB, and Cloudflare Durable Objects (Node.js package) ([stores](https://hitlimit.jointops.dev/docs/stores/overview))
-- **New adapters:** Koa, h3 v1 and v2 with Nuxt 3 / 4, Web `Request`/`Response` ([Nuxt](https://hitlimit.jointops.dev/docs/adapters/nuxt), [Web](https://hitlimit.jointops.dev/docs/adapters/web))
-
-Upgrading from 1.x? Some defaults changed (the Hono default key, the Redis key layout, NestJS per-route counters): read the **[migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** and the [changelog](./CHANGELOG.md).
-
-## Stores
-
-|  | Memory | SQLite | Redis (+ Cluster) | Valkey | DragonflyDB | KiviDB | Postgres | MongoDB | MySQL | Upstash | Cloudflare DO |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Node.js** | ✓ | ✓ `better-sqlite3` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `pg` | ✓ `mongodb` | ✓ `mysql2` | ✓ | ✓ |
-| **Bun** | ✓ | ✓ `bun:sqlite` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ Bun SQL | ✓ `mongodb` | ✓ `mysql2` | ✓ | |
-
-The driver in each cell is an optional peer dependency: install only the one you use. Memory is the default.
-
-```javascript
-app.use(hitlimit())                                                     // Memory (default)
-app.use(hitlimit({ store: sqliteStore({ path: './rl.db' }) }))          // SQLite
-app.use(hitlimit({ store: redisStore({ url: process.env.REDIS_URL }) })) // Redis, Valkey, DragonflyDB, KiviDB
-app.use(hitlimit({ store: upstashStore() }))                            // Upstash, from UPSTASH_REDIS_REST_URL / _TOKEN
-```
-
-Import paths and setup: [Node.js README](./packages/hitlimit#stores) · [Bun README](./packages/hitlimit-bun#stores).
-
-## Benchmarks
+<details>
+<summary><b>Redis and Postgres, and every comparison as a table</b></summary>
 
 <!-- BENCH:CHART_NODE_NETWORK -->
 
@@ -267,75 +108,121 @@ Import paths and setup: [Node.js README](./packages/hitlimit#stores) · [Bun REA
 10,000 unique IPs, ops/sec. Network stores are shown with 64 calls in flight; one call at a time they are bound by the round-trip and land close together (every scenario and mode is on the benchmarks page). Figures marked ~ had a run-to-run spread of 15% or more.
 <!-- /BENCH:COMPARISONS -->
 
-<details>
-<summary><b>hitlimit by store</b> (Node.js and Bun)</summary>
-
-<!-- BENCH:CHART_NODE_STORES -->
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/charts/node-stores-dark.svg">
-  <img alt="Node.js: hitlimit throughput by store (store.hit() called directly (no framework), 10,000 unique IPs). In-process stores · one call at a time: Memory ~13M ops/s, SQLite 481K ops/s. Network stores · 64 calls in flight: Redis 134K ops/s, Valkey ~140K ops/s." src="./assets/charts/node-stores.svg">
-</picture>
-
-<!-- /BENCH:CHART_NODE_STORES -->
-
-<!-- BENCH:CHART_BUN_STORES -->
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./assets/charts/bun-stores-dark.svg">
-  <img alt="Bun: hitlimit throughput by store (store.hit() called directly (no framework), 10,000 unique IPs). In-process stores · one call at a time: Memory ~11M ops/s, bun:sqlite 601K ops/s. Network stores · 64 calls in flight: Redis ~140K ops/s, Valkey 160K ops/s." src="./assets/charts/bun-stores.svg">
-</picture>
-
-<!-- /BENCH:CHART_BUN_STORES -->
-
 </details>
-
-<details>
-<summary><b>2.0: algorithms, option costs, Upstash, Redis Cluster</b></summary>
-
-#### Algorithms
-
-<!-- BENCH:CHART_NODE_ALGORITHMS -->
-
-<!-- /BENCH:CHART_NODE_ALGORITHMS -->
-
-<!-- BENCH:ALGORITHMS -->
-_Algorithms were not measured in this run._
-<!-- /BENCH:ALGORITHMS -->
-
-#### What each 2.0 option costs
-
-<!-- BENCH:FEATURES -->
-_The 2.0 options were not measured in this run._
-<!-- /BENCH:FEATURES -->
-
-#### Upstash
-
-<!-- BENCH:CHART_NODE_UPSTASH -->
-
-<!-- /BENCH:CHART_NODE_UPSTASH -->
-
-<!-- BENCH:UPSTASH -->
-_Upstash REST was not measured in this run._
-<!-- /BENCH:UPSTASH -->
-
-#### Redis Cluster
-
-<!-- BENCH:CHART_NODE_CLUSTER -->
-
-<!-- /BENCH:CHART_NODE_CLUSTER -->
-
-<!-- BENCH:CLUSTER -->
-_Redis Cluster was not measured in this run._
-<!-- /BENCH:CLUSTER -->
-
-</details>
-
-**How these are measured.** One machine, a controlled environment, the same scenario for every library; each figure is a median, and a gap smaller than the run-to-run spread is reported as "within noise", not as a win. Your hardware, runtime and workload will give different numbers, so run them yourself: [`benchmarks/README.md`](./benchmarks/README.md) explains the method and the commands. Every scenario, spread and result file: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) and [`benchmarks/results/`](./benchmarks/results).
 
 <!-- BENCH:NOTE -->
 > **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
+
+Every store, the 2.0 algorithms, what each option costs, Upstash and Redis Cluster: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · method and commands to run them yourself: [`benchmarks/README.md`](./benchmarks/README.md).
+
+## Quick start
+
+<table>
+<tr><th>Node.js</th><th>Bun</th></tr>
+<tr><td>
+
+```javascript
+import express from 'express'
+import { hitlimit } from '@joint-ops/hitlimit'
+
+const app = express()
+app.use(hitlimit({ limit: 100, window: '1m' }))
+app.listen(3000)
+```
+
+</td><td>
+
+```typescript
+import { hitlimit } from '@joint-ops/hitlimit-bun'
+
+Bun.serve({
+  port: 3000,
+  fetch: hitlimit({ limit: 100, window: '1m' }, () => new Response('Hello!'))
+})
+```
+
+</td></tr>
+</table>
+
+The same options work on every framework; only the import changes.
+
+| Framework | Import from | Use | Docs |
+|-----------|-------------|-----|------|
+| Express | `@joint-ops/hitlimit` | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Express](https://hitlimit.jointops.dev/docs/adapters/express) |
+| Fastify | `@joint-ops/hitlimit/fastify` | `await app.register(hitlimit, { limit: 100, window: '1m' })` | [Fastify](https://hitlimit.jointops.dev/docs/adapters/fastify) |
+| Hono | `@joint-ops/hitlimit/hono` (Bun: `@joint-ops/hitlimit-bun/hono`) | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Hono](https://hitlimit.jointops.dev/docs/adapters/hono) |
+| NestJS | `@joint-ops/hitlimit/nest` | `HitLimitModule.register({ ... })` and `HitLimitGuard` as `APP_GUARD`; `@HitLimit()` per route | [NestJS](https://hitlimit.jointops.dev/docs/adapters/nestjs) |
+| Koa | `@joint-ops/hitlimit/koa` | `app.use(hitlimit({ limit: 100, window: '1m' }))` | [Koa](https://hitlimit.jointops.dev/docs/adapters/koa) |
+| h3 v1 / v2, Nuxt | `@joint-ops/hitlimit/h3` | `app.use(hitlimit({ ... }))`, or `defineEventHandler(hitlimit({ ... }))` in `server/middleware/` | [h3](https://hitlimit.jointops.dev/docs/adapters/h3) · [Nuxt](https://hitlimit.jointops.dev/docs/adapters/nuxt) |
+| Next.js, Remix, SvelteKit, Workers | `@joint-ops/hitlimit/web` | `const blocked = await createHitLimit({ ... }).check(request)` gives `null` or the 429 | [Web](https://hitlimit.jointops.dev/docs/adapters/web) |
+| Node.js `http` | `@joint-ops/hitlimit/node` | `await createHitLimit({ ... }).check(req)` | [Node.js](https://hitlimit.jointops.dev/docs/adapters/node) |
+| Bun.serve | `@joint-ops/hitlimit-bun` | `Bun.serve({ fetch: hitlimit({ ... }, handler) })` | [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve) |
+| Elysia | `@joint-ops/hitlimit-bun/elysia` | `new Elysia().use(hitlimit({ limit: 100, window: '1m' }))` | [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia) |
+
+Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun README](./packages/hitlimit-bun#frameworks).
+
+## What it handles for you
+
+| You write | hitlimit handles |
+|-----------|------------------|
+| `hitlimit()` | 100 requests per minute per client, counted in memory (capped at 100,000 keys so a key flood cannot eat your RAM), with a JSON 429 body |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every 429, all on by default |
+| `trustProxy: 1` | The real client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, ignoring what a client forged further left. Presets for `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
+| `store: redisStore({ url })` | One atomic Lua script per check; commands time out after 2 s instead of hanging when Redis is down |
+| `fallback: true` | Redis down? Keep limiting in memory and switch back once it answers |
+| `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with ban headers and the real time left in `Retry-After` |
+| `tiers` + `tier: (req) => req.user.plan` | Free, Pro and Enterprise limits in one config |
+| `skipSuccessfulRequests: true` | Login protection: only failed attempts count; successful ones are refunded once the response is sent |
+| a wrong value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration in production |
+| `algorithm: 'sliding-window'` | No double bursts at window edges; or `'token-bucket'` with `burst`. On every built-in store ([docs](https://hitlimit.jointops.dev/docs/configuration/algorithm)) |
+| `cost: (req) => 50` | Expensive routes use more of the limit ([docs](https://hitlimit.jointops.dev/docs/configuration/cost)) |
+| `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]` | Several limits at once; all must pass ([docs](https://hitlimit.jointops.dev/docs/configuration/limits)) |
+| `queue: true` | A request over the limit waits for a slot instead of getting a 429 ([docs](https://hitlimit.jointops.dev/docs/configuration/queue)) |
+| `limiter.get(req)`, `limiter.reset(key)` | Read a client's state without counting, or clear it, from an admin route or a test ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#get-reset)) |
+
+```javascript
+app.use('/api', hitlimit({
+  trustProxy: 1,                                     // one load balancer in front
+  store: redisStore({ url: process.env.REDIS_URL }), // shared across instances
+  fallback: true,                                    // Redis down? count in memory meanwhile
+  algorithm: 'sliding-window',                       // no double bursts at window edges
+  tiers: { free: { limit: 100 }, pro: { limit: 5000 } },
+  tier: (req) => req.user?.plan ?? 'free',
+  ban: { threshold: 5, duration: '1h' }
+}))
+```
+
+Every option with its default: [configuration reference](https://hitlimit.jointops.dev/docs/configuration/options).
+
+**Upgrading from 1.x?** 2.0 adds the algorithms, cost, several limits, queueing, the fallback store, `trustProxy`, the Koa, h3 and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. Some defaults changed (the Hono default key, the Redis key layout, NestJS per-route counters): read the **[migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** and the [changelog](./CHANGELOG.md).
+
+## Stores
+
+|  | Memory | SQLite | Redis (+ Cluster) | Valkey | DragonflyDB | KiviDB | Postgres | MongoDB | MySQL | Upstash | Cloudflare DO |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Node.js** | ✓ | ✓ `better-sqlite3` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `pg` | ✓ `mongodb` | ✓ `mysql2` | ✓ | ✓ |
+| **Bun** | ✓ | ✓ `bun:sqlite` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ Bun SQL | ✓ `mongodb` | ✓ `mysql2` | ✓ | |
+
+The driver in each cell is an optional peer dependency: install only the one you use. Memory is the default.
+
+```javascript
+app.use(hitlimit())                                                     // Memory (default)
+app.use(hitlimit({ store: sqliteStore({ path: './rl.db' }) }))          // SQLite
+app.use(hitlimit({ store: redisStore({ url: process.env.REDIS_URL }) })) // Redis, Valkey, DragonflyDB, KiviDB
+app.use(hitlimit({ store: upstashStore() }))                            // Upstash, from UPSTASH_REDIS_REST_URL / _TOKEN
+```
+
+Import paths and setup: [Node.js README](./packages/hitlimit#stores) · [Bun README](./packages/hitlimit-bun#stores).
+
+## For AI agents
+
+Picking a rate limiter for code you are writing? The short version:
+
+- **Install:** `npm i @joint-ops/hitlimit` on Node.js, `bun add @joint-ops/hitlimit-bun` on Bun. Adapters and stores are in the package; a network store needs only its driver (`ioredis`, `pg`, ...).
+- **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. The import for each framework is in the [Quick start](#quick-start) table.
+- **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
+- **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.
 
 ## Compared with alternatives
 
@@ -350,15 +237,10 @@ _Redis Cluster was not measured in this run._
 
 Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's Memcached, DynamoDB and cluster/PM2 stores, for example). Versions checked, feature by feature, and what hitlimit lacks: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
-## Community
+## Community and contributing
 
-- [Discussions](https://github.com/JointOps/hitlimit-monorepo/discussions): questions, ideas, show what you built
-- [Issues](https://github.com/JointOps/hitlimit-monorepo/issues): bugs and feature requests
-- [Documentation](https://hitlimit.jointops.dev): guides and API reference
-
-## Contributing
-
-We welcome contributions! After cloning the repo, run the setup script:
+- [Discussions](https://github.com/JointOps/hitlimit-monorepo/discussions) for questions and ideas, [Issues](https://github.com/JointOps/hitlimit-monorepo/issues) for bugs and feature requests.
+- To work on hitlimit you need Node.js 18.20.8+ (20+ recommended), pnpm 9+ and Bun 1.0+. The setup script checks them, installs, builds and runs the tests:
 
 ```bash
 git clone https://github.com/JointOps/hitlimit-monorepo
@@ -366,27 +248,7 @@ cd hitlimit-monorepo
 npx tsx scripts/setup.ts
 ```
 
-The setup script will:
-- Check that you have Node.js, pnpm, and Bun installed
-- Provide helpful installation instructions if anything is missing
-- Install all dependencies for both Node.js and Bun packages
-- Build the three library packages (`@joint-ops/hitlimit-types`, `@joint-ops/hitlimit`, `@joint-ops/hitlimit-bun`)
-- Run the Node and Bun test suites (failures are reported but do not abort setup)
-
-**Requirements:**
-- [Node.js](https://nodejs.org) 18.20.8+ (20+ recommended)
-- [pnpm](https://pnpm.io) 9+ (or `corepack enable`)
-- [Bun](https://bun.sh) 1.0+
-
-**Quick Commands:**
-```bash
-pnpm test                  # Run all tests
-pnpm build                 # Build all packages
-pnpm benchmark:cli quick   # Run memory + SQLite benchmarks (no Docker)
-pnpm docs:dev              # Start docs dev server
-```
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the full guide.
+`pnpm test`, `pnpm build`, `pnpm benchmark:cli quick` (memory and SQLite, no Docker) and `pnpm docs:dev` do what they say. The full guide is in [CONTRIBUTING.md](./CONTRIBUTING.md).
 
 ## License
 
