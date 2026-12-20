@@ -1,0 +1,130 @@
+{
+  "benchmark": {
+    "framework": "store",
+    "library": "rate-limiter-flexible",
+    "store": "memory",
+    "runtime": "node"
+  },
+  "environment": {
+    "runtimeVersion": "v22.23.5",
+    "os": "Linux 6.18.44-fc-v3140",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpuCores": 4,
+    "memoryGB": 16,
+    "docker": false
+  },
+  "versions": {
+    "rate-limiter-flexible": "11.8.0"
+  },
+  "config": {
+    "warmupIterations": 5000,
+    "iterations": 50000,
+    "runs": 5,
+    "targetBatchNs": 100000,
+    "maxBatchSize": 1000
+  },
+  "date": "2026-12-20T06:08:16.415Z",
+  "scenarios": {
+    "single-ip": {
+      "description": "Single IP, best cache locality",
+      "keys": 1,
+      "memoryMB": 1.76,
+      "batchSize": 75,
+      "runOpsPerSec": [
+        3332258,
+        3376603,
+        4046547,
+        4097898,
+        4171915
+      ],
+      "opsPerSec": 4046547,
+      "spreadPct": 20.7,
+      "latency": {
+        "avgNs": 265,
+        "p50Ns": 215,
+        "p95Ns": 435,
+        "p99Ns": 1301,
+        "minNs": 192,
+        "maxNs": 4150
+      },
+      "stdDev": 220.77,
+      "marginOfError": 7.49
+    },
+    "multi-ip-1k": {
+      "description": "1,000 unique IPs, typical API",
+      "keys": 1000,
+      "memoryMB": 1.38,
+      "batchSize": 91,
+      "runOpsPerSec": [
+        2935916,
+        3526494,
+        3562764,
+        3582144,
+        3591183
+      ],
+      "opsPerSec": 3562764,
+      "spreadPct": 18.4,
+      "latency": {
+        "avgNs": 292,
+        "p50Ns": 249,
+        "p95Ns": 546,
+        "p99Ns": 1208,
+        "minNs": 207,
+        "maxNs": 3340
+      },
+      "stdDev": 205.04,
+      "marginOfError": 7.66
+    },
+    "multi-ip-10k": {
+      "description": "10,000 unique IPs, high traffic",
+      "keys": 10000,
+      "memoryMB": 7.64,
+      "batchSize": 51,
+      "runOpsPerSec": [
+        1851981,
+        2977458,
+        2875841,
+        3042051,
+        2950113
+      ],
+      "opsPerSec": 2950113,
+      "spreadPct": 40.3,
+      "latency": {
+        "avgNs": 378,
+        "p50Ns": 295,
+        "p95Ns": 732,
+        "p99Ns": 1296,
+        "minNs": 207,
+        "maxNs": 40262
+      },
+      "stdDev": 782.69,
+      "marginOfError": 21.9
+    },
+    "blocked-1k": {
+      "description": "1,000 IPs, every request over the limit",
+      "keys": 1000,
+      "memoryMB": 2.17,
+      "batchSize": 69,
+      "runOpsPerSec": [
+        1332429,
+        1633288,
+        1625152,
+        1643941,
+        1629971
+      ],
+      "opsPerSec": 1629971,
+      "spreadPct": 19.1,
+      "latency": {
+        "avgNs": 640,
+        "p50Ns": 535,
+        "p95Ns": 1054,
+        "p99Ns": 2253,
+        "minNs": 472,
+        "maxNs": 8988
+      },
+      "stdDev": 380.59,
+      "marginOfError": 12.39
+    }
+  }
+}
