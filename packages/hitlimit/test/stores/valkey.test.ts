@@ -28,7 +28,7 @@ describe('ValkeyStore', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = valkeyStore({ url: VALKEY_URL, keyPrefix: `hitlimit:valkey:test:${Date.now()}:` })
+    store = valkeyStore({ url: VALKEY_URL, keyPrefix: `hitlimit:valkey:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -107,7 +107,7 @@ describe('ValkeyStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = valkeyStore({ url: VALKEY_URL, keyPrefix: `hitlimit:valkey:lua:${Date.now()}:` })
+    store = valkeyStore({ url: VALKEY_URL, keyPrefix: `hitlimit:valkey:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {

@@ -30,7 +30,7 @@ describe('RedisStore', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -118,7 +118,7 @@ describe('RedisStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {

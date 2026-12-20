@@ -28,7 +28,7 @@ describe('DragonflyStore', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = dragonflyStore({ url: DRAGONFLY_URL, keyPrefix: `hitlimit:dragonfly:test:${Date.now()}:` })
+    store = dragonflyStore({ url: DRAGONFLY_URL, keyPrefix: `hitlimit:dragonfly:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -107,7 +107,7 @@ describe('DragonflyStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = dragonflyStore({ url: DRAGONFLY_URL, keyPrefix: `hitlimit:dragonfly:lua:${Date.now()}:` })
+    store = dragonflyStore({ url: DRAGONFLY_URL, keyPrefix: `hitlimit:dragonfly:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {

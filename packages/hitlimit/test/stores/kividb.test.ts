@@ -28,7 +28,7 @@ describe('KiviDBStore', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = kividbStore({ url: KIVIDB_URL, keyPrefix: `hitlimit:kividb:test:${Date.now()}:` })
+    store = kividbStore({ url: KIVIDB_URL, keyPrefix: `hitlimit:kividb:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -107,7 +107,7 @@ describe('KiviDBStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isAvailable) return
-    store = kividbStore({ url: KIVIDB_URL, keyPrefix: `hitlimit:kividb:lua:${Date.now()}:` })
+    store = kividbStore({ url: KIVIDB_URL, keyPrefix: `hitlimit:kividb:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {

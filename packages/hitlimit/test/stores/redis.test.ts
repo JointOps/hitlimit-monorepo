@@ -28,7 +28,7 @@ describe('RedisStore', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -116,7 +116,7 @@ describe('RedisStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -290,7 +290,7 @@ describe('RedisStore Lua Scripts', () => {
       if (!isRedisAvailable) return
       const { default: Redis } = await import('ioredis')
       const client = new Redis(REDIS_URL)
-      const shared = redisStore({ client, keyPrefix: `hitlimit:test:client:${Date.now()}:` })
+      const shared = redisStore({ client, keyPrefix: `hitlimit:test:client:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
 
       expect((await shared.hit('a', 60000, 10)).count).toBe(1)
       expect((await shared.hit('a', 60000, 10)).count).toBe(2)
@@ -306,7 +306,7 @@ describe('RedisStore Lua Scripts', () => {
       if (!isRedisAvailable) return
       const custom = redisStore({
         url: REDIS_URL,
-        keyPrefix: `hitlimit:test:opts:${Date.now()}:`,
+        keyPrefix: `hitlimit:test:opts:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:`,
         redisOptions: { enableAutoPipelining: false, connectionName: 'hitlimit-test' }
       })
       expect((await custom.hit('a', 60000, 10)).count).toBe(1)
@@ -321,7 +321,7 @@ describe('RedisStore Lua Scripts', () => {
       if (!isRedisAvailable) return
       const piped = redisStore({
         url: REDIS_URL,
-        keyPrefix: `hitlimit:test:piped:${Date.now()}:`,
+        keyPrefix: `hitlimit:test:piped:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:`,
         redisOptions: { enableAutoPipelining: true }
       })
       const results = await Promise.all(Array.from({ length: 200 }, () => piped.hit('pipelined', 60000, 1000)))
