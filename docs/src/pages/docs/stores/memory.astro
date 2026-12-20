@@ -46,7 +46,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     bun='<span class="cm">// Room for a million clients</span>\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({ store: <span class="fn">memoryStore</span>({ maxKeys: <span class="num">1_000_000</span> }) })'
   />
 
-  <p>A dropped key starts over with a fresh count the next time it is seen. The oldest key is the one stored first, not the one used least recently. Expired keys are removed every 10 seconds, so with a cap above the number of clients active within one window, no live key is dropped. <code>maxKeys</code> must be a positive number or <code>Infinity</code>; anything else throws a <code>ConfigError</code> when the store is created.</p>
+  <p>A dropped key starts over with a fresh count the next time it is seen. The oldest key is the one stored first, not the one used least recently. Expired keys are removed every 10 seconds, so with a cap above the number of clients seen within one window plus those 10 seconds, no live key is dropped. <code>maxKeys</code> must be a positive number or <code>Infinity</code>; anything else throws a <code>ConfigError</code> when the store is created.</p>
 
   <h2 id="characteristics">Characteristics</h2>
 
@@ -62,7 +62,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   <div data-runtime-content="bun">
     <ul>
       <li><strong>Speed:</strong> The fastest of the stores, with no I/O. <StoreSpeed store="memory" runtime="bun" /></li>
-      <li><strong>Zero dependencies:</strong> Built into the runtime</li>
+      <li><strong>Zero dependencies:</strong> Built into the package, nothing to install</li>
       <li><strong>Persistence:</strong> None — data is lost on restart</li>
       <li><strong>Scalability:</strong> Single instance only — not shared between processes</li>
       <li><strong>Memory:</strong> Bounded by <code>maxKeys</code> (100,000 keys by default); auto-cleanup via internal sweep timer</li>

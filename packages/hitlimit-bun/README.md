@@ -227,7 +227,7 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-network-dark.svg">
-  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible ~130K ops/s (hitlimit 1.5x faster). Store only · Postgres · 64 calls in flight: hitlimit ~22K ops/s, rate-limiter-flexible 17.6K ops/s (hitlimit 1.3x faster). Store only · MongoDB · 64 calls in flight: hitlimit ~15K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit 4.6K ops/s, rate-limiter-flexible 3.3K ops/s (hitlimit 1.4x faster). Hono · Redis · 64 calls in flight: hitlimit 145K ops/s, hono-rate-limiter 116K ops/s (hitlimit 1.3x faster)." src="../../assets/charts/bun-network.svg">
+  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible ~130K ops/s (hitlimit 1.5x faster). Store only · Postgres · 64 calls in flight: hitlimit ~22K ops/s, rate-limiter-flexible 17.6K ops/s (hitlimit 1.3x faster). Store only · MongoDB · 64 calls in flight: hitlimit ~15K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit ~4.4K ops/s, rate-limiter-flexible 3.3K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 145K ops/s, hono-rate-limiter 116K ops/s (hitlimit 1.3x faster)." src="../../assets/charts/bun-network.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_NETWORK -->
@@ -256,7 +256,7 @@ Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smalle
 | KiviDB | 12.1K | ~220K | Multi-server / Redis-compatible |
 | Postgres | 5.7K | ~22K | Multi-server / already using Postgres |
 | MongoDB | ~3K | ~15K | Multi-server / NoSQL infrastructure |
-| MySQL | 2K | 4.6K | Multi-server / existing MySQL |
+| MySQL | 2K | ~4.4K | Multi-server / existing MySQL |
 
 Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
 <!-- /BENCH:BUN_STORE_TABLE -->

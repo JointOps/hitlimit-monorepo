@@ -27,7 +27,7 @@ Performance benchmarks for hitlimit across every supported framework, store, and
 | Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
 | Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
 | Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
-| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | 4.6K | 3.3K | hitlimit 1.4x |
+| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.3K | within noise |
 | Bun | Elysia | Memory | elysia-rate-limit | 624K | 301K | hitlimit 2.1x |
 | Bun | Hono | Memory | hono-rate-limiter | ~390K | 379K | within noise |
 | Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |

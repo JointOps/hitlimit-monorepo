@@ -53,7 +53,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
       <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>DragonflyDB connection URL (uses <code>redis://</code> scheme)</td></tr>
       <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
       <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
-      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>commandTimeout</code> and <code>connectTimeout</code> unless <code>redisOptions</code> sets them. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>connectTimeout</code> and times commands, unless <code>redisOptions</code> sets <code>connectTimeout</code> / <code>commandTimeout</code>. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
@@ -65,8 +65,8 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   <p>
     DragonflyDB executes Lua scripts on different keys in parallel across threads — unlike Redis where
     Lua blocks the entire server. Since hitlimit's scripts properly declare all keys via <code>KEYS[]</code>,
-    they benefit from this parallelism automatically. This means rate limit checks for different users
-    execute concurrently, improving throughput under high load.
+    they can run in parallel there: rate limit checks for different users need not wait for each other.
+    We have not measured what that does to throughput.
   </p>
 
   <h2 id="migration-from-redis">Migration from Redis</h2>
@@ -100,7 +100,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   <h2 id="when-to-use">When to Use</h2>
 
   <ul>
-    <li>High-throughput scenarios where Redis becomes a bottleneck</li>
+    <li>You already run DragonflyDB, or want a multi-threaded Redis-compatible server</li>
     <li>When you need multi-threaded Lua execution for concurrent rate limiting</li>
     <li>When BSL 1.1 license is acceptable for your use case</li>
     <li>Migrating from Redis — zero code changes beyond import path</li>

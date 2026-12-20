@@ -27,7 +27,7 @@ Limitations" below and in full at https://hitlimit.jointops.dev/docs/why-hitlimi
 | Current version | 2.0.0 |
 | License | MIT |
 | Runtime dependencies | 1: @joint-ops/hitlimit-types (the project's own types, no dependencies of its own) |
-| Peer dependencies | All optional: frameworks (fastify, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), loggers (pino, winston) |
+| Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), loggers (pino, winston) |
 | Algorithm | Fixed window (default), sliding window, token bucket |
 | Changelog | https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md |
 | GitHub | https://github.com/JointOps/hitlimit-monorepo |
@@ -118,7 +118,7 @@ createServer(async (req, res) => {
   res.end('Hello')
 }).listen(3000)
 ```
-`createHitLimit(options)` returns `{ check(req), reset(key) }`. Default key: `req.socket.remoteAddress`.
+`createHitLimit(options)` returns `{ check(req), get(keyOrReq), reset(keyOrReq), refund(req, status?) }`. `check` may return the result directly or a promise (always `await` it). Default key: `req.socket.remoteAddress`.
 
 ### Koa (Node.js)
 ```typescript
@@ -156,7 +156,7 @@ Tested against h3 v1 and v2; Nuxt/Nitro themselves are not in the test suite.
 ```typescript
 import { createHitLimit, withHitLimit } from '@joint-ops/hitlimit/web'
 
-// createHitLimit(options) -> { check, limit, reset }
+// createHitLimit(options) -> { check, limit, get, reset, refund }
 const limiter = createHitLimit({ limit: 10, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
 
 export async function GET(request: Request) {      // Next.js route handler
@@ -229,7 +229,7 @@ hitlimit({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | limit | number | 100 | Maximum requests per window |
-| window | string | '1m' | Time window ('30s', '1m', '15m', '1h', '1d') |
+| window | string \| number | '1m' | Time window: a string ('30s', '1m', '15m', '1h', '1d'; units s, m, h, d) or a number of milliseconds |
 | store | Store | memoryStore() | Storage backend |
 | key | (req) => string \| Promise<string> | client IP (adapter-specific, see below) | Function to identify the client |
 | skip | (req) => boolean \| Promise<boolean> | undefined | Skip rate limiting for certain requests |
@@ -534,7 +534,7 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 | Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
 | Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
 | Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
-| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | 4.6K | 3.3K | hitlimit 1.4x |
+| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.3K | within noise |
 | Bun | Elysia | Memory | elysia-rate-limit | 624K | 301K | hitlimit 2.1x |
 | Bun | Hono | Memory | hono-rate-limiter | ~390K | 379K | within noise |
 | Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |
@@ -569,7 +569,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 | KiviDB | 12.1K | ~220K | Multi-server / Redis-compatible |
 | Postgres | 5.7K | ~22K | Multi-server / already using Postgres |
 | MongoDB | ~3K | ~15K | Multi-server / NoSQL infrastructure |
-| MySQL | 2K | 4.6K | Multi-server / existing MySQL |
+| MySQL | 2K | ~4.4K | Multi-server / existing MySQL |
 
 Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
 <!-- /BENCH:LLMS_BENCHMARKS -->
@@ -610,7 +610,7 @@ https://hitlimit.jointops.dev/docs/comparison
 
 - License: MIT (LICENSE; "license" in each package.json)
 - Dependencies: one, @joint-ops/hitlimit-types; 14 optional peers in @joint-ops/hitlimit, 6 in @joint-ops/hitlimit-bun
-- Tests: about 500 vitest cases (packages/hitlimit/test) and about 410 bun:test cases (packages/hitlimit-bun/test). Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
+- Tests: about 1,050 vitest cases (packages/hitlimit/test) and about 900 bun:test cases (packages/hitlimit-bun/test), counted as `it(` calls in the test files. Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
 - CI (.github/workflows/ci.yml): Node.js 18/20/22 and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB and MySQL
 - Benchmarks: generated from benchmarks/results/ by benchmarks/scripts/generate-benchmark-data.ts; re-run with `pnpm install && pnpm benchmark:cli quick` (memory, SQLite) or `pnpm benchmark:cli all` (needs Docker); ties and losses are published with run-to-run spread
 - TypeScript: written in TypeScript, declarations shipped (dist/index.d.ts)
@@ -643,7 +643,7 @@ hitlimit accepts human-readable durations:
 - Numeric values in milliseconds also accepted
 
 ## Response Headers
-When a request is rate limited, hitlimit sends standard headers:
+hitlimit sends these headers on responses that go through the limiter, allowed ones included (Retry-After only on a 429):
 - RateLimit-Limit: maximum requests allowed
 - RateLimit-Remaining: requests remaining in window
 - RateLimit-Reset: Unix timestamp (seconds) when the window resets

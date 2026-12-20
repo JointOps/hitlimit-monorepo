@@ -35,7 +35,8 @@ const storeRows = bench.stores.map((s) => {
   <p>
     Stores manage rate limit data persistence in hitlimit-bun. Every store implements
     the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) return plain results, and the
-    adapters do not await a plain result: with no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a
+    adapters do not await a plain result: with no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>,
+    cost function, <code>queue</code> or <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, and a
     <code>key</code> and <code>skip</code> that return plain values, the store call costs no promise. These stores
     also set <code>isSync = true</code>; the Elysia plugin reads it, together with the default key, no
     <code>skip</code> and the default <code>onStoreError</code>, to register a hook that Elysia runs synchronously.
@@ -371,7 +372,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Valkey keys.</td>
+        <td>Prefix prepended to all Valkey keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -381,12 +382,14 @@ const storeRows = bench.stores.map((s) => {
       </tr>
       <tr>
         <td><code>client</code></td>
-        <td><code>Redis</code></td>
+        <td><code>Redis | Cluster</code></td>
         <td>-</td>
         <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
 
   <h3>Usage</h3>
 
@@ -414,9 +417,9 @@ const storeRows = bench.stores.map((s) => {
   <h2 id="dragonfly-store">dragonflyStore()</h2>
 
   <p>
-    DragonflyDB-backed storage for high-throughput distributed deployments. Thin wrapper over
-    <code>RedisStore</code> — uses the same ioredis client and Lua scripts. Benefits from
-    DragonflyDB's parallel Lua execution across different keys.
+    DragonflyDB-backed storage for distributed deployments. Thin wrapper over
+    <code>RedisStore</code> — uses the same ioredis client and Lua scripts. The <code>cluster</code>
+    option has not been tested with DragonflyDB.
   </p>
 
   <h3>Signature</h3>
@@ -453,7 +456,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all DragonflyDB keys.</td>
+        <td>Prefix prepended to all DragonflyDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -463,12 +466,14 @@ const storeRows = bench.stores.map((s) => {
       </tr>
       <tr>
         <td><code>client</code></td>
-        <td><code>Redis</code></td>
+        <td><code>Redis | Cluster</code></td>
         <td>-</td>
         <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
 
   <h3>Usage</h3>
 
@@ -537,7 +542,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all KiviDB keys.</td>
+        <td>Prefix prepended to all KiviDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -547,12 +552,14 @@ const storeRows = bench.stores.map((s) => {
       </tr>
       <tr>
         <td><code>client</code></td>
-        <td><code>Redis</code></td>
+        <td><code>Redis | Cluster</code></td>
         <td>-</td>
         <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
 
   <h3>Usage</h3>
 
@@ -884,7 +891,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Key prefix for all rate limit keys.</td>
+        <td>Key prefix for all rate limit keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
       </tr>
       <tr>
         <td><code>timeout</code></td>

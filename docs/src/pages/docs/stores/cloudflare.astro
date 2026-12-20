@@ -115,7 +115,7 @@ export default {
     <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>) and the token bucket (<code>hitBucket</code>), like the other built-in stores</li>
     <li><strong>No external database:</strong> State lives in Durable Object storage and deletes itself when it expires</li>
     <li><strong>Latency:</strong> An object runs in one location, normally near where its key was first used; requests for that key from far away travel there</li>
-    <li><strong>Billing:</strong> Each check is a Durable Object request, and each request that changes the state writes to the object's storage; both are billed by Cloudflare. Reads (<code>peek</code>, ban checks, cost <code>0</code>) and denied requests write nothing</li>
+    <li><strong>Billing:</strong> Each check is a Durable Object request, and each request that changes the state writes to the object's storage; both are billed by Cloudflare. Reads (<code>peek</code>, ban checks, cost <code>0</code>), requests from a banned key and requests denied by the sliding window or the token bucket write nothing; a request blocked by the default fixed window is still counted, so it writes</li>
   </ul>
 
   <h2 id="testing-status">Testing Status</h2>

@@ -24,7 +24,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="basic-usage">Basic Usage</h2>
 
-  <p><strong>Default key:</strong> the client IP that Bun reports for the connection, read with <code>server.requestIP(request)</code> (the socket address). It does not read <code>X-Forwarded-For</code>. Behind a reverse proxy every request arrives from the proxy's address and shares one counter, so set <code>trustProxy</code> (see <a href="#behind-a-proxy">Behind a Proxy</a>) or pass a <code>key</code>. When there is no server, for example when the app is called through <code>app.handle()</code> without <code>listen()</code> (common in tests), the key falls back to the constant <code>'unknown'</code>, shared by every such request.</p>
+  <p><strong>Default key:</strong> the client IP that Bun reports for the connection, read with <code>server.requestIP(request)</code> (the socket address). It does not read <code>X-Forwarded-For</code>. An IPv6 client is counted by its /56 network rather than its single address (see <code>ipv6Subnet</code> below). Behind a reverse proxy every request arrives from the proxy's address and shares one counter, so set <code>trustProxy</code> (see <a href="#behind-a-proxy">Behind a Proxy</a>) or pass a <code>key</code>. When there is no server, for example when the app is called through <code>app.handle()</code> without <code>listen()</code> (common in tests), the key falls back to the constant <code>'unknown'</code>, shared by every such request.</p>
 
   <p>Add rate limiting to your Elysia application:</p>
 
@@ -225,8 +225,13 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
         <td>Where the default key reads the client address from behind a proxy. See <a href="#behind-a-proxy">Behind a Proxy</a></td>
       </tr>
       <tr>
+        <td><code>ipv6Subnet</code></td>
+        <td><code>number | false</code></td>
+        <td>How the default key groups IPv6 clients: by their /56 network by default; a number from 1 to 128 is the prefix length, <code>false</code> counts every address on its own. Ignored when <code>key</code> is set. See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a></td>
+      </tr>
+      <tr>
         <td><code>store</code></td>
-        <td><code>Store</code></td>
+        <td><code>HitLimitStore</code></td>
         <td>Storage backend (memory, sqlite, redis)</td>
       </tr>
       <tr>
