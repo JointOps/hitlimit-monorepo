@@ -12,8 +12,20 @@
  * never enter the core sections above; they go to the `suites` key only, so every
  * existing entry keeps its shape.
  *
+ * It also writes the README charts, assets/charts/<id>.svg and <id>-dark.svg (see "Charts"),
+ * which the <!-- BENCH:CHART_* --> blocks embed.
+ *
  * Usage: cd benchmarks && [BENCH_VERSION=2.0.0] npx tsx scripts/generate-benchmark-data.ts
  * (BENCH_VERSION picks results/v<version>/; default: the newest version folder)
+ *
+ * Options:
+ *   --preview-dir=<dir>  (or BENCH_PREVIEW_DIR) write the JSON, charts and READMEs under <dir>
+ *                        instead; the repository is not touched
+ *   --from-json=<file>   render charts and README blocks from an existing benchmarks.json
+ *                        instead of the result files
+ *   --out=<file>         write only the JSON there and print the suite blocks (no charts, no READMEs)
+ *   BENCH_CHART_BASE_URL where the READMEs load the charts from
+ *                        (default: raw.githubusercontent.com, main branch, assets/charts)
  */
 import fs from 'node:fs'
 import path from 'node:path'
@@ -1153,6 +1165,405 @@ function generateSuiteComparisons(data: OutputJson, id: 'upstash' | 'cluster'): 
   return lines.join('\n')
 }
 
+// ---------------------------------------------------------------------------
+// Charts: SVG horizontal bar charts in assets/charts/, referenced from the READMEs
+// ---------------------------------------------------------------------------
+//
+// Each chart is written twice, <id>.svg (light card) and <id>-dark.svg (dark card); the
+// <!-- BENCH:CHART_* --> blocks embed them with <picture> so GitHub follows its theme and
+// npm (which shows only the <img>) gets the light card, readable on any page colour.
+// Images use absolute raw.githubusercontent.com URLs because npm cannot resolve relative ones.
+//
+// Honesty rules, enforced here rather than by hand: every bar starts at 0, nothing is
+// filtered by who wins (every library measured on a framework/store is drawn, losses
+// included), each panel has its own scale and says so, and every number comes from `data`.
+// A chart without data is not written and its block is left empty.
+
+const CHARTS_DIR = path.join(ROOT, 'assets', 'charts')
+const CHART_BASE_URL = (process.env.BENCH_CHART_BASE_URL ?? 'https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts').replace(/\/$/, '')
+
+interface ChartBar {
+  label: string
+  value: number
+  display: string
+  highlight: boolean
+  /** Muted text after the value, e.g. "hitlimit 6.1x faster" */
+  note?: string
+}
+
+interface ChartPanel {
+  title: string
+  bars: ChartBar[]
+}
+
+interface ChartSpec {
+  id: string
+  title: string
+  subtitle: string
+  panels: ChartPanel[]
+  /** Extra caption line under the chart (method notes) */
+  footnote?: string
+}
+
+interface ChartTheme {
+  surface: string
+  border: string
+  text: string
+  muted: string
+  highlight: string
+  other: string
+  axis: string
+}
+
+// Colours checked for colour-vision separation and contrast (hitlimit vs neutral);
+// every bar is also labelled with its library, so identity never rests on colour alone.
+const CHART_THEMES: Record<'light' | 'dark', ChartTheme> = {
+  light: { surface: '#ffffff', border: '#d0d7de', text: '#1f2328', muted: '#59636e', highlight: '#0e7490', other: '#b1bac4', axis: '#d0d7de' },
+  dark: { surface: '#0d1117', border: '#30363d', text: '#e6edf3', muted: '#9198a1', highlight: '#22c3e0', other: '#57606a', axis: '#30363d' },
+}
+
+const CHART_FONT = `-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif`
+
+function xmlEscape(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+}
+
+function wrapText(text: string, maxChars: number): string[] {
+  const words = text.split(' ')
+  const lines: string[] = []
+  let line = ''
+  for (const w of words) {
+    if (line && (line + ' ' + w).length > maxChars) {
+      lines.push(line)
+      line = w
+    } else {
+      line = line ? `${line} ${w}` : w
+    }
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
+function chartCaption(data: OutputJson, runtime: Runtime | 'both'): string {
+  const e = data.environment
+  const runtimes =
+    runtime === 'node' ? formatRuntimeVersion('node', e.nodeVersion)
+    : runtime === 'bun' ? formatRuntimeVersion('bun', e.bunVersion)
+    : [formatRuntimeVersion('node', e.nodeVersion), formatRuntimeVersion('bun', e.bunVersion)].join(', ')
+  const version =
+    runtime === 'bun' ? data.hitlimitVersion.bun : runtime === 'node' ? data.hitlimitVersion.node : data.hitlimitVersion.node ?? data.hitlimitVersion.bun
+  const passes = data.passes > 1 ? ` · median of ${data.passes} passes` : ''
+  return `hitlimit ${version ?? data.version} · ${runtimes} · ${e.machine} · measured ${data.date}${passes}`
+}
+
+function renderChartSvg(spec: ChartSpec, caption: string, theme: ChartTheme): string {
+  const W = 760
+  const PAD = 20
+  const ROW = 22
+  const GAP = 6
+  const hasNotes = spec.panels.some((p) => p.bars.some((b) => b.note))
+  const VALUE_RESERVE = hasNotes ? 230 : 92
+  const labels = spec.panels.flatMap((p) => p.bars.map((b) => b.label))
+  const labelW = Math.min(260, Math.max(120, Math.max(...labels.map((l) => l.length)) * 7.2 + 14))
+  const x0 = PAD + labelW
+  const barMax = W - PAD - x0 - VALUE_RESERVE
+
+  const out: string[] = []
+  let y = 34
+  out.push(`<text x="${PAD}" y="${y}" font-size="16" font-weight="600" fill="${theme.text}">${xmlEscape(spec.title)}</text>`)
+  y += 20
+  out.push(`<text x="${PAD}" y="${y}" font-size="12" fill="${theme.muted}">${xmlEscape(spec.subtitle)}</text>`)
+  y += 14
+
+  for (const panel of spec.panels) {
+    y += 20
+    out.push(`<text x="${PAD}" y="${y}" font-size="13" font-weight="600" fill="${theme.text}">${xmlEscape(panel.title)}</text>`)
+    y += 10
+    const max = Math.max(...panel.bars.map((b) => b.value))
+    const top = y
+    for (const bar of panel.bars) {
+      const w = max > 0 ? Math.max(2, (bar.value / max) * barMax) : 0
+      const cy = y + ROW / 2
+      const weight = bar.highlight ? ' font-weight="600"' : ''
+      out.push(`<text x="${x0 - 10}" y="${cy + 4}" font-size="12" text-anchor="end" fill="${theme.text}"${weight}>${xmlEscape(bar.label)}</text>`)
+      out.push(`<rect x="${x0}" y="${y}" width="${w.toFixed(1)}" height="${ROW}" rx="4" fill="${bar.highlight ? theme.highlight : theme.other}"><title>${xmlEscape(`${bar.label}: ${bar.display}`)}</title></rect>`)
+      const note = bar.note ? `<tspan fill="${theme.muted}" font-weight="400">  ·  ${xmlEscape(bar.note)}</tspan>` : ''
+      out.push(`<text x="${(x0 + w + 8).toFixed(1)}" y="${cy + 4}" font-size="12" fill="${theme.text}"${weight} xml:space="preserve">${xmlEscape(bar.display)}${note}</text>`)
+      y += ROW + GAP
+    }
+    // The zero line every bar starts from
+    out.push(`<line x1="${x0}" y1="${top - 3}" x2="${x0}" y2="${y - GAP + 3}" stroke="${theme.axis}" stroke-width="1"/>`)
+  }
+
+  y += 14
+  const maxChars = Math.floor((W - 2 * PAD) / 6)
+  const captionLines = [
+    ...wrapText(caption, maxChars),
+    ...wrapText(spec.footnote ?? 'ops/sec, higher is better. Bars start at 0; each panel has its own scale.', maxChars),
+  ]
+  for (const line of captionLines) {
+    y += 15
+    out.push(`<text x="${PAD}" y="${y}" font-size="11" fill="${theme.muted}">${xmlEscape(line)}</text>`)
+  }
+  const H = y + 18
+  const alt = chartAlt(spec)
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${xmlEscape(spec.title)}">`,
+    `<title>${xmlEscape(spec.title)}</title>`,
+    `<desc>${xmlEscape(alt)}</desc>`,
+    `<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="8" fill="${theme.surface}" stroke="${theme.border}"/>`,
+    `<g font-family="${CHART_FONT}">`,
+    ...out,
+    '</g>',
+    '</svg>',
+    '',
+  ].join('\n')
+}
+
+/** Text alternative with every number, used as <img alt> and <desc> */
+function chartAlt(spec: ChartSpec): string {
+  const panels = spec.panels.map((p) => `${p.title}: ${p.bars.map((b) => `${b.label} ${b.display}${b.note ? ` (${b.note})` : ''}`).join(', ')}`)
+  return `${spec.title} (${spec.subtitle}). ${panels.join('. ')}.`
+}
+
+const RUNTIME_LABEL: Record<Runtime, string> = { node: 'Node.js', bun: 'Bun' }
+
+function opsBar(label: string, m: { opsPerSec: number; spreadPct: number | null }, highlight: boolean): ChartBar {
+  return { label, value: m.opsPerSec, display: `${formatOpsMeasured(m)} ops/s`, highlight }
+}
+
+/** The competitor's bar, with how it compares to hitlimit (losses spelled out like wins) */
+function competitorBar(p: Pairing): ChartBar {
+  const note =
+    p.verdict === 'tie' ? 'within noise'
+    : p.verdict === 'ahead' ? `hitlimit ${formatRatio(p.ratio)} faster`
+    : `${formatRatio(1 / p.ratio)} faster than hitlimit`
+  return { ...opsBar(p.competitor.library, p.competitor, false), note }
+}
+
+/** hitlimit against every other library on each framework, memory store, 10,000 IPs, one call at a time */
+function frameworksChart(data: OutputJson, runtime: Runtime): ChartSpec | null {
+  const panels: ChartPanel[] = []
+  for (const fw of data.frameworks[runtime]) {
+    const rows = data.comparisons.filter((c) => c.runtime === runtime && c.framework === fw.key && c.store === 'memory' && c.serial.multi10k)
+    if (rows.length === 0) continue
+    const first = rows[0].serial.multi10k!
+    panels.push({
+      title: fw.key === 'store' ? 'Store only (no framework)' : fw.label,
+      bars: [opsBar(HITLIMIT, first.hitlimit, true), ...rows.map((c) => competitorBar(c.serial.multi10k!))],
+    })
+  }
+  if (panels.length === 0) return null
+  return {
+    id: `${runtime}-frameworks`,
+    title: `${RUNTIME_LABEL[runtime]}: hitlimit vs other rate limiters, per framework`,
+    subtitle: 'Memory store, 10,000 unique IPs, one call at a time',
+    panels,
+  }
+}
+
+/** Head-to-heads on network stores (Redis, Postgres, ...), at the highest concurrency measured */
+function networkChart(data: OutputJson, runtime: Runtime): ChartSpec | null {
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const groups = new Map<string, Comparison[]>()
+  for (const c of data.comparisons) {
+    if (c.runtime !== runtime || !STORES.find((s) => s.key === c.store)?.network) continue
+    const key = `${c.framework}|${c.store}`
+    groups.set(key, [...(groups.get(key) ?? []), c])
+  }
+  const panels: ChartPanel[] = []
+  for (const rows of groups.values()) {
+    const conc = top !== undefined && rows.every((c) => c.concurrent[String(top)]?.multi10k)
+    const pick = (c: Comparison) => (conc ? c.concurrent[String(top)]!.multi10k! : c.serial.multi10k)
+    const valid = rows.filter((c) => pick(c))
+    if (valid.length === 0) continue
+    const c0 = valid[0]
+    panels.push({
+      title: `${c0.framework === 'store' ? 'Store only' : c0.frameworkLabel} · ${c0.storeLabel} · ${conc ? `${top} calls in flight` : 'one call at a time'}`,
+      bars: [opsBar(HITLIMIT, pick(c0)!.hitlimit, true), ...valid.map((c) => competitorBar(pick(c)!))],
+    })
+  }
+  if (panels.length === 0) return null
+  return {
+    id: `${runtime}-network`,
+    title: `${RUNTIME_LABEL[runtime]}: hitlimit vs other rate limiters on network stores`,
+    subtitle: '10,000 unique IPs; the store runs on the same machine as the benchmark',
+    panels,
+  }
+}
+
+/** hitlimit by store: in-process stores, then network stores at the highest concurrency measured */
+function storesChart(data: OutputJson, runtime: Runtime): ChartSpec | null {
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const local: ChartBar[] = []
+  const networkConc: ChartBar[] = []
+  const networkSerial: ChartBar[] = []
+  for (const s of data.stores) {
+    const m = data[runtime][s.key]?.multi10k
+    if (!m) continue
+    const label = runtime === 'bun' && s.key === 'sqlite' ? 'bun:sqlite' : s.label
+    if (!s.network) local.push(opsBar(label, m, true))
+    else {
+      const c = top !== undefined ? m.concurrent?.[String(top)] : undefined
+      if (c) networkConc.push(opsBar(label, c, true))
+      else networkSerial.push(opsBar(label, m, true))
+    }
+  }
+  const panels: ChartPanel[] = []
+  if (local.length) panels.push({ title: 'In-process stores · one call at a time', bars: local })
+  if (networkConc.length) panels.push({ title: `Network stores · ${top} calls in flight`, bars: networkConc })
+  if (networkSerial.length) panels.push({ title: 'Network stores · one call at a time', bars: networkSerial })
+  if (panels.length === 0) return null
+  return {
+    id: `${runtime}-stores`,
+    title: `${RUNTIME_LABEL[runtime]}: hitlimit throughput by store`,
+    subtitle: 'store.hit() called directly (no framework), 10,000 unique IPs',
+    panels,
+    footnote: 'ops/sec, higher is better. Bars start at 0; each panel has its own scale. Stores not measured in this run are left out. Network stores ran on the same machine, so they measure a local round-trip.',
+  }
+}
+
+/** hitlimit's three algorithms side by side, per entry point and store */
+function algorithmsChart(data: OutputJson, runtime: Runtime): ChartSpec | null {
+  const suite = data.suites?.algorithms
+  if (!suite) return null
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const panels: ChartPanel[] = []
+  for (const [framework, libs] of Object.entries(suite.results[runtime] ?? {})) {
+    for (const [store, byVariant] of Object.entries(libs[HITLIMIT] ?? {})) {
+      // One mode per panel: the baseline's headline mode
+      const mode = headline(byVariant[suite.baseline], top)?.mode
+      const bars: ChartBar[] = []
+      for (const v of suite.variants) {
+        const set = byVariant[v.id]?.multi10k
+        if (!set) continue
+        const m = mode && mode !== '1 at a time' ? set.concurrent?.[String(top)] : set
+        if (m) bars.push(opsBar(v.label, m, true))
+      }
+      if (bars.length === 0) continue
+      panels.push({
+        title: `${FRAMEWORK_LABELS[runtime][framework] ?? framework} · ${suiteStoreLabel(store)} · ${mode && mode !== '1 at a time' ? `${top} calls in flight` : 'one call at a time'}`,
+        bars,
+      })
+    }
+  }
+  if (panels.length === 0) return null
+  return {
+    id: `${runtime}-algorithms`,
+    title: `${RUNTIME_LABEL[runtime]}: what each hitlimit algorithm costs`,
+    subtitle: 'hitlimit only, 10,000 unique IPs, every request allowed',
+    panels,
+  }
+}
+
+/** Suite head-to-heads (Upstash, Redis Cluster): one panel per algorithm and mode */
+function suiteComparisonChart(data: OutputJson, runtime: Runtime, id: 'upstash' | 'cluster'): ChartSpec | null {
+  const suite = data.suites?.[id]
+  if (!suite) return null
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const panels: ChartPanel[] = []
+  for (const c of suite.comparisons.filter((x) => x.runtime === runtime)) {
+    const modes: [string, Pairing | undefined][] = [
+      ['one call at a time', c.serial.multi10k],
+      [`${top} calls in flight`, top !== undefined ? c.concurrent[String(top)]?.multi10k : undefined],
+    ]
+    for (const [mode, p] of modes) {
+      if (!p) continue
+      panels.push({
+        title: `${c.variantLabel} · ${mode}`,
+        bars: [opsBar(HITLIMIT, p.hitlimit, true), competitorBar(p)],
+      })
+    }
+  }
+  if (panels.length === 0) return null
+  return id === 'upstash'
+    ? {
+        id: `${runtime}-upstash`,
+        title: `${RUNTIME_LABEL[runtime]}: hitlimit upstashStore vs @upstash/ratelimit`,
+        subtitle: 'Store level, 10,000 unique IPs, local Upstash-compatible REST front',
+        panels,
+        footnote: 'ops/sec, higher is better. Bars start at 0; each panel has its own scale. @upstash/redis auto-pipelines by default, batching calls in flight into fewer HTTP requests; hitlimit sends one request per call. Real Upstash adds a round-trip to a region.',
+      }
+    : {
+        id: `${runtime}-cluster`,
+        title: `${RUNTIME_LABEL[runtime]}: Redis Cluster, hitlimit vs other rate limiters`,
+        subtitle: 'Store level, 10,000 unique IPs, 3-master cluster on one machine, ioredis Cluster client',
+        panels,
+      }
+}
+
+const CHART_BUILDERS: Record<string, { runtime: Runtime; build: (data: OutputJson) => ChartSpec | null }> = {
+  NODE_FRAMEWORKS: { runtime: 'node', build: (d) => frameworksChart(d, 'node') },
+  BUN_FRAMEWORKS: { runtime: 'bun', build: (d) => frameworksChart(d, 'bun') },
+  NODE_NETWORK: { runtime: 'node', build: (d) => networkChart(d, 'node') },
+  BUN_NETWORK: { runtime: 'bun', build: (d) => networkChart(d, 'bun') },
+  NODE_STORES: { runtime: 'node', build: (d) => storesChart(d, 'node') },
+  BUN_STORES: { runtime: 'bun', build: (d) => storesChart(d, 'bun') },
+  NODE_ALGORITHMS: { runtime: 'node', build: (d) => algorithmsChart(d, 'node') },
+  BUN_ALGORITHMS: { runtime: 'bun', build: (d) => algorithmsChart(d, 'bun') },
+  NODE_UPSTASH: { runtime: 'node', build: (d) => suiteComparisonChart(d, 'node', 'upstash') },
+  BUN_UPSTASH: { runtime: 'bun', build: (d) => suiteComparisonChart(d, 'bun', 'upstash') },
+  NODE_CLUSTER: { runtime: 'node', build: (d) => suiteComparisonChart(d, 'node', 'cluster') },
+  BUN_CLUSTER: { runtime: 'bun', build: (d) => suiteComparisonChart(d, 'bun', 'cluster') },
+}
+
+/** Writes every chart that has data into `dir`, removing earlier .svg files there first */
+function writeCharts(data: OutputJson, dir: string): void {
+  fs.mkdirSync(dir, { recursive: true })
+  // The directory belongs to this script: a chart whose data is gone must not linger
+  for (const f of fs.readdirSync(dir)) if (f.endsWith('.svg')) fs.unlinkSync(path.join(dir, f))
+  let written = 0
+  for (const { runtime, build } of Object.values(CHART_BUILDERS)) {
+    const spec = build(data)
+    if (!spec) continue
+    const caption = chartCaption(data, runtime)
+    fs.writeFileSync(path.join(dir, `${spec.id}.svg`), renderChartSvg(spec, caption, CHART_THEMES.light), 'utf-8')
+    fs.writeFileSync(path.join(dir, `${spec.id}-dark.svg`), renderChartSvg(spec, caption, CHART_THEMES.dark), 'utf-8')
+    written++
+  }
+  console.log(`  Wrote ${written} chart(s) (light + dark) to ${path.relative(ROOT, dir) || dir}`)
+}
+
+/** The README block for one chart: <picture> with a dark variant and a light <img> fallback */
+function chartBlock(data: OutputJson, name: string): string {
+  const spec = CHART_BUILDERS[name]?.build(data)
+  if (!spec) return ''
+  const v = encodeURIComponent(data.date)
+  const url = (suffix: string) => `${CHART_BASE_URL}/${spec.id}${suffix}.svg?v=${v}`
+  return [
+    '',
+    '<picture>',
+    `  <source media="(prefers-color-scheme: dark)" srcset="${url('-dark')}">`,
+    `  <img alt="${xmlEscape(chartAlt(spec))}" src="${url('')}">`,
+    '</picture>',
+    '',
+  ].join('\n')
+}
+
+/** The 2.0 suite charts for one runtime, each with a one-line lead; a single line when none has data */
+function suiteChartsBlock(data: OutputJson, runtime: Runtime): string {
+  const prefix = runtime === 'node' ? 'NODE' : 'BUN'
+  const parts: [string, string][] = [
+    ['ALGORITHMS', '**Algorithms.** Fixed window, sliding window and token bucket on the same store, hitlimit only: what each algorithm costs.'],
+    ['UPSTASH', '**Upstash.** `upstashStore` against `@upstash/ratelimit`, over the same REST API.'],
+    ['CLUSTER', '**Redis Cluster.** `redisStore({ cluster })` on a 3-master cluster against rate-limiter-flexible, both through an ioredis Cluster client.'],
+  ]
+  const out: string[] = []
+  for (const [suite, lead] of parts) {
+    const block = chartBlock(data, `${prefix}_${suite}`)
+    if (block) out.push(lead, block)
+  }
+  if (out.length === 0) return '_The 2.0 suites (algorithms, Upstash, Redis Cluster) are not in this data yet._'
+  return out.join('\n')
+}
+
+/** Frameworks measured for hitlimit only (no other library to compare with), e.g. Bun.serve */
+function soloFrameworksNote(data: OutputJson, runtime: Runtime): string {
+  const solo = data.frameworks[runtime].filter((f) => f.key !== 'store' && f.libraries.length === 1).map((f) => f.label)
+  if (solo.length === 0) return ''
+  return `<sub>${solo.join(', ')}: measured for hitlimit only; no other rate limiter for ${solo.length > 1 ? 'them' : 'it'} is in the benchmark suite.</sub>`
+}
+
 type GeneratorMap = Record<string, (data: OutputJson) => string>
 
 const GENERATORS: GeneratorMap = {
@@ -1173,9 +1584,16 @@ const GENERATORS: GeneratorMap = {
   FEATURES: generateFeatures,
   UPSTASH: (d) => generateSuiteComparisons(d, 'upstash'),
   CLUSTER: (d) => generateSuiteComparisons(d, 'cluster'),
+  // Charts (assets/charts/*.svg); an empty block when the chart has no data
+  ...Object.fromEntries(Object.keys(CHART_BUILDERS).map((name) => [`CHART_${name}`, (d: OutputJson) => chartBlock(d, name)])),
+  NODE_SUITE_CHARTS: (d) => suiteChartsBlock(d, 'node'),
+  BUN_SUITE_CHARTS: (d) => suiteChartsBlock(d, 'bun'),
+  NODE_SOLO_NOTE: (d) => soloFrameworksNote(d, 'node'),
+  BUN_SOLO_NOTE: (d) => soloFrameworksNote(d, 'bun'),
 }
 
-function updateReadme(filePath: string, data: OutputJson): void {
+/** Rewrites the blocks of `filePath`; with `writeTo`, writes the result there and leaves `filePath` alone */
+function updateReadme(filePath: string, data: OutputJson, writeTo = filePath): void {
   if (!fs.existsSync(filePath)) {
     console.log(`  Skipping ${path.relative(ROOT, filePath)} (not found)`)
     return
@@ -1199,8 +1617,9 @@ function updateReadme(filePath: string, data: OutputJson): void {
     }
   }
   if (count > 0) {
-    fs.writeFileSync(filePath, content, 'utf-8')
-    console.log(`  Updated ${count} block(s) in ${path.relative(ROOT, filePath)}`)
+    fs.mkdirSync(path.dirname(writeTo), { recursive: true })
+    fs.writeFileSync(writeTo, content, 'utf-8')
+    console.log(`  Updated ${count} block(s) in ${path.relative(ROOT, filePath)}${writeTo !== filePath ? ` -> ${writeTo}` : ''}`)
   } else {
     console.log(`  No markers found in ${path.relative(ROOT, filePath)}`)
   }
@@ -1210,8 +1629,48 @@ function updateReadme(filePath: string, data: OutputJson): void {
 // Main
 // ---------------------------------------------------------------------------
 
+function argValue(name: string): string | undefined {
+  const arg = process.argv.find((a) => a.startsWith(`--${name}=`))
+  return arg ? arg.slice(name.length + 3) : undefined
+}
+
+/**
+ * --from-json=<file>: render charts and README blocks from an existing benchmarks.json
+ * instead of the result files (the JSON itself is not rewritten).
+ * --preview-dir=<dir> (or BENCH_PREVIEW_DIR): write the JSON, the charts and the updated
+ * READMEs under <dir> and touch nothing in the repository.
+ */
+function renderOutputs(output: OutputJson, previewDir: string | undefined): void {
+  output.suites ??= {}
+  if (previewDir) {
+    writeCharts(output, path.join(previewDir, 'assets', 'charts'))
+    console.log('\nUpdating READMEs (preview copies)...')
+    for (const readme of README_FILES) updateReadme(readme, output, path.join(previewDir, path.relative(ROOT, readme)))
+    console.log(`\nDone. Preview in ${previewDir}; the repository is untouched.`)
+    return
+  }
+  console.log('\nWriting charts...')
+  writeCharts(output, CHARTS_DIR)
+  console.log('\nUpdating READMEs...')
+  for (const readme of README_FILES) updateReadme(readme, output)
+  console.log('\nDone.')
+}
+
 function main(): void {
   console.log('Generating benchmark data...\n')
+
+  const previewDir = (argValue('preview-dir') ?? process.env.BENCH_PREVIEW_DIR)?.trim() || undefined
+  const fromJson = argValue('from-json')
+  if (fromJson) {
+    const output = JSON.parse(fs.readFileSync(path.resolve(fromJson), 'utf-8')) as OutputJson
+    console.log(`Rendering from ${fromJson} (data ${output.version}, ${output.date})`)
+    if (previewDir) {
+      fs.mkdirSync(previewDir, { recursive: true })
+      fs.writeFileSync(path.join(previewDir, 'benchmarks.json'), JSON.stringify(output, null, 2) + '\n', 'utf-8')
+    }
+    renderOutputs(output, previewDir)
+    return
+  }
 
   const dirs = versionDirs()
   if (dirs.length === 0) throw new Error(`No version directories found in ${RESULTS_DIR}`)
@@ -1236,7 +1695,11 @@ function main(): void {
 
   // --out=<file>: write the JSON there instead and leave the docs and READMEs untouched (a preview)
   const outArg = process.argv.find((a) => a.startsWith('--out='))
-  const outFile = outArg ? path.resolve(outArg.slice('--out='.length)) : OUTPUT_JSON
+  const outFile = outArg
+    ? path.resolve(outArg.slice('--out='.length))
+    : previewDir
+      ? path.join(previewDir, 'benchmarks.json')
+      : OUTPUT_JSON
   fs.mkdirSync(path.dirname(outFile), { recursive: true })
   fs.writeFileSync(outFile, JSON.stringify(output, null, 2) + '\n', 'utf-8')
   console.log(`\nWrote ${path.relative(ROOT, outFile)}`)
@@ -1260,10 +1723,7 @@ function main(): void {
     return
   }
 
-  console.log('\nUpdating READMEs...')
-  for (const readme of README_FILES) updateReadme(readme, output)
-
-  console.log('\nDone.')
+  renderOutputs(output, previewDir)
 }
 
 main()
