@@ -313,32 +313,32 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Generate changelog
-        id: changelog
+      # The release notes are this version's section of CHANGELOG.md, not the commit list
+      - name: Extract the changelog section
         run: |
           VERSION=${{ needs.validate.outputs.version }}
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > /tmp/release-notes.md
 
-          # Get commits since last tag
-          LAST_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-
-          if [ -n "$LAST_TAG" ]; then
-            COMMITS=$(git log $LAST_TAG..HEAD --pretty=format:"- %s" --no-merges)
-          else
-            COMMITS=$(git log --pretty=format:"- %s" --no-merges -20)
+          if ! grep -q '[^[:space:]]' /tmp/release-notes.md; then
+            echo "::error::CHANGELOG.md has no section for $VERSION (expected a line starting with \"## [$VERSION]\")"
+            exit 1
           fi
 
-          # Write changelog to file (handles multiline)
-          echo "$COMMITS" > /tmp/changelog.txt
+          {
+            echo
+            echo "Full changelog: https://github.com/JointOps/hitlimit-monorepo/blob/v$VERSION/CHANGELOG.md"
+          } >> /tmp/release-notes.md
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           name: v${{ needs.validate.outputs.version }}
-          body_path: /tmp/changelog.txt
-          generate_release_notes: true
+          body_path: /tmp/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
