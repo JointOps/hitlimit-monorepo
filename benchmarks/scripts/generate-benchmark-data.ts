@@ -1616,6 +1616,12 @@ function updateReadme(filePath: string, data: OutputJson, writeTo = filePath): v
       count++
     }
   }
+  // The root README is only read on GitHub, which resolves relative paths against the
+  // branch being viewed: its charts show on a branch or fork before they exist on main.
+  // The package READMEs are read on npm and keep the absolute URLs.
+  if (filePath === path.join(ROOT, 'README.md')) {
+    content = content.replace(new RegExp(`${CHART_BASE_URL.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}/([\\w-]+\\.svg)\\?v=[^"\\s]*`, 'g'), './assets/charts/$1')
+  }
   if (count > 0) {
     fs.mkdirSync(path.dirname(writeTo), { recursive: true })
     fs.writeFileSync(writeTo, content, 'utf-8')
