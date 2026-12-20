@@ -104,13 +104,18 @@ export class HitLimitDurableObject {
     // Everything from here to persist() is synchronous, so requests never interleave
     // inside an update even where the runtime would let them.
     const now = Date.now()
+    this.expire(now)
+    const before = { ...this.counter }
     let result: unknown
     try {
       result = this.apply(message, now)
     } catch (error) {
       return reply({ error: error instanceof Error ? error.message : String(error) }, 400)
     }
-    await this.persist(now)
+    // Storage writes are billed: a read, a denial or a refund of nothing changes nothing,
+    // so it writes nothing. (Parts that merely expired need no write either: they read as
+    // expired when loaded again, and the alarm deletes the state once all of it has.)
+    if (!sameCounter(before, this.counter)) await this.persist(now)
     return reply(result, 200)
   }
 
@@ -121,14 +126,18 @@ export class HitLimitDurableObject {
     await this.persist(Date.now())
   }
 
-  private apply(m: Message, now: number): unknown {
+  /** Clears the parts of the state that have expired by `now`. */
+  private expire(now: number): void {
     const s = this.counter
     if (s.r <= now) { s.c = 0; s.r = 0 }
     if (s.b <= now) s.b = 0
     if (s.vr <= now) { s.v = 0; s.vr = 0 }
     if (s.bf <= now) { s.bt = 0; s.bu = 0; s.bf = 0 }
     if (s.sm !== 0 && (s.sw + 2) * s.sm <= now) { s.sw = 0; s.sm = 0; s.sc = 0; s.sp = 0 }
+  }
 
+  private apply(m: Message, now: number): unknown {
+    const s = this.counter
     switch (m.op) {
       case 'hit': {
         if (m.cost > 0) {
@@ -248,6 +257,13 @@ export class HitLimitDurableObject {
     }
     return Promise.all(ops)
   }
+}
+
+function sameCounter(a: Counter, b: Counter): boolean {
+  for (const field in a) {
+    if (a[field as keyof Counter] !== b[field as keyof Counter]) return false
+  }
+  return true
 }
 
 function reply(body: unknown, status: number): Response {

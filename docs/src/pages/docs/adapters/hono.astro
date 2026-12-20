@@ -156,6 +156,10 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
 {"}"})</code></pre>
   </div>
 
+  <h2 id="raw-response">Handlers That Return a Response</h2>
+
+  <p>The rate limit headers are set with <code>c.header()</code>, which <code>c.text()</code>, <code>c.json()</code> and the other context helpers include. A handler may also return a <code>Response</code> it built itself (<code>new Response(...)</code>, <code>Response.redirect()</code>, a proxied <code>fetch()</code>); the middleware then adds the headers to that response after the handler has run, copying it first when its headers are immutable. A rate limit header the handler set itself is left as it is.</p>
+
   <h2 id="custom-response">Custom Error Response</h2>
 
   <p>Customize the response when rate limit is exceeded:</p>

@@ -33,6 +33,10 @@ export interface BunHitLimitOptions extends HitLimitOptions<Request> {
 
 type BunServer = { requestIP(req: Request): { address: string } | null }
 
+/**
+ * The handler wrapped by {@link hitlimit}. It may return `undefined` (after `server.upgrade(req)`
+ * hands the connection to the WebSocket handlers): that is passed through untouched.
+ */
 type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Response>
 
 /**
@@ -140,6 +144,8 @@ function buildFetch(
     const limitText = String(limit)
 
     const withRateLimitHeaders = (res: Response, remainingCount: number, resetAt: number): Response => {
+      // Not a Response (undefined after server.upgrade(req)): nothing to add headers to
+      if (!(res instanceof Response)) return res
       const remaining = String(remainingCount)
       const resetAtSec = String(Math.ceil(resetAt / 1000))
       const headers = new Headers(res.headers)
@@ -289,8 +295,10 @@ function buildFetch(
         if (!req.signal?.aborted) settle(config, receipt, statusOfError(error))
         throw error
       }
-      if (!req.signal?.aborted) settle(config, receipt, res.status)
+      // Not a Response (undefined after server.upgrade(req)): no status to settle on
+      if (res instanceof Response && !req.signal?.aborted) settle(config, receipt, res.status)
     }
+    if (!(res instanceof Response)) return res
 
     // Add rate limit headers to allowed response
     const headerEntries = Object.entries(result.headers)

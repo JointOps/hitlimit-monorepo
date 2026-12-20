@@ -190,6 +190,42 @@ Each framework also benchmarks its usual rate limiting competitor (see the `benc
 | Bun | Elysia    | elysia-rate-limit | Memory |
 | Bun | Hono      | hono-rate-limiter | Memory, Redis |
 
+### 2.0 Suites: Algorithms, Options, Redis Cluster, Upstash
+
+Version 2.0 added rate-limiting algorithms, request cost, several limits per route, a fallback store, request queueing, a Redis Cluster mode and an Upstash REST store. Each gets its own suite: one library on one store and entry point, measured in several **variants** (an algorithm, or one option switched on). The files live in `<runtime>/<suite>/<framework>/<library>/<store>.ts`, and the shared setup each side uses is spelled out in [`lib/algorithms.ts`](./lib/algorithms.ts), [`lib/features.ts`](./lib/features.ts) and [`lib/upstash.ts`](./lib/upstash.ts).
+
+| Suite | Files | What is measured | Against |
+|-------|-------|------------------|---------|
+| `algorithms` | `node/algorithms/{store,express}/hitlimit/{memory,redis}.ts`, `bun/algorithms/{store,bun-serve}/hitlimit/{memory,redis}.ts` | hitlimit's `fixed-window`, `sliding-window` and `token-bucket`, store calls directly (`hit`, `hitSliding`, `hitBucket`) and through the Express middleware / Bun.serve wrapper | hitlimit only (see below) |
+| `features` | `node/features/express/hitlimit/{memory,redis}.ts`, `bun/features/bun-serve/hitlimit/memory.ts` | The default configuration, then `cost: 5`, `cost: () => 5`, `limits` (two rules), `queue: true`, and on Redis `fallback: 'memory'` | hitlimit's own default |
+| `cluster` | `{node,bun}/cluster/store/{hitlimit,rate-limiter-flexible}/redis-cluster.ts` | A 3-master Redis Cluster (127.0.0.1:7000-7002) through an ioredis `Cluster` client: hitlimit's three algorithms, rate-limiter-flexible's fixed window | rate-limiter-flexible, fixed window |
+| `upstash` | `{node,bun}/upstash/store/{hitlimit,upstash-ratelimit}/upstash.ts` | hitlimit's `upstashStore` and `@upstash/ratelimit`, each in fixed window, sliding window and token bucket, over the Upstash REST API | @upstash/ratelimit, same algorithm |
+
+How the comparisons are kept honest:
+
+- **Algorithms are hitlimit only.** rate-limiter-flexible (checked in its installed source and README: "It uses a fixed window") and the framework limiters benchmarked here (express-rate-limit, @fastify/rate-limit, hono-rate-limiter, elysia-rate-limit, @nestjs/throttler) implement a fixed window only, so there is no like-for-like competitor for a sliding window or a token bucket on these stores. Their fixed window against hitlimit's is already in the main comparisons. The algorithm table shows what each hitlimit algorithm costs next to its fixed window, nothing more.
+- **Options are hitlimit only** and show the price of a feature on the allowed path: every variant leaves far more room than the benchmark uses, so no request is blocked. A static `cost` stays on the fast path; a cost function, `limits` and `queue` take the full path, and that difference is what the numbers show.
+- **Upstash: same work on both sides.** One call per request that decides allowed or blocked for one key, limit 1,000,000 per minute, and the decision read from the result (`count <= limit` / `.allowed` for hitlimit, `.success` for @upstash/ratelimit). Both sliding windows are the same weighted two-window estimate; both token buckets hold 1,000,000 tokens and refill 1,000,000 per minute. Each library runs with its defaults: @upstash/ratelimit as its README sets it up (ephemeral cache on, timeout 5 s, analytics off), and @upstash/redis **auto-pipelines by default**, so with many calls in flight it batches several commands into one HTTP request while hitlimit sends one request per call. That is a real difference between the libraries, not a benchmark setting, and it shows only in the concurrent columns.
+- **Upstash runs locally.** Both libraries talk to [serverless-redis-http](https://github.com/hiett/serverless-redis-http), an Upstash-compatible REST front for the `redis` container (docker compose service `upstash-http`, port 8079), which @upstash/ratelimit supports. A real Upstash database adds an HTTPS round-trip to a region, so real-world numbers are far lower for both; these show client-side cost and the REST round-trip on one machine. Because each call is an HTTP request, Upstash files use 10,000 calls per run instead of 50,000 (recorded in each file's `config.iterations`).
+- **Redis Cluster: same client.** hitlimit's `redisStore({ cluster: { nodes } })` creates an ioredis `Cluster`; rate-limiter-flexible's `RateLimiterRedis` is given one (`storeClient: new Cluster(nodes)`). Only the fixed window is compared, since that is all rate-limiter-flexible implements.
+- **Network suites run the 10,000-key scenario** (cluster also runs `single-ip`), one call at a time and with 16 and 64 in flight, to keep each file within minutes. Memory suites run every scenario, and `algorithms` adds `blocked-1k` for each algorithm (the rejection path: a 429 through the middleware, `allowed: false` from the store).
+
+<!-- BENCH:ALGORITHMS -->
+_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+<!-- /BENCH:ALGORITHMS -->
+
+<!-- BENCH:FEATURES -->
+_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+<!-- /BENCH:FEATURES -->
+
+<!-- BENCH:UPSTASH -->
+_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+<!-- /BENCH:UPSTASH -->
+
+<!-- BENCH:CLUSTER -->
+_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+<!-- /BENCH:CLUSTER -->
+
 ## How to Run
 
 ### Prerequisites
@@ -205,7 +241,8 @@ Benchmarks import from `packages/hitlimit/dist/` and `packages/hitlimit-bun/dist
 
 ```bash
 # From monorepo root
-pnpm build
+pnpm build:node   # @joint-ops/hitlimit-types + @joint-ops/hitlimit
+pnpm build:bun    # @joint-ops/hitlimit-bun (outside the pnpm workspace, so `pnpm build` skips it)
 ```
 
 ### Run Everything
@@ -225,6 +262,38 @@ Or with the package scripts:
 cd benchmarks
 pnpm bench:all          # All benchmarks (Node.js + Bun)
 ```
+
+### Several Passes (How the Published Numbers Are Made)
+
+One run of the suite on a shared or busy machine can be off by more than the gap between two libraries, so the published numbers combine several **passes** (full runs). `scripts/run-passes.sh` runs every benchmark file once per pass, one at a time, and keeps each pass's copy under `results/v<version>/runs/<pass>/`:
+
+```bash
+# From monorepo root: build, start every store, then 3 passes
+pnpm build:node && pnpm build:bun             # hitlimit-bun is outside the pnpm workspace
+docker compose --profile all --profile cluster up -d --wait
+cd benchmarks
+BENCH_VERSION=2.0.0 BENCH_DRY_RUN=1 scripts/run-passes.sh 3   # list what would run
+BENCH_VERSION=2.0.0 scripts/run-passes.sh 3                   # log: results/v2.0.0/runs/run-passes.log
+
+# Combine the passes, then regenerate docs/src/data/benchmarks.json and the README blocks
+BENCH_VERSION=2.0.0 pnpm bench:aggregate
+BENCH_VERSION=2.0.0 pnpm bench:update-docs
+```
+
+- **Resumable.** A file whose copy is already in `runs/<pass>/` is skipped, so if the run is interrupted, run the same command again. Only one instance runs at a time (a lock in `runs/`; a second one waits, including for a benchmark a killed instance left running).
+- **Clean between files.** Every store is flushed before each file (Redis/Valkey/Dragonfly `FLUSHDB`, the cluster nodes `FLUSHALL`, the Postgres schema and MongoDB/MySQL databases dropped and recreated). Don't point it at databases you use for anything else.
+- **Refuses a stale build.** It stops if `packages/*/src` is newer than `dist/` (override with `BENCH_ALLOW_STALE_DIST=1`).
+- **A file whose store is down** prints "not available", writes nothing, and is tried again next time; the end of the log lists every file still missing from a pass. `BENCH_STORES="memory redis"` limits a run to some stores.
+- `aggregate-passes.ts` writes each file with the median pass per scenario, `passOpsPerSec` (every pass) and a `spreadPct` that is the larger of the within-pass and across-pass spread. Files missing from any pass are left out and listed.
+
+### Smoke-Testing a Benchmark File
+
+```bash
+# Run against packages/*/src (no build needed), with a few thousand calls and two runs
+BENCH_SMOKE=1 BENCH_FROM_SRC=1 BENCH_VERSION=0.0.0-smoke npx tsx node/algorithms/store/hitlimit/memory.ts
+```
+
+Only the 2.0 suite files can load the source (`BENCH_FROM_SRC=1`, see [`lib/pkg.ts`](./lib/pkg.ts)); the core files always import `dist/`. Files written in either mode are marked (`config.smoke`, `versions.source: "src"`) and are never aggregated or published.
 
 ### Run by Runtime
 
@@ -272,8 +341,9 @@ bun bun/elysia/hitlimit/memory.ts
 The Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, and MySQL benchmarks need running servers. `pnpm benchmark:cli all` starts and stops them for you; to manage them yourself, use Docker Compose from the monorepo root (each store has a profile of the same name in `docker-compose.yml`):
 
 ```bash
-# Start all services
-docker compose --profile redis --profile postgres --profile mongodb --profile mysql up -d
+# Start all services (profile all covers redis, valkey, dragonfly, kividb, postgres,
+# mongodb, mysql and the Upstash REST front; the Redis Cluster has its own profile)
+docker compose --profile all --profile cluster up -d --wait
 
 # Or start individual services
 docker compose --profile mongodb up -d
@@ -309,7 +379,7 @@ If a service isn't available, those benchmarks skip automatically with a "not av
 
 ### Where Results Live
 
-Results are saved to `results/v{VERSION}/` where `{VERSION}` comes from the `VERSION` file at the monorepo root. Older version folders were measured with earlier methods and on other machines; compare numbers only within one folder.
+Results are saved to `results/v{VERSION}/` where `{VERSION}` comes from the `VERSION` file at the monorepo root, or from `BENCH_VERSION` when it is set (`BENCH_VERSION=2.0.0` files a run under `results/v2.0.0/` before the version is bumped, and records the hitlimit packages as that version). The runner, `cli.ts`, `run-passes.sh`, `aggregate-passes.ts` and `generate-benchmark-data.ts` all honour it. Older version folders were measured with earlier methods and on other machines; compare numbers only within one folder.
 
 ```
 results/
@@ -322,16 +392,18 @@ results/
     └── ...
 ```
 
-After a run, `pnpm bench:update-docs` (in `benchmarks/`) regenerates `docs/src/data/benchmarks.json` and the `<!-- BENCH:... -->` blocks in the READMEs from the newest folder. Combinations without a result file are left out or marked "not measured", never filled in.
+After a run, `pnpm bench:update-docs` (in `benchmarks/`) regenerates `docs/src/data/benchmarks.json` and the `<!-- BENCH:... -->` blocks in the READMEs from the newest folder (or the `BENCH_VERSION` one). Suite results go to the `suites` key of that JSON only; the core sections are built from the core files alone. `--out=<file>` writes the JSON elsewhere and leaves the docs and READMEs alone, to preview a run. Combinations without a result file are left out or marked "not measured", never filled in.
 
 ### File Naming
 
-`{runtime}-{framework}-{library}-{store}.json`
+`{runtime}-{framework}-{library}-{store}.json`, and for the 2.0 suites `{runtime}-{suite}-{framework}-{library}-{store}.json` (the file's path with `/` turned into `-`). A suite file has a top-level `suite` and `variants` (`id`, `label`, and `setup`, a one-line description of what that variant configures), and its scenarios are keyed `{variant}/{scenario}`, e.g. `sliding-window/multi-ip-10k`.
 
 Examples:
 - `node-express-hitlimit-memory.json` — hitlimit on Express with memory store on Node.js
 - `bun-elysia-hitlimit-redis.json` — hitlimit on Elysia with Redis store on Bun
 - `node-store-rate-limiter-flexible-memory.json` — rate-limiter-flexible raw store on Node.js
+- `node-algorithms-express-hitlimit-redis.json` — hitlimit's three algorithms through Express on Redis
+- `bun-upstash-store-upstash-ratelimit-upstash.json` — @upstash/ratelimit over the Upstash REST API on Bun
 
 ### Finding Results
 
@@ -462,7 +534,7 @@ tsx check-regression.ts results/v1.1.0/node-express-hitlimit-memory.json results
 
 Two benchmarks that are compared with each other must do the same work around the limiter:
 
-- **Same key source.** If the competitor reads the client key from a header, hitlimit is configured to read the same header (see the Elysia benchmarks), and vice versa.
+- **Same key source.** If the competitor reads the client key from a header, hitlimit is configured to read the same header, and vice versa. On Elysia and Hono both libraries are given the same `x-forwarded-for` key function: since 2.0 hitlimit's Hono adapter no longer trusts `X-Forwarded-For` by default (and `app.request()` has no connection address), so without it every Hono scenario would count one key. Results before 2.0 used hitlimit's default key there.
 - **Same header setting.** Rate limit headers are switched **off on both sides** everywhere, using each library's own option (`headers`, `standardHeaders`, `setHeaders`, `addHeaders`). Headers are on by default in most of these libraries, so real-world throughput is lower than these numbers for all of them.
 - **Same entry point.** Fastify, Hono and Elysia benchmarks register the real plugin on a real app instance and drive it with `app.inject()` / `app.request()` / `app.handle()` for both libraries. Express and NestJS benchmarks call the middleware or guard directly with mock request/response objects, again for both libraries.
 

@@ -313,6 +313,10 @@ export class RedisStore implements HitLimitStore {
           ? new Redis(options.url ?? 'redis://localhost:6379', redisOptions)
           : new Redis(options.url ?? 'redis://localhost:6379')
       }
+      // Connection errors reach callers as rejected commands (and from there onStoreError
+      // or the fallback). Without a listener ioredis also prints "Unhandled error event"
+      // on every reconnect attempt, which floods the console during an outage.
+      this.redis.on('error', () => {})
       this.ownsClient = true
     }
 
@@ -444,12 +448,11 @@ export class RedisStore implements HitLimitStore {
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
     if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
-    const redisKey = redisKeyBase(this.prefix, key) + ':violations'
-    const count = await this.redis.incr(redisKey)
-    if (count === 1) {
-      await this.redis.pexpire(redisKey, windowMs)
-    }
-    return count
+    // One script, the hit one (INCR, then PEXPIRE while the key has no expiry): the count
+    // and its expiry are set together, so a failed second round trip can never leave a
+    // counter that never expires.
+    const result = await (this.redis as any).hitlimitHit(redisKeyBase(this.prefix, key) + ':violations', windowMs)
+    return result[0] as number
   }
 
   async reset(key: string): Promise<void> {

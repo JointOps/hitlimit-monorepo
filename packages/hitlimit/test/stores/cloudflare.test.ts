@@ -169,12 +169,14 @@ describe('HitLimitDurableObject in workerd: storage and alarm', () => {
 class FakeStorage {
   data = new Map<string, unknown>()
   alarm: number | null = null
+  /** storage writes (each one is billed): put, delete, setAlarm, deleteAlarm */
+  writes = 0
   async get<T>(key: string) { return structuredClone(this.data.get(key)) as T | undefined }
-  async put<T>(key: string, value: T) { this.data.set(key, structuredClone(value)) }
-  async delete(key: string) { return this.data.delete(key) }
+  async put<T>(key: string, value: T) { this.writes++; this.data.set(key, structuredClone(value)) }
+  async delete(key: string) { this.writes++; return this.data.delete(key) }
   async getAlarm() { return this.alarm }
-  async setAlarm(time: number | Date) { this.alarm = typeof time === 'number' ? time : time.getTime() }
-  async deleteAlarm() { this.alarm = null }
+  async setAlarm(time: number | Date) { this.writes++; this.alarm = typeof time === 'number' ? time : time.getTime() }
+  async deleteAlarm() { this.writes++; this.alarm = null }
 }
 
 function fakeState(storage = new FakeStorage()): HitLimitDurableObjectState & { storage: FakeStorage } {
@@ -274,6 +276,58 @@ describe('HitLimitDurableObject: storage and alarms', () => {
     await send(object, { op: 'bucket', cap: 2, rate: 1 / 20, cost: 2 })
     expect(state.storage.alarm).not.toBeNull()
     await new Promise(resolve => setTimeout(resolve, 60))
+    await fireAlarm(object, state)
+    expect(state.storage.data.size).toBe(0)
+    expect(state.storage.alarm).toBeNull()
+  })
+
+  it('read-only operations write nothing to storage', async () => {
+    const state = fakeState()
+    const first = new HitLimitDurableObject(state)
+    await send(first, { op: 'hit', w: 60_000, cost: 3 })
+    await send(first, { op: 'hit', w: 50, cost: 1 })
+    await send(first, { op: 'violation', w: 60_000 })
+    await send(first, { op: 'ban', d: 60_000 })
+    await send(first, { op: 'bucket', cap: 10, rate: 0.001, cost: 9 })
+    await send(first, { op: 'sliding', w: 60_000, l: 5, cost: 5 })
+    const writes = state.storage.writes
+    expect(writes).toBeGreaterThan(0)
+    const reads = async (object: HitLimitDurableObject) => {
+      expect((await send(object, { op: 'peek' })).count).toBe(4)
+      expect(await send(object, { op: 'isBanned' })).toBe(true)
+      expect(await send(object, { op: 'banExpiresAt' })).toBeGreaterThan(Date.now())
+      expect((await send(object, { op: 'hit', w: 60_000, cost: 0 })).count).toBe(4)
+      expect((await send(object, { op: 'bucket', cap: 10, rate: 0.001, cost: 0 })).allowed).toBe(true)
+      // denied: nothing is taken
+      expect((await send(object, { op: 'bucket', cap: 10, rate: 0.001, cost: 5 })).allowed).toBe(false)
+      expect(await send(object, { op: 'sliding', w: 60_000, l: 5, cost: 0 })).toMatchObject({ current: 5 })
+      expect(await send(object, { op: 'sliding', w: 60_000, l: 5, cost: 1 })).toMatchObject({ allowed: false, current: 5 })
+      // while banned, hitWithBan counts nothing
+      expect((await send(object, { op: 'hitWithBan', w: 60_000, l: 1, t: 1, d: 60_000 })).banned).toBe(true)
+    }
+    await reads(first)
+    expect(state.storage.writes).toBe(writes)
+    // the same after the object is evicted and started again
+    await reads(new HitLimitDurableObject(state))
+    expect(state.storage.writes).toBe(writes)
+    // and a write still happens when something changes
+    await send(first, { op: 'hit', w: 60_000, cost: 1 })
+    expect(state.storage.writes).toBe(writes + 1)
+  })
+
+  it('reads after part of the state expired write nothing; the alarm still cleans up', async () => {
+    const state = fakeState()
+    const object = new HitLimitDurableObject(state)
+    await send(object, { op: 'hit', w: 50, cost: 2 })
+    await send(object, { op: 'ban', d: 150 })
+    const writes = state.storage.writes
+    await new Promise(resolve => setTimeout(resolve, 80))
+    expect(await send(object, { op: 'peek' })).toBeNull()
+    expect(await send(object, { op: 'isBanned' })).toBe(true)
+    expect(state.storage.writes).toBe(writes)
+    await new Promise(resolve => setTimeout(resolve, 100))
+    expect(await send(object, { op: 'isBanned' })).toBe(false)
+    expect(state.storage.writes).toBe(writes)
     await fireAlarm(object, state)
     expect(state.storage.data.size).toBe(0)
     expect(state.storage.alarm).toBeNull()

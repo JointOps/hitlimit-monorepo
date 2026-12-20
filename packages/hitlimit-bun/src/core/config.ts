@@ -9,6 +9,7 @@ import type {
 } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
+import type { TierConfig } from '@joint-ops/hitlimit-types'
 import { checkStandardHeaders } from './headers.js'
 import { parseTrustProxy } from './client-ip.js'
 import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
@@ -118,19 +119,25 @@ export function resolveConfig<TRequest>(
   const limits = resolveLimits(options)
 
   let limit = options.limit ?? 100
-  let windowMs = parseWindow(options.window ?? '1m')
+  let windowMs = windowOf(options.window ?? '1m', 'window')
+  const tiers = resolveTiers(options.tiers, algorithm)
 
-  // Every limit a request can be checked against, for the static cost check
+  if (algorithm === 'token-bucket' && !limits && !isCount(limit) && !(tiers && limit === Infinity)) {
+    throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
+  }
+  if (algorithm !== 'token-bucket' && !isLimit(limit)) {
+    throw new ConfigError(`limit must be a whole number (0 blocks every request), or Infinity for no limit (got ${show(limit)})`)
+  }
+
+  // Every limit a request can be checked against, for the static cost check. A limit of 0
+  // blocks on purpose, so it is left out.
   const applicable: Array<[number, string]> = limits
     ? limits.map(rule => [rule.limit, ` (rule '${rule.name}')`])
     : [[limit, '']]
-  if (!limits && options.tiers) {
-    for (const name in options.tiers) applicable.push([options.tiers[name].limit, ` (tier '${name}')`])
+  if (!limits && tiers) {
+    for (const name in tiers) if (tiers[name].limit > 0) applicable.push([tiers[name].limit, ` (tier '${name}')`])
   }
-
-  if (algorithm === 'token-bucket' && !limits && !options.tiers && !isCount(limit)) {
-    throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
-  }
+  if (applicable[0][0] === 0) applicable.shift()
 
   if (options.burst !== undefined) {
     if (algorithm !== 'token-bucket') {
@@ -157,7 +164,17 @@ export function resolveConfig<TRequest>(
 
   if (usesCost) need({ cost: true }, 'cost')
   if (limits) need({ peek: true, cost: true }, 'limits')
-  if (algorithm === 'sliding-window') need({ peek: true, cost: true }, "algorithm: 'sliding-window'")
+  // The sliding window runs on the store's own hitSliding, or is built from peek + hit with cost
+  if (algorithm === 'sliding-window' && typeof store.hitSliding !== 'function') {
+    try {
+      need({ peek: true, cost: true }, "algorithm: 'sliding-window'")
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error
+      throw new ConfigError(
+        `${error.message} Or add a hitSliding(key, windowMs, limit, cost, window?) method, which counts the sliding window in one call (then peek and supportsCost are not needed for it).`
+      )
+    }
+  }
   if (algorithm === 'token-bucket') need({ bucket: true }, "algorithm: 'token-bucket'")
 
   const refundWhen = resolveRefundWhen(options)
@@ -193,7 +210,7 @@ export function resolveConfig<TRequest>(
     limit,
     windowMs,
     key: options.key ?? defaultKey,
-    tiers: options.tiers,
+    tiers,
     tier: options.tier,
     response,
     headers: {
@@ -205,9 +222,7 @@ export function resolveConfig<TRequest>(
     onStoreError: options.onStoreError ?? (() => 'allow'),
     skip: options.skip,
     logger: options.logger,
-    ban: options.ban
-      ? { threshold: options.ban.threshold, durationMs: parseWindow(options.ban.duration) }
-      : null,
+    ban: resolveBan(options.ban),
     group: options.group ?? null,
     cost: options.cost ?? 1,
     algorithm,
@@ -216,6 +231,51 @@ export function resolveConfig<TRequest>(
     queue,
     fallback: fallbackState
   }
+}
+
+const isLimit = (value: unknown): value is number =>
+  value === Infinity || (typeof value === 'number' && Number.isInteger(value) && value >= 0)
+
+/**
+ * `tiers`, checked, with each tier's window in ms (so requests never parse it). A tier's
+ * limit is a whole number or Infinity (no limit; such requests skip the store). 0 blocks every
+ * request of the tier, except with the token bucket, where the limit is the bucket size.
+ */
+function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm): Record<string, TierConfig> | undefined {
+  if (tiers === undefined) return undefined
+  if (tiers === null || typeof tiers !== 'object') {
+    throw new ConfigError(`tiers must be an object of tier names to { limit, window? }, e.g. tiers: { free: { limit: 100 }, pro: { limit: 1000, window: '1m' } } (got ${show(tiers)})`)
+  }
+  const resolved: Record<string, TierConfig> = {}
+  for (const name in tiers) {
+    const tier = tiers[name]
+    if (tier === null || typeof tier !== 'object') {
+      throw new ConfigError(`tiers.${name} must be an object like { limit: 100, window: '1m' } (got ${show(tier)})`)
+    }
+    if (algorithm === 'token-bucket') {
+      if (!isCount(tier.limit) && tier.limit !== Infinity) {
+        throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: 'token-bucket' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
+      }
+    } else if (!isLimit(tier.limit)) {
+      throw new ConfigError(`tiers.${name}.limit must be a whole number (0 blocks every request of the tier), or Infinity for no limit (got ${show(tier.limit)})`)
+    }
+    resolved[name] = tier.window === undefined
+      ? { limit: tier.limit }
+      : { limit: tier.limit, window: windowOf(tier.window, `tiers.${name}.window`) }
+  }
+  return resolved
+}
+
+/** The `ban` option, checked: null when off. */
+function resolveBan(ban: HitLimitOptions<any>['ban']): { threshold: number; durationMs: number } | null {
+  if (!ban) return null
+  if (typeof ban !== 'object') {
+    throw new ConfigError(`ban must be an object like { threshold: 5, duration: '15m' } (got ${show(ban)})`)
+  }
+  if (!isCount(ban.threshold)) {
+    throw new ConfigError(`ban.threshold must be a whole number of at least 1: how many blocked requests lead to a ban (got ${show(ban.threshold)})`)
+  }
+  return { threshold: ban.threshold, durationMs: windowOf(ban.duration, 'ban.duration') }
 }
 
 /** The `queue` option: null when off, else the wait budget and the queue length per key. */

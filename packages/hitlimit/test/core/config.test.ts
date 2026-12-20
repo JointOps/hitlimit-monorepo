@@ -49,14 +49,14 @@ describe('resolveConfig', () => {
     expect(config.key).toBe(customKey)
   })
 
-  it('preserves tiers configuration', () => {
+  it('keeps the tiers configuration, with tier windows in ms', () => {
     const tiers = {
       free: { limit: 100, window: '1h' },
       pro: { limit: 5000 }
     }
     const config = resolveConfig({ tiers }, mockStore, defaultKey)
 
-    expect(config.tiers).toBe(tiers)
+    expect(config.tiers).toEqual({ free: { limit: 100, window: 3_600_000 }, pro: { limit: 5000 } })
   })
 
   it('uses custom response', () => {

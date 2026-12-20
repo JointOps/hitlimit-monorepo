@@ -6,7 +6,7 @@ import type { HitLimitOptions, HitLimitResult, HitLimitStore, StoreResult } from
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from '../../src/core/config.js'
 import { checkLimit } from '../../src/core/limiter.js'
-import { resetKey, simpleCounter } from '../../src/core/strategy.js'
+import { bucketCounter, resetKey, simpleCounter } from '../../src/core/strategy.js'
 import { memoryStore } from '../../src/stores/memory.js'
 
 export interface FeaturesTestApi {
@@ -119,6 +119,67 @@ export function describeFeatures(t: FeaturesTestApi): void {
       configError(() => make({ algorithm: 'token-bucket', limit: Infinity }), "algorithm: 'token-bucket' needs limit to be a whole number")
     })
 
+    it('tier limits are checked: a whole number, or Infinity; 0 blocks the tier except as a bucket size', async () => {
+      const tiers = (limit: unknown) => ({ tiers: { free: { limit: limit as number } }, tier: () => 'free' })
+      for (const bad of [0, 0.5, -1, NaN, '5', undefined]) {
+        configError(() => make({ algorithm: 'token-bucket', limit: 10, ...tiers(bad) }), "tiers.free.limit must be a whole number of at least 1 with algorithm: 'token-bucket'")
+      }
+      for (const bad of [0.5, -1, NaN, '5', undefined]) {
+        configError(() => make({ limit: 10, ...tiers(bad) }), 'tiers.free.limit must be a whole number (0 blocks every request of the tier), or Infinity')
+        configError(() => make({ algorithm: 'sliding-window', ...tiers(bad) }), 'tiers.free.limit must be a whole number')
+      }
+      configError(() => make({ tiers: { free: null as any }, tier: () => 'free' }), 'tiers.free must be an object')
+      configError(() => make({ tiers: 'free' as any }), 'tiers must be an object')
+      // 0 blocks every request of the tier (fixed and sliding window); Infinity lets every request through
+      for (const algorithm of ['fixed-window', 'sliding-window'] as const) {
+        const blocked = await make({ algorithm, limit: 10, ...tiers(0) }).check()
+        expect(blocked.allowed).toBe(false)
+        expect(Number(blocked.headers['Retry-After'])).toBeGreaterThan(0)
+      }
+      for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+        const open = make({ algorithm, limit: 10, ...tiers(Infinity) })
+        expect(await statuses(open.check, 20)).toEqual(Array(20).fill(true))
+      }
+      // a static cost is not compared with a tier that blocks on purpose
+      expect(() => make({ limit: 10, cost: 2, ...tiers(0) })).not.toThrow()
+    })
+
+    it('limit is checked: a whole number (0 blocks everything), or Infinity', () => {
+      for (const bad of [0.5, -1, NaN, '5']) {
+        configError(() => make({ limit: bad as number }), 'limit must be a whole number (0 blocks every request), or Infinity')
+      }
+      expect(() => make({ limit: 0 })).not.toThrow()
+      expect(() => make({ limit: Infinity })).not.toThrow()
+    })
+
+    it('windows are checked at start-up: top level, tiers, ban.duration and ban.threshold', () => {
+      for (const bad of [0, -5, NaN, Infinity, '1 hour', '0s', '']) {
+        configError(() => make({ window: bad as any }), `window: ${typeof bad === 'string' ? `'${bad}'` : String(bad)} is not a window`)
+        configError(() => make({ algorithm: 'sliding-window', window: bad as any }), 'is not a window')
+        configError(() => make({ tiers: { pro: { limit: 5, window: bad as any } }, tier: () => 'pro' }), 'tiers.pro.window:')
+        configError(() => make({ ban: { threshold: 3, duration: bad as any } }), 'ban.duration:')
+      }
+      for (const bad of [0, 1.5, -1, NaN, '3', undefined]) {
+        configError(() => make({ ban: { threshold: bad as any, duration: '1m' } }), 'ban.threshold must be a whole number of at least 1')
+      }
+      configError(() => make({ ban: 'yes' as any }), 'ban must be an object')
+      // tier windows are turned into ms once
+      expect(make({ tiers: { pro: { limit: 5, window: '1h' } }, tier: () => 'pro' }).config.tiers).toEqual({ pro: { limit: 5, window: 3_600_000 } })
+    })
+
+    it("sliding window: a store with its own hitSliding needs neither peek nor supportsCost", async () => {
+      const inner = memoryStore()
+      const native: HitLimitStore = {
+        hit: (k, w, l, c) => inner.hit(k, w, l, c),
+        hitSliding: (k, w, l, c, win) => inner.hitSliding!(k, w, l, c, win),
+        reset: (k) => inner.reset(k)
+      }
+      const { check } = make({ algorithm: 'sliding-window', limit: 2 }, native)
+      expect(await statuses(check, 3)).toEqual([true, true, false])
+      // without either, the message names both ways
+      configError(() => make({ algorithm: 'sliding-window' }, legacyStore()), 'Or add a hitSliding(key, windowMs, limit, cost, window?) method')
+    })
+
     it('burst only with token bucket, a whole number, not with tiers or limits', () => {
       configError(() => make({ burst: 5 }), "burst only applies to algorithm: 'token-bucket'")
       configError(() => make({ algorithm: 'token-bucket', burst: 0 }), 'burst must be a whole number of at least 1')
@@ -147,6 +208,41 @@ export function describeFeatures(t: FeaturesTestApi): void {
       expect(simpleCounter(make({ cost: 2 }).config)).not.toBeNull()
       expect(simpleCounter(make({ algorithm: 'sliding-window' }).config)).not.toBeNull()
       expect(simpleCounter(make({ algorithm: 'token-bucket' }).config)).not.toBeNull()
+    })
+  })
+
+  describe('concurrent requests on the full path', () => {
+    // The memory store answers hit() with one shared result object. A request that awaits
+    // (an async key, tier or cost) between two other requests' hits must still read its own count.
+    const cases: Array<[string, HitLimitOptions<Req>]> = [
+      ['default counting (tiers)', { tiers: { free: { limit: 1 } }, tier: async () => 'free' }],
+      ['default counting with ban', { limit: 1, ban: { threshold: 1000, duration: '1m' }, key: async () => 'k', tiers: { free: { limit: 1 } }, tier: async () => 'free' }],
+      ['cost', { limit: 1, cost: async () => 1 }],
+      ['sliding window', { limit: 1, algorithm: 'sliding-window', tiers: { free: { limit: 1 } }, tier: async () => 'free' }],
+      ['token bucket', { limit: 1, algorithm: 'token-bucket', tiers: { free: { limit: 1 } }, tier: async () => 'free' }],
+      ['limits', { limits: [{ limit: 1, window: '1m' }, { limit: 5, window: '1h' }], key: async () => 'k' }]
+    ]
+    for (const [name, options] of cases) {
+      it(`${name}: an already blocked key admits nothing, other keys are not blocked`, async () => {
+        const store = memoryStore()
+        type R = Req & { k: string }
+        const config = resolveConfig<R>({ ...options, key: async (req: R) => req.k } as HitLimitOptions<R>, store, () => 'k')
+        expect((await checkLimit(config, { k: 'attacker' })).allowed).toBe(true)
+        expect((await checkLimit(config, { k: 'attacker' })).allowed).toBe(false)
+        // Requests from the blocked client, interleaved with other clients' first requests
+        const results = await Promise.all(Array.from({ length: 60 }, (_, i) =>
+          checkLimit(config, { k: i % 2 === 0 ? 'attacker' : `victim${i}` })))
+        expect(results.filter((r, i) => i % 2 === 0 && r.allowed)).toHaveLength(0)
+        expect(results.filter((r, i) => i % 2 === 1 && !r.allowed)).toHaveLength(0)
+      })
+    }
+
+    it('default counting: other clients in the same tick do not change a blocked answer', async () => {
+      const store = memoryStore()
+      const config = resolveConfig<{ k: string }>({ tiers: { free: { limit: 1 } }, tier: async () => 'free', key: async (req) => req.k }, store, () => 'k')
+      await checkLimit(config, { k: 'attacker' })
+      const results = await Promise.all(Array.from({ length: 40 }, (_, i) => checkLimit(config, { k: i % 2 === 0 ? 'attacker' : `victim${i}` })))
+      results.forEach((r, i) => expect(r.allowed).toBe(i % 2 === 1))
     })
   })
 
@@ -195,6 +291,29 @@ export function describeFeatures(t: FeaturesTestApi): void {
       expect(store.peek!('k')?.count ?? 0).toBe(0)
     })
 
+    it('a cost function returning Infinity is blocked and counts nothing, for every algorithm', async () => {
+      for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+        const store = memoryStore()
+        const { check } = make({ limit: 2, window: '1m', algorithm, cost: () => Infinity }, store)
+        for (let i = 0; i < 3; i++) {
+          const result = await check()
+          expect(result.allowed).toBe(false)
+          expect(Number(result.headers['Retry-After'])).toBeGreaterThan(0)
+        }
+        // nothing was taken: a request of cost 1 still has the whole limit
+        const { check: one } = make({ limit: 2, window: '1m', algorithm }, store)
+        expect(await statuses(one, 3)).toEqual([true, true, false])
+      }
+      const { check } = make({ limits: [{ limit: 2, window: '1s' }, { limit: 5, window: '1m' }], cost: () => Infinity })
+      expect((await check()).allowed).toBe(false)
+      // a store with cost support but no peek
+      const inner = memoryStore()
+      const noPeek: HitLimitStore = { supportsCost: true, hit: (k, w, l, c) => inner.hit(k, w, l, c), reset: (k) => inner.reset(k) }
+      const huge = await make({ limit: 2, window: '1m', cost: () => 3 }, noPeek).check()
+      expect(huge.allowed).toBe(false)
+      expect(huge.headers['Retry-After']).toBe('60')
+    })
+
     it('cost 0 never blocks and never consumes', async () => {
       const { check, store } = make({ limit: 2, window: '1m', cost: (req) => req.cost as number })
       await check({ cost: 2 })
@@ -212,7 +331,7 @@ export function describeFeatures(t: FeaturesTestApi): void {
     })
 
     it('function results: fractions rounded down, negative / NaN / non-numbers count 0', async () => {
-      const cases: Array<[unknown, number]> = [[2.7, 2], [-3, 0], [NaN, 0], ['5', 0], [undefined, 0], [Infinity, 0], [1e-9, 0]]
+      const cases: Array<[unknown, number]> = [[2.7, 2], [-3, 0], [NaN, 0], ['5', 0], [undefined, 0], [-Infinity, 0], [1e-9, 0]]
       for (const [value, counted] of cases) {
         const store = memoryStore()
         const { check } = make({ limit: 10, window: '1m', cost: () => value as number }, store)
@@ -469,6 +588,29 @@ export function describeFeatures(t: FeaturesTestApi): void {
   })
 
   describe('token bucket', () => {
+    it('retryAt is never early: the request fits at that ms', () => {
+      let early = 0
+      for (let limit = 1; limit <= 12; limit++) {
+        // Windows where `w * (limit / w)` is a hair below `limit` in floating point
+        for (const w of [1345, 7820, 19_589, 31_837, 36_584, 56_871]) {
+          for (let cost = 1; cost <= limit; cost++) {
+            for (const elapsed of [0, 1, 17, 333, 977]) {
+              const store = memoryStore()
+              const counter = bucketCounter(store, 1)
+              at(0)
+              for (let i = 0; i < limit; i++) counter.hit('k', w, limit, 1)
+              advance(elapsed)
+              const r = counter.hit('k', w, limit, cost) as any
+              if (r.count <= limit) continue
+              at(r.retryAt - START)
+              if ((counter.peek('k', w, limit, cost) as StoreResult).count > limit) early++
+            }
+          }
+        }
+      }
+      expect(early).toBe(0)
+    })
+
     it('limit tokens at once, then one per window/limit', async () => {
       const { check } = make({ limit: 10, window: '10s', algorithm: 'token-bucket' })
       const first = await check()

@@ -399,3 +399,58 @@ describe('MySQLStore concurrent', () => {
     expect(overLimit.length).toBe(9)
   })
 })
+
+// The server clock must be the epoch whatever the session time zone: UNIX_TIMESTAMP(NOW())
+// maps the repeated local hour of a DST fall-back to one epoch (so an hour of refill went
+// missing), and UNIX_TIMESTAMP(UTC_TIMESTAMP()) is off by the zone's offset.
+describe('MySQLStore server clock in a session time zone with DST', () => {
+  let pool: any
+  let available = false
+  const prefix = `hl_tz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  // 2026-11-01 05:30 UTC is 01:30 EDT in New York; an hour later it is 01:30 EST again.
+  const FIRST = Date.UTC(2026, 10, 1, 5, 30) / 1000
+  const SECOND = FIRST + 3600
+
+  beforeAll(async () => {
+    try {
+      const mysql = await import('mysql2/promise')
+      // one connection, so the session settings below apply to every store query
+      pool = mysql.default.createPool({
+        host: MYSQL_HOST, port: MYSQL_PORT, user: MYSQL_USER, password: MYSQL_PASSWORD, database: MYSQL_DATABASE,
+        connectionLimit: 1
+      })
+      await pool.query("SET time_zone = 'America/New_York'")
+      available = true
+    } catch {
+      available = false // no server, or no time zone tables
+    }
+  }, 5000)
+
+  afterAll(async () => {
+    if (available) {
+      await pool.query('SET timestamp = DEFAULT')
+      for (const table of ['hits', 'bans', 'violations', 'buckets']) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${table}`)
+    }
+    await pool?.end()
+  })
+
+  it('a token bucket refills across the repeated hour of a DST fall-back', async () => {
+    if (!available) return
+    const store = mysqlStore({ pool, tablePrefix: prefix, cleanupInterval: 3_600_000 })
+    try {
+      const perTenMinutes = 1 / 600_000
+      await pool.query(`SET timestamp = ${FIRST}`)
+      expect(await store.hitBucket!('k', 10, perTenMinutes, 10)).toMatchObject({ allowed: true, tokens: 0 })
+      // stored on the epoch, not on the zone's wall clock
+      const [rows] = await pool.query(`SELECT updated_at FROM ${prefix}_buckets WHERE \`key\` = 'k'`)
+      expect(Number(rows[0].updated_at)).toBe(FIRST * 1000)
+      await pool.query(`SET timestamp = ${SECOND}`)
+      // an hour later: 6 tokens back
+      const later = await store.hitBucket!('k', 10, perTenMinutes, 0)
+      expect(later.tokens).toBeCloseTo(6, 6)
+    } finally {
+      await pool.query('SET timestamp = DEFAULT')
+      store.shutdown?.()
+    }
+  })
+})

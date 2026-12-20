@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { execSync } from 'node:child_process'
 import { scenarios, blockedScenario, customKeyScenario } from './scenarios.js'
-import type { BenchmarkConfig, BenchmarkOutput, ConcurrentResult, ScenarioResult } from './types.js'
+import { resultsVersion, versionOverridden } from './version.js'
+import type { BenchmarkConfig, BenchmarkOutput, ConcurrentResult, ScenarioConfig, ScenarioResult, VariantInfo } from './types.js'
 
 export interface RunOptions {
   framework: string
@@ -37,11 +38,13 @@ export interface RunOptions {
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
-const CONFIG: BenchmarkConfig = {
-  warmupIterations: 5000,
-  iterations: 50000,
-  runs: 5
-}
+// BENCH_SMOKE=1: a few thousand calls, two runs. Only to check that a benchmark file
+// works (e.g. with BENCH_FROM_SRC=1 before a build); the numbers mean nothing.
+const SMOKE = process.env.BENCH_SMOKE === '1'
+
+const CONFIG: BenchmarkConfig = SMOKE
+  ? { warmupIterations: 500, iterations: 2000, runs: 2 }
+  : { warmupIterations: 5000, iterations: 50000, runs: 5 }
 
 const TARGET_BATCH_NS = 100_000
 const MAX_BATCH_SIZE = 1000
@@ -49,7 +52,7 @@ const MAX_BATCH_SIZE = 1000
 // Stores that answer over a socket. One-at-a-time timing of these measures the
 // network round-trip; real servers issue the calls concurrently, so they are
 // also measured with this many calls in flight.
-const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'kividb', 'postgres', 'mongodb', 'mysql'])
+const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'kividb', 'postgres', 'mongodb', 'mysql', 'redis-cluster', 'upstash'])
 const CONCURRENCY_LEVELS = [16, 64]
 
 function now(): number {
@@ -96,6 +99,18 @@ function getRuntimeVersion(): string {
     return (globalThis as any).Bun.version
   }
   return process.version
+}
+
+function getEnvironment(): BenchmarkOutput['environment'] {
+  return {
+    runtimeVersion: getRuntimeVersion(),
+    os: getOSString(),
+    arch: os.arch(),
+    cpu: os.cpus()[0].model,
+    cpuCores: os.cpus().length,
+    memoryGB: Math.round(os.totalmem() / 1024 / 1024 / 1024),
+    docker: detectDocker()
+  }
 }
 
 // Each sample is the mean ns/op of one timed batch. With batchSize 1 the
@@ -158,8 +173,8 @@ function summarizeRuns(runOpsPerSec: number[]): { opsPerSec: number; spreadPct: 
 }
 
 // One call at a time, timed in batches.
-async function measureSerial(fn: (key: string) => any, isSync: boolean, keys: string[]): Promise<Measured> {
-  const { warmupIterations, iterations, runs } = CONFIG
+async function measureSerial(fn: (key: string) => any, isSync: boolean, keys: string[], config: BenchmarkConfig = CONFIG): Promise<Measured> {
+  const { warmupIterations, iterations, runs } = config
   const keyCount = keys.length
 
   // Warmup — not reported, but timed as a whole to size the batches
@@ -230,8 +245,8 @@ async function measureSerial(fn: (key: string) => any, isSync: boolean, keys: st
 // `concurrency` calls in flight at all times. Throughput is calls / wall time;
 // latency is timed per call, which is fine here because these calls take
 // microseconds, not nanoseconds.
-async function measureConcurrent(fn: (key: string) => Promise<any>, keys: string[], concurrency: number): Promise<ConcurrentResult> {
-  const { iterations, runs } = CONFIG
+async function measureConcurrent(fn: (key: string) => Promise<any>, keys: string[], concurrency: number, config: BenchmarkConfig = CONFIG): Promise<ConcurrentResult> {
+  const { iterations, runs } = config
   const keyCount = keys.length
   const samples = new Float64Array(iterations * runs)
   const runOpsPerSec: number[] = []
@@ -259,27 +274,51 @@ async function measureConcurrent(fn: (key: string) => Promise<any>, keys: string
   return { runOpsPerSec, ...summarizeRuns(runOpsPerSec), ...calcLatency(samples.subarray(0, sampleIndex)) }
 }
 
-function report(name: string, r: Measured): void {
-  console.log(`  ${name}: ${r.opsPerSec.toLocaleString()} ops/sec ±${r.spreadPct}% across ${CONFIG.runs} runs (avg ${r.latency.avgNs}ns, p99 ${r.latency.p99Ns}ns, batch ${r.batchSize})`)
+function report(name: string, r: Measured, runs = CONFIG.runs): void {
+  console.log(`  ${name}: ${r.opsPerSec.toLocaleString()} ops/sec ±${r.spreadPct}% across ${runs} runs (avg ${r.latency.avgNs}ns, p99 ${r.latency.p99Ns}ns, batch ${r.batchSize})`)
   for (const [level, c] of Object.entries(r.concurrent ?? {})) {
     console.log(`    ${level} in flight: ${c.opsPerSec.toLocaleString()} ops/sec ±${c.spreadPct}% (p50 ${c.latency.p50Ns}ns, p99 ${c.latency.p99Ns}ns)`)
   }
 }
 
+// Take every key over its limit of 1, prove the next call is rejected, then time the rejection path.
+async function measureBlocked(
+  blockedFn: (key: string) => boolean | Promise<boolean>,
+  isSync: boolean,
+  label: string,
+  config: BenchmarkConfig = CONFIG
+): Promise<Measured> {
+  const keys = blockedScenario.keys
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < keys.length; i++) await blockedFn(keys[i])
+  }
+  for (let i = 0; i < keys.length; i += 97) {
+    if ((await blockedFn(keys[i])) !== true) {
+      throw new Error(`${label}: blocked.fn did not report a rejected request for an over-limit key`)
+    }
+  }
+  return measureSerial(blockedFn, isSync, keys, config)
+}
+
+/**
+ * With BENCH_VERSION set, the hitlimit packages are recorded under that version: the
+ * run measures the working tree that will be released as it, whatever package.json
+ * says before the bump.
+ */
+function recordedVersions(versions: Record<string, string>): Record<string, string> {
+  const out = { ...versions }
+  if (versionOverridden()) for (const k of ['hitlimit', 'hitlimit-bun']) if (k in out) out[k] = resultsVersion()
+  // Loaded from packages/*/src (lib/pkg.ts): marked so these files are never published
+  if (process.env.BENCH_FROM_SRC === '1') out.source = 'src'
+  return out
+}
+
 export async function run(opts: RunOptions): Promise<void> {
   const { framework, library, store, runtime, versions, fn, isSync, cleanup } = opts
   const benchmarksDir = path.resolve(new URL('.', import.meta.url).pathname, '..')
-  const version = fs.readFileSync(path.resolve(benchmarksDir, '..', 'VERSION'), 'utf-8').trim()
+  const version = resultsVersion()
 
-  const environment = {
-    runtimeVersion: getRuntimeVersion(),
-    os: getOSString(),
-    arch: os.arch(),
-    cpu: os.cpus()[0].model,
-    cpuCores: os.cpus().length,
-    memoryGB: Math.round(os.totalmem() / 1024 / 1024 / 1024),
-    docker: detectDocker()
-  }
+  const environment = getEnvironment()
 
   const scenarioResults: Record<string, ScenarioResult> = {}
 
@@ -312,21 +351,8 @@ export async function run(opts: RunOptions): Promise<void> {
   }
 
   if (opts.blocked) {
-    const { fn: blockedFn, isSync: blockedIsSync } = opts.blocked
-    const keys = blockedScenario.keys
     await sleep(500)
-
-    // Take every key over its limit of 1, then prove the next call is rejected.
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < keys.length; i++) await blockedFn(keys[i])
-    }
-    for (let i = 0; i < keys.length; i += 97) {
-      if ((await blockedFn(keys[i])) !== true) {
-        throw new Error(`${library}/${store}/${framework}: blocked.fn did not report a rejected request for an over-limit key`)
-      }
-    }
-
-    const result = await measureSerial(blockedFn, blockedIsSync, keys)
+    const result = await measureBlocked(opts.blocked.fn, opts.blocked.isSync, `${library}/${store}/${framework}`)
     scenarioResults[blockedScenario.name] = { description: blockedScenario.description, ...result }
     report(blockedScenario.name, result)
   }
@@ -334,8 +360,8 @@ export async function run(opts: RunOptions): Promise<void> {
   const output: BenchmarkOutput = {
     benchmark: { framework, library, store, runtime },
     environment,
-    versions,
-    config: { ...CONFIG, targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE, ...(measureConcurrency ? { concurrencyLevels: CONCURRENCY_LEVELS } : {}) },
+    versions: recordedVersions(versions),
+    config: { ...CONFIG, ...(SMOKE ? { smoke: true } : {}), targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE, ...(measureConcurrency ? { concurrencyLevels: CONCURRENCY_LEVELS } : {}) },
     date: new Date().toISOString(),
     scenarios: scenarioResults
   }
@@ -350,4 +376,134 @@ export async function run(opts: RunOptions): Promise<void> {
   console.log(`\n  → ${filepath}\n`)
 
   if (cleanup) await cleanup()
+}
+
+// ---------------------------------------------------------------------------
+// Suites: one library on one store and entry point, measured in several variants
+// (an algorithm, a feature switched on). Written as
+//   results/v<version>/<runtime>-<suite>-<framework>-<library>-<store>.json
+// with scenarios keyed "<variant>/<scenario>", e.g. "sliding-window/multi-ip-10k".
+// The file carries `suite` and `variants` at the top level; files without `suite`
+// are the core framework x store matrix.
+// ---------------------------------------------------------------------------
+
+export interface Variant {
+  /** Stable id, used in scenario keys: "fixed-window", "sliding-window", "cost", ... */
+  id: string
+  label: string
+  /** What this variant configures, in one line (stored in the result file) */
+  setup: string
+  fn: (key: string) => any
+  /** Omit to detect it: one probe call, sync if it does not return a promise */
+  isSync?: boolean
+  /** Same as RunOptions.blocked, for this variant */
+  blocked?: { fn: (key: string) => boolean | Promise<boolean>; isSync?: boolean }
+  cleanup?: () => void | Promise<void>
+}
+
+export interface SuiteOptions {
+  /** 'algorithms' | 'features' | 'cluster' | 'upstash' */
+  suite: string
+  framework: string
+  library: string
+  store: string
+  runtime: 'node' | 'bun'
+  versions: Record<string, string>
+  variants: Variant[]
+  /** Scenario names to run (default: single-ip, multi-ip-1k, multi-ip-10k) */
+  scenarios?: string[]
+  /** Calls per run (default 50,000). Lowered for slow stores so a file stays within minutes. */
+  iterations?: number
+  cleanup?: () => void | Promise<void>
+}
+
+// A TEST-NET address that no scenario uses, for the one call that detects sync/async
+const PROBE_KEY = '203.0.113.7'
+
+function isThenable(v: unknown): v is PromiseLike<unknown> {
+  return v !== null && (typeof v === 'object' || typeof v === 'function') && typeof (v as any).then === 'function'
+}
+
+async function detectSync(fn: (key: string) => any): Promise<boolean> {
+  const r = fn(PROBE_KEY)
+  if (isThenable(r)) {
+    await r
+    return false
+  }
+  return true
+}
+
+export async function runVariants(opts: SuiteOptions): Promise<void> {
+  const { suite, framework, library, store, runtime, versions, variants } = opts
+  const benchmarksDir = path.resolve(new URL('.', import.meta.url).pathname, '..')
+  const version = resultsVersion()
+  const config: BenchmarkConfig = { ...CONFIG, ...(opts.iterations && !SMOKE ? { iterations: opts.iterations } : {}) }
+  const wanted = opts.scenarios ?? scenarios.map((s) => s.name)
+  const chosen: ScenarioConfig[] = wanted.map((name) => {
+    const found = scenarios.find((s) => s.name === name)
+    if (!found) throw new Error(`Unknown scenario ${name}`)
+    return found
+  })
+
+  console.log(`\n${library} | ${store} | ${framework} | ${runtime} | ${suite}: ${variants.map((v) => v.id).join(', ')}`)
+  console.log('─'.repeat(50))
+
+  const scenarioResults: Record<string, ScenarioResult> = {}
+  let anyConcurrent = false
+
+  for (let v = 0; v < variants.length; v++) {
+    const variant = variants[v]
+    if (v > 0) await sleep(500)
+    const isSync = variant.isSync ?? (await detectSync(variant.fn))
+    const measureConcurrency = !isSync && NETWORK_STORES.has(store)
+    anyConcurrent ||= measureConcurrency
+    console.log(`  [${variant.id}] ${variant.setup}${isSync ? ' (sync)' : ''}`)
+
+    for (let s = 0; s < chosen.length; s++) {
+      const scenario = chosen[s]
+      if (s > 0) await sleep(500)
+      const result = await measureSerial(variant.fn, isSync, scenario.keys, config)
+      if (measureConcurrency) {
+        result.concurrent = {}
+        for (const level of CONCURRENCY_LEVELS) {
+          await sleep(200)
+          result.concurrent[level] = await measureConcurrent(variant.fn, scenario.keys, level, config)
+        }
+      }
+      const name = `${variant.id}/${scenario.name}`
+      scenarioResults[name] = { description: `${variant.label}: ${scenario.description}`, ...result }
+      report(name, result, config.runs)
+    }
+
+    if (variant.blocked) {
+      await sleep(500)
+      const blockedIsSync = variant.blocked.isSync ?? (await detectSync(variant.blocked.fn))
+      const result = await measureBlocked(variant.blocked.fn, blockedIsSync, `${library}/${store}/${framework}/${variant.id}`, config)
+      const name = `${variant.id}/${blockedScenario.name}`
+      scenarioResults[name] = { description: `${variant.label}: ${blockedScenario.description}`, ...result }
+      report(name, result, config.runs)
+    }
+
+    if (variant.cleanup) await variant.cleanup()
+  }
+
+  const variantInfo: VariantInfo[] = variants.map((v) => ({ id: v.id, label: v.label, setup: v.setup }))
+  const output: BenchmarkOutput = {
+    benchmark: { framework, library, store, runtime },
+    suite,
+    variants: variantInfo,
+    environment: getEnvironment(),
+    versions: recordedVersions(versions),
+    config: { ...config, ...(SMOKE ? { smoke: true } : {}), targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE, ...(anyConcurrent ? { concurrencyLevels: CONCURRENCY_LEVELS } : {}) },
+    date: new Date().toISOString(),
+    scenarios: scenarioResults
+  }
+
+  const resultsDir = path.resolve(benchmarksDir, 'results', `v${version}`)
+  fs.mkdirSync(resultsDir, { recursive: true })
+  const filepath = path.resolve(resultsDir, `${runtime}-${suite}-${framework}-${library}-${store}.json`)
+  fs.writeFileSync(filepath, JSON.stringify(output, null, 2) + '\n')
+  console.log(`\n  → ${filepath}\n`)
+
+  if (opts.cleanup) await opts.cleanup()
 }

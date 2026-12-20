@@ -10,9 +10,12 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 // is left of its `maxWait`. When the head leaves, the next waiter checks straight away.
 // Waiters behind the head only hold a timer for their own `maxWait`.
 //
-// Whether a request may wait at all is decided up front, so nobody waits only to be
-// rejected: its wait (or the head's, when others are already waiting) must end within
-// `maxWait`, and fewer than `maxQueue` requests may be waiting for the key.
+// Whether a request may wait at all is decided up front: fewer than `maxQueue` requests may
+// be waiting for the key, and a request that is certain not to fit within `maxWait` is
+// rejected straight away. Certain means: its own blocked check says so, or the head's does,
+// or (token bucket, fixed window) the head's wait plus the room every waiter ahead needs
+// says so. Otherwise it may still wait up to `maxWait` and be rejected then (others may
+// take the room first, such as other processes sharing the store).
 //
 // Blocked checks count nothing (the counters give back what a blocked request counted), so
 // a request is counted once: by the check that lets it through. Configs without `queue`
@@ -44,10 +47,31 @@ export interface QueueOutcome<D> {
   dropped: boolean
 }
 
+/**
+ * The earliest time a request could fit, when the algorithm can tell from its place in the
+ * line: the head fits at `retryAt` with cost `headCost`; `units` is the cost of every other
+ * waiter ahead plus the request's own.
+ */
+export type QueueEstimate = (retryAt: number, headCost: number, units: number) => number
+
+/** How a waiting request is checked again. */
+export interface QueueCheck<D extends QueueDecision> {
+  /** Counts the request again and returns the new decision */
+  check: () => Promise<D>
+  /** What the request costs (for `estimate`) */
+  cost: number
+  /** Gives back what an allowed `check` counted, when the client left while it ran */
+  release?: (decision: D) => unknown
+  /** See {@link QueueEstimate}; without it only the head's wait is known */
+  estimate?: QueueEstimate
+}
+
 type Timer = ReturnType<typeof setTimeout>
 
 interface Waiter<D extends QueueDecision> {
   check: () => Promise<D>
+  release: ((decision: D) => unknown) | undefined
+  cost: number
   deadline: number
   retryAt: number
   last: D
@@ -96,15 +120,16 @@ export function waiting(config: ResolvedConfig<any>, key?: string): number {
 /**
  * Waits until a request that `first` blocked fits, or decides up front that it cannot.
  * `first` is null when the request did not check because others are already waiting for
- * `key` (it must not overtake them). `check` counts the request again and returns the new
- * decision. Resolves with the decision that lets the request through or rejects it; rejects
- * only when `check` does (a store error).
+ * `key` (it must not overtake them). `how.check` counts the request again and returns the
+ * new decision. Resolves with the decision that lets the request through or rejects it;
+ * rejects only when `check` does (a store error). A decision with `retryAt: Infinity` ends
+ * the wait at once (a ban).
  */
 export function waitForSlot<D extends QueueDecision>(
   config: ResolvedConfig<any>,
   key: string,
   first: D | null,
-  check: () => Promise<D>,
+  how: QueueCheck<D>,
   abort?: AbortHook
 ): Promise<QueueOutcome<D>> {
   const { maxWaitMs, maxQueue } = config.queue!
@@ -122,6 +147,13 @@ export function waitForSlot<D extends QueueDecision>(
     if (existing.length >= maxQueue || head.retryAt > deadline || (first !== null && waitUntil(first) > deadline)) {
       return Promise.resolve({ decision, waited: false, dropped: false })
     }
+    if (how.estimate !== undefined) {
+      let units = how.cost
+      for (let i = 1; i < existing.length; i++) units += existing[i].cost
+      if (how.estimate(head.retryAt, head.cost, units) > deadline) {
+        return Promise.resolve({ decision, waited: false, dropped: false })
+      }
+    }
   } else if (first === null || waitUntil(first) > deadline) {
     return Promise.resolve({ decision: first as D, waited: false, dropped: false })
   }
@@ -131,7 +163,9 @@ export function waitForSlot<D extends QueueDecision>(
     if (line === undefined) queue.set(key, line = [])
     const head = line.length === 0
     const w: Waiter<D> = {
-      check,
+      check: how.check,
+      release: how.release,
+      cost: how.cost,
       deadline,
       retryAt: first !== null ? waitUntil(first) : (line[0] as Waiter<D>).retryAt,
       last: first ?? (line[0] as Waiter<D>).last,
@@ -212,8 +246,15 @@ function recheck<D extends QueueDecision>(w: Waiter<D>): void {
   }
   pending.then(decision => {
     w.checking = false
+    if (w.aborted) {
+      // The client left while this check ran: what it counted goes back
+      if (allowed(decision) && w.release !== undefined) {
+        try { w.release(decision) } catch { /* a failed refund is the release's to report */ }
+      }
+      w.finish(allowed(decision) ? w.last : decision, true)
+      return
+    }
     if (allowed(decision)) { w.finish(decision, false); return }
-    if (w.aborted) { w.finish(decision, true); return }
     const at = waitUntil(decision)
     w.last = decision
     if (at > w.deadline) { w.finish(decision, false); return }

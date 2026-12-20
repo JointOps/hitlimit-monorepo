@@ -59,3 +59,8 @@ export function logSetupWarning(logger: HitLimitLogger | undefined, message: str
   printed.add(message)
   console.warn(message)
 }
+
+/** `warn('hitlimit: reset failed on the store, cleared on the fallback', { key, error })`: reset() during an outage */
+export function logResetFailed(logger: HitLimitLogger | undefined, key: string, error: unknown): void {
+  if (logger !== undefined) call(logger, 'warn', 'hitlimit: reset failed on the store, cleared on the fallback', { key, error })
+}

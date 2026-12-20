@@ -1,6 +1,6 @@
 import { createMiddleware } from 'hono/factory'
 import type { Context, MiddlewareHandler } from 'hono'
-import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StandardHeadersMode, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
@@ -110,34 +110,40 @@ function middlewareFor(
     const skipFn = config.skip
     const onStoreError = config.onStoreError
     const draft = draftHeaders(config.headers.standard, limit, windowMs)
+    const limitText = String(limit)
+    // A header every allowed response gets, to tell whether a Response the handler built
+    // itself (which does not carry c.header()'s headers) still needs them. null: no headers.
+    const marker = markerHeader(config.headers.standard, legacyHeaders)
 
-    // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
-    const apply = (c: Context, key: string, result: StoreResult): Response | undefined => {
-      const remaining = Math.max(0, limit - result.count)
-      const resetAt = result.resetAt
-
+    // The rate limit headers, on the context (before the handler) or on a Response's Headers (after it)
+    const writeHeaders = <T>(target: T, sink: HeaderSink<T>, remaining: number, resetAt: number): void => {
       if (standardHeaders) {
-        c.header('RateLimit-Limit', String(limit))
-        c.header('RateLimit-Remaining', String(remaining))
-        c.header('RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+        sink(target, 'RateLimit-Limit', limitText)
+        sink(target, 'RateLimit-Remaining', String(remaining))
+        sink(target, 'RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       } else if (draft !== null) {
-        draft(c, setHeader, remaining, resetAt)
+        draft(target, sink, remaining, resetAt)
       }
       if (legacyHeaders) {
-        c.header('X-RateLimit-Limit', String(limit))
-        c.header('X-RateLimit-Remaining', String(remaining))
-        c.header('X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+        sink(target, 'X-RateLimit-Limit', limitText)
+        sink(target, 'X-RateLimit-Remaining', String(remaining))
+        sink(target, 'X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       }
+    }
 
-      if (result.count <= limit) return undefined
+    // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
+    const apply = (c: Context, key: string, count: number, resetAt: number): Response | undefined => {
+      writeHeaders(c, setHeader, Math.max(0, limit - count), resetAt)
+
+      if (count <= limit) return undefined
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       if (retryAfterHeader) {
         c.header('Retry-After', String(resetIn))
       }
-      const response = c.json(buildResponseBody(responseConfig, {
-        limit, remaining: 0, resetIn, resetAt, key
-      }), 429)
+      const response = c.json(body, 429)
       logBlocked(logger, key, limit, resetIn)
       return response
     }
@@ -154,12 +160,17 @@ function middlewareFor(
       }
 
       let blocked: Response | undefined
+      let count: number
+      let resetAt: number
       try {
         let key = keyFn ? keyFn(c) : getDefaultKey(c)
         if (typeof key !== 'string') key = await key
         let result = counter.hit(key, windowMs, limit)
         if (typeof (result as Promise<StoreResult>).then === 'function') result = await result
-        blocked = apply(c, key, result as StoreResult)
+        // Read at once: a synchronous store may reuse one result object for the next request
+        count = (result as StoreResult).count
+        resetAt = (result as StoreResult).resetAt
+        blocked = apply(c, key, count, resetAt)
       } catch (error) {
         // Errors from the key function, the store or the response formatter
         let action = onStoreError(error as Error, c)
@@ -174,6 +185,11 @@ function middlewareFor(
 
       if (blocked) return blocked
       await next()
+      // A Response the handler built itself: give it the headers too
+      if (marker !== null && c.res?.headers.has(marker) === false) {
+        const remaining = Math.max(0, limit - count)
+        addHeaders(c, (headers) => writeHeaders(headers, setWebHeader, remaining, resetAt))
+      }
     })
   }
 
@@ -191,12 +207,14 @@ function middlewareFor(
     }
 
     let receipt: Receipt | undefined
+    let headers: Record<string, string> | undefined
     try {
       // queue: a request that would be blocked waits; a client that disconnects leaves the queue
       const result = await checkLimit(config, c, queued ? signalHook(c.req.raw.signal) : undefined)
 
-      for (const [key, value] of Object.entries(result.headers)) {
-        c.header(key, value)
+      headers = result.headers
+      for (const key in headers) {
+        c.header(key, headers[key])
       }
 
       if (!result.allowed) {
@@ -214,16 +232,58 @@ function middlewareFor(
 
     if (receipt === undefined) {
       await next()
-      return
+    } else {
+      // skipSuccessfulRequests / skipFailedRequests: refund once the handler's status is known.
+      // A request the client aborted meanwhile is not refunded.
+      try {
+        await next()
+      } catch (error) {
+        if (!c.req.raw.signal?.aborted) settle(config, receipt, statusOfError(error))
+        throw error
+      }
+      if (!c.req.raw.signal?.aborted) settle(config, receipt, c.res.status)
     }
-    // skipSuccessfulRequests / skipFailedRequests: refund once the handler's status is known.
-    // A request the client aborted meanwhile is not refunded.
-    try {
-      await next()
-    } catch (error) {
-      if (!c.req.raw.signal?.aborted) settle(config, receipt, statusOfError(error))
-      throw error
+    // A Response the handler built itself: give it the headers too
+    if (headers !== undefined) {
+      const all = headers
+      let marker: string | undefined
+      for (const name in all) { marker = name; break }
+      if (marker !== undefined && c.res?.headers.has(marker) === false) {
+        addHeaders(c, (target) => { for (const name in all) target.set(name, all[name]) })
+      }
     }
-    if (!c.req.raw.signal?.aborted) settle(config, receipt, c.res.status)
   })
+}
+
+/** The header that tells whether a response already has the rate limit headers; null when none are sent. */
+function markerHeader(standard: StandardHeadersMode, legacy: boolean): string | null {
+  if (standard === true || standard === 'draft-6') return 'RateLimit-Remaining'
+  if (standard === 'draft-7' || standard === 'draft-8') return 'RateLimit'
+  return legacy ? 'X-RateLimit-Remaining' : null
+}
+
+const setWebHeader: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
+
+/**
+ * Adds headers to the Response the handler returned. A Response built with `new Response()`
+ * does not include what `c.header()` set before the handler ran, so they are written onto it
+ * here. A Response with immutable headers (`Response.redirect()`, a `fetch()` result) is
+ * copied first.
+ */
+function addHeaders(c: Context, write: (headers: Headers) => void): void {
+  const res = c.res
+  try {
+    write(res.headers)
+    return
+  } catch {
+    // immutable headers: copy the Response below
+  }
+  let copy: Response
+  try {
+    copy = new Response(res.body, res)
+  } catch {
+    return // a status a Response cannot be built with (101): leave it as it is
+  }
+  write(copy.headers)
+  c.res = copy
 }

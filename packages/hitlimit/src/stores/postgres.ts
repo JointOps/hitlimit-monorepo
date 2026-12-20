@@ -14,17 +14,23 @@ export interface PostgresStoreOptions {
 // are spelled out in each.
 function slidingQueries(t: string): { write: string; read: string; refund: string; names: { write: string; read: string; refund: string }; reset: string; cleanup: string; ddl: string } {
   const now = 'floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint'
-  const same = '(s.ms = EXCLUDED.ms AND s.win = EXCLUDED.win)'
-  const next = '(s.ms = EXCLUDED.ms AND s.win = EXCLUDED.win - 1)'
+  // The clock is read before the upsert waits for the row lock, so a request can get the
+  // row after another one, whose clock was later, has rolled it over. The time used on an
+  // update is therefore the later of the stored and the new one: the window never moves
+  // backwards, and a late request is counted in the window the row is already in.
+  const at = '(CASE WHEN s.ms = EXCLUDED.ms THEN GREATEST(s.ts, EXCLUDED.ts) ELSE EXCLUDED.ts END)'
+  const win = `(${at} / EXCLUDED.ms)`
+  const same = `(s.ms = EXCLUDED.ms AND s.win = ${win})`
+  const next = `(s.ms = EXCLUDED.ms AND s.win = ${win} - 1)`
   const curr = `(CASE WHEN ${same} THEN s.curr ELSE 0 END)`
   const prev = `(CASE WHEN ${same} THEN s.prev WHEN ${next} THEN s.curr ELSE 0 END)`
-  const elapsed = '(EXCLUDED.ts - EXCLUDED.win * EXCLUDED.ms)'
+  const elapsed = `(${at} - ${win} * EXCLUDED.ms)`
   const ok = `(floor(${prev}::float8 * (1 - ${elapsed}::float8 / EXCLUDED.ms::float8) + (${curr} + $4::int)::float8) <= $3::int)`
   return {
     names: { write: `hl_sliding_${t}`, read: `hl_slidingread_${t}`, refund: `hl_slidingrefund_${t}` },
     ddl: `CREATE TABLE IF NOT EXISTS ${t}_sliding (key TEXT PRIMARY KEY, win BIGINT NOT NULL, ms BIGINT NOT NULL, curr INTEGER NOT NULL, prev INTEGER NOT NULL, ts BIGINT NOT NULL, expires_at BIGINT NOT NULL, allowed BOOLEAN NOT NULL DEFAULT TRUE)`,
     // cost > 0: roll over, decide and count in one upsert
-    write: `WITH c AS (SELECT ${now} AS now) INSERT INTO ${t}_sliding AS s (key, win, ms, curr, prev, ts, expires_at, allowed) SELECT $1::text, c.now / $2::bigint, $2::bigint, CASE WHEN $4::int <= $3::int THEN $4::int ELSE 0 END, 0, c.now, (c.now / $2::bigint + 2) * $2::bigint, $4::int <= $3::int FROM c ON CONFLICT (key) DO UPDATE SET curr = CASE WHEN ${ok} THEN ${curr} + $4::int ELSE ${curr} END, prev = ${prev}, win = EXCLUDED.win, ms = EXCLUDED.ms, ts = EXCLUDED.ts, expires_at = EXCLUDED.expires_at, allowed = ${ok} RETURNING win, curr, prev, ts, allowed`,
+    write: `WITH c AS (SELECT ${now} AS now) INSERT INTO ${t}_sliding AS s (key, win, ms, curr, prev, ts, expires_at, allowed) SELECT $1::text, c.now / $2::bigint, $2::bigint, CASE WHEN $4::int <= $3::int THEN $4::int ELSE 0 END, 0, c.now, (c.now / $2::bigint + 2) * $2::bigint, $4::int <= $3::int FROM c ON CONFLICT (key) DO UPDATE SET curr = CASE WHEN ${ok} THEN ${curr} + $4::int ELSE ${curr} END, prev = ${prev}, win = ${win}, ms = EXCLUDED.ms, ts = ${at}, expires_at = (${win} + 2) * EXCLUDED.ms, allowed = ${ok} RETURNING win, curr, prev, ts, allowed`,
     // cost 0: read, with the server's clock even for an unknown key
     read: `SELECT c.now, s.win, s.ms, s.curr, s.prev FROM (SELECT ${now} AS now) c LEFT JOIN ${t}_sliding s ON s.key = $1::text`,
     // cost < 0: refund the window the request was counted in ($4, default the current one)
@@ -74,6 +80,7 @@ class PostgresStore implements HitLimitStore {
   private pool: any
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
   private tablesReady: Promise<void> | null = null
+  private prefix = ''
   private ready: boolean
 
   // Pre-built query strings (constructed once, reused every call)
@@ -110,7 +117,8 @@ class PostgresStore implements HitLimitStore {
       this.ready = true
     } else {
       this.ready = false
-      this.tablesReady = this.createTables(t).then(() => { this.ready = true })
+      this.prefix = t
+      void this.tables()
     }
 
     // Phase A2: Pre-build all query strings + Phase B: named prepared statements
@@ -199,6 +207,22 @@ class PostgresStore implements HitLimitStore {
     }
   }
 
+  // The schema is set up in the background from the constructor. A failed attempt (say the
+  // database is unreachable at start-up) is never an unhandled rejection: it rejects the
+  // calls waiting for it, so onStoreError or a fallback store handles them, and the next
+  // call tries again. One attempt at a time.
+  private tables(): Promise<void> {
+    if (this.tablesReady === null) {
+      const attempt = this.createTables(this.prefix).then(() => { this.ready = true }, (err: unknown) => {
+        this.tablesReady = null
+        throw err
+      })
+      attempt.catch(() => {})
+      this.tablesReady = attempt
+    }
+    return this.tablesReady
+  }
+
   private async createTables(t: string): Promise<void> {
     await this.pool.query(`
       CREATE TABLE IF NOT EXISTS ${t}_hits (
@@ -234,7 +258,7 @@ class PostgresStore implements HitLimitStore {
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
     if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const result = await this.pool.query({
       name: this.hitQ.name,
@@ -248,7 +272,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   private async hitCost(key: string, windowMs: number, cost: number): Promise<StoreResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
     const q = cost > 0 ? this.hitCostQ : cost < 0 ? this.refundQ : this.peekQ
@@ -261,7 +285,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const result = await this.pool.query({ name: this.peekQ.name, text: this.peekQ.text, values: [key, Date.now()] })
     const row = result.rows[0]
     if (row === undefined) return null
@@ -269,7 +293,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const values = [key, capacity, refillPerMs, cost]
     if (cost === 0) {
       const result = await this.pool.query({ name: this.bucketReadQ.name, text: this.bucketReadQ.text, values: [key, capacity, refillPerMs] })
@@ -291,7 +315,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const q = this.slidingQ
     if (cost > 0) {
       const row = (await this.rows(q.names.write, q.write, [key, windowMs, limit, cost]))[0]
@@ -306,13 +330,13 @@ class PostgresStore implements HitLimitStore {
   }
 
   async banExpiresAt(key: string): Promise<number | null> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const row = (await this.rows(this.banExpiresQ.name, this.banExpiresQ.text, [key, Date.now()]))[0]
     return row === undefined ? null : Number(row.expires_at)
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
@@ -325,7 +349,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const result = await this.pool.query({
       name: this.isBannedQ.name,
       text: this.isBannedQ.text,
@@ -335,7 +359,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     await this.pool.query({
       name: this.banQ.name,
       text: this.banQ.text,
@@ -344,7 +368,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const result = await this.pool.query({
       name: this.recordViolationQ.name,
@@ -355,7 +379,7 @@ class PostgresStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     await this.pool.query(this.resetHitsQ, [key])
     await this.pool.query(this.resetBansQ, [key])
     await this.pool.query(this.resetViolationsQ, [key])

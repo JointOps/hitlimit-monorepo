@@ -8,6 +8,7 @@ import { resolveConfig } from '../../src/core/config.js'
 import { checkLimit } from '../../src/core/limiter.js'
 import { simpleCounter } from '../../src/core/strategy.js'
 import { limiterControls } from '../../src/core/controls.js'
+import { settleResult } from '../../src/core/refund.js'
 import { fallbackStore } from '../../src/core/fallback.js'
 import { memoryStore } from '../../src/stores/memory.js'
 
@@ -342,6 +343,155 @@ export function describeFallback(t: FallbackTestApi): void {
       advance(1000)
       await controls.reset('k') // probes the primary, which recovers and is cleared
       expect(flaky.base.peek!('k')).toBeNull()
+    })
+  })
+
+  describe('reset() during an outage', () => {
+    for (const mode of ['sync', 'async'] as const) {
+      it(`clears the primary too, so its old count does not come back after recovery (${mode})`, async () => {
+        const { logger, events } = recordingLogger()
+        // The primary can still be written by reset while hit fails (a partial outage), or not at all
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 1, fallbackRetry: '1s', logger }, flaky.store)
+        expect(await allowedCount(config, 2)).toEqual([true, false]) // the primary is full
+        flaky.down()
+        await allowedCount(config, 1) // opens the circuit
+        flaky.up()
+        // Up again, but the circuit is still open: reset must reach the primary anyway
+        await limiterControls(config).reset('k')
+        expect(flaky.base.peek!('k')).toBeNull()
+        advance(1000)
+        expect((await checkLimit(config, {})).allowed).toBe(true)
+        expect(events.filter(e => e[1].startsWith('hitlimit: reset failed'))).toHaveLength(0)
+      })
+
+      it(`a primary that is still down is logged, not thrown, when the fallback was cleared (${mode})`, async () => {
+        const { logger, events } = recordingLogger()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 1, logger }, flaky.store)
+        flaky.down()
+        await allowedCount(config, 2)
+        await limiterControls(config).reset('k')
+        const failed = events.filter(e => e[1] === 'hitlimit: reset failed on the store, cleared on the fallback')
+        expect(failed).toHaveLength(1)
+        expect(failed[0][2]).toMatchObject({ key: 'k' })
+        expect(failed[0][2].error.message).toBe('store down')
+        // the fallback was cleared, and the breaker was not touched by the reset
+        expect((await checkLimit(config, {})).allowed).toBe(true)
+      })
+    }
+  })
+
+  describe('refunds go to the store that counted the request', () => {
+    for (const mode of ['sync', 'async'] as const) {
+      it(`counted on the fallback, refunded after recovery: the primary is not credited (${mode})`, async () => {
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 3, fallbackRetry: 50, skipFailedRequests: true }, flaky.store)
+        await allowedCount(config, 3) // the primary is full
+        flaky.down()
+        await checkLimit(config, {}) // opens the circuit, counted on the fallback
+        const onFallback = await checkLimit(config, {})
+        expect(onFallback.allowed).toBe(true)
+        expect(onFallback.info.fallback).toBe(true)
+        flaky.up()
+        advance(60)
+        expect((await checkLimit(config, {})).allowed).toBe(false) // back on the primary, full
+        // (the fixed window counts blocked requests too, as in 1.x)
+        expect((flaky.base.peek!('k') as StoreResult).count).toBe(4)
+        await settleResult(config, onFallback, 500)
+        expect((flaky.base.peek!('k') as StoreResult).count).toBe(4)
+        expect((await checkLimit(config, {})).allowed).toBe(false)
+      })
+
+      it(`counted on the primary, refunded during an outage: dropped, the fallback is not credited (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 2, skipFailedRequests: true, fallback }, flaky.store)
+        const counted = await checkLimit(config, {})
+        flaky.down()
+        expect(await allowedCount(config, 3)).toEqual([true, true, false]) // the fallback is full
+        expect((fallback.peek!('k') as StoreResult).count).toBe(3)
+        await settleResult(config, counted, 500)
+        expect((fallback.peek!('k') as StoreResult).count).toBe(3)
+        expect((await checkLimit(config, {})).allowed).toBe(false)
+        // the primary still holds the request: it was not refunded there either
+        expect((flaky.base.peek!('k') as StoreResult).count).toBe(1)
+      })
+
+      it(`counted and refunded on the same store still works (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+          const config = make({ limit: 2, algorithm, skipFailedRequests: true, fallback, key: () => algorithm }, flaky.store)
+          flaky.up()
+          const onPrimary = await checkLimit(config, {})
+          await settleResult(config, onPrimary, 500)
+          expect(await allowedCount(config, 3)).toEqual([true, true, false])
+        }
+      })
+    }
+  })
+
+  describe('a probe that never settles', () => {
+    it('is given up on after another fallbackRetry: the next request probes again', async () => {
+      const base = memoryStore()
+      let mode: 'down' | 'hang' | 'up' = 'down'
+      let calls = 0
+      const primary: HitLimitStore = {
+        supportsCost: true,
+        hit(key, windowMs, limit, cost) {
+          calls++
+          if (mode === 'down') return Promise.reject(new Error('down'))
+          if (mode === 'hang') return new Promise<StoreResult>(() => {})
+          return Promise.resolve({ ...(base.hit(key, windowMs, limit, cost) as StoreResult) })
+        },
+        reset(key) { base.reset(key) }
+      }
+      const config = make({ limit: 100, fallbackRetry: '1s' }, primary)
+      await checkLimit(config, {}) // opens the circuit
+      mode = 'hang'
+      advance(1000)
+      void checkLimit(config, {}) // the probe: never settles
+      expect((await checkLimit(config, {})).info.fallback).toBe(true)
+      expect(calls).toBe(2)
+      advance(999)
+      expect((await checkLimit(config, {})).info.fallback).toBe(true)
+      expect(calls).toBe(2)
+      mode = 'up'
+      advance(1)
+      const probe = await checkLimit(config, {})
+      expect(probe.info.fallback).toBeUndefined()
+      expect(calls).toBe(3)
+      expect((await checkLimit(config, {})).info.fallback).toBeUndefined()
+    })
+
+    it('a late answer from a superseded probe changes nothing', async () => {
+      const base = memoryStore()
+      let settle: ((ok: boolean) => void) | null = null
+      let failing = true
+      const primary: HitLimitStore = {
+        supportsCost: true,
+        hit(key, windowMs, limit, cost) {
+          if (settle === null && !failing) {
+            return new Promise<StoreResult>((resolve, reject) => {
+              settle = (ok) => ok ? resolve({ ...(base.hit(key, windowMs, limit, cost) as StoreResult) }) : reject(new Error('late'))
+            })
+          }
+          return Promise.reject(new Error('down'))
+        },
+        reset(key) { base.reset(key) }
+      }
+      const config = make({ limit: 100, fallbackRetry: '1s' }, primary)
+      await checkLimit(config, {}) // opens
+      failing = false
+      advance(1000)
+      const first = checkLimit(config, {}) // probe 1, hangs
+      advance(1000)
+      await checkLimit(config, {}) // probe 2: fails at once, the circuit opens again
+      settle!(true) // probe 1 answers late, successfully
+      await first
+      // still on the fallback: the old probe did not close the circuit
+      expect((await checkLimit(config, {})).info.fallback).toBe(true)
     })
   })
 

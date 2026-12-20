@@ -1,7 +1,11 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 
-// The server's clock in ms (NOW(3) is fixed for the whole statement).
-const SERVER_NOW_MS = 'UNIX_TIMESTAMP(NOW(3)) * 1000'
+// The server's clock in ms since the epoch (UTC_TIMESTAMP is fixed for the whole statement).
+// Not UNIX_TIMESTAMP(NOW()): it reads NOW() back through the session time zone, which maps
+// the repeated hour of a DST fall-back to one epoch. Not UNIX_TIMESTAMP(UTC_TIMESTAMP())
+// either: that is off by the zone's offset. The difference between two UTC datetimes
+// involves no time zone.
+const SERVER_NOW_MS = "(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6)) DIV 1000)"
 
 export interface MySQLStoreOptions {
   /** mysql2/promise Pool instance */
@@ -33,7 +37,7 @@ class MySQLStore implements HitLimitStore {
       this.ready = true
     } else {
       this.ready = false
-      this.tablesReady = this.createTables().then(() => { this.ready = true })
+      void this.tables()
     }
 
     const interval = options.cleanupInterval ?? 60_000
@@ -41,6 +45,22 @@ class MySQLStore implements HitLimitStore {
     if (typeof this.cleanupTimer.unref === 'function') {
       this.cleanupTimer.unref()
     }
+  }
+
+  // The schema is set up in the background from the constructor. A failed attempt (say the
+  // database is unreachable at start-up) is never an unhandled rejection: it rejects the
+  // calls waiting for it, so onStoreError or a fallback store handles them, and the next
+  // call tries again. One attempt at a time.
+  private tables(): Promise<void> {
+    if (this.tablesReady === null) {
+      const attempt = this.createTables().then(() => { this.ready = true }, (err: unknown) => {
+        this.tablesReady = null
+        throw err
+      })
+      attempt.catch(() => {})
+      this.tablesReady = attempt
+    }
+    return this.tablesReady
   }
 
   private async createTables(): Promise<void> {
@@ -77,7 +97,7 @@ class MySQLStore implements HitLimitStore {
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
     if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
     const conn = await this.pool.getConnection()
@@ -99,7 +119,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   private async hitCost(key: string, windowMs: number, cost: number): Promise<StoreResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
 
@@ -143,7 +163,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(
       `SELECT count, reset_at FROM ${this.prefix}_hits WHERE \`key\` = ? AND reset_at > ?`, [key, Date.now()]
     )
@@ -152,7 +172,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const table = `${this.prefix}_buckets`
     const refilled = `LEAST(:cap, tokens + GREATEST(0, ${SERVER_NOW_MS} - updated_at) * :rate)`
 
@@ -207,7 +227,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
@@ -293,7 +313,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(
       `SELECT 1 FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?`,
       [key, Date.now()]
@@ -302,7 +322,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async banExpiresAt(key: string): Promise<number | null> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(
       `SELECT expires_at FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?`,
       [key, Date.now()]
@@ -311,7 +331,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const expiresAt = Date.now() + durationMs
     await this.pool.execute(`
       INSERT INTO ${this.prefix}_bans (\`key\`, expires_at) VALUES (?, ?)
@@ -320,7 +340,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
     const conn = await this.pool.getConnection()
@@ -341,7 +361,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
-    if (!this.ready) await this.tablesReady
+    if (!this.ready) await this.tables()
     await Promise.all([
       this.pool.execute(`DELETE FROM ${this.prefix}_hits WHERE \`key\` = ?`, [key]),
       this.pool.execute(`DELETE FROM ${this.prefix}_bans WHERE \`key\` = ?`, [key]),

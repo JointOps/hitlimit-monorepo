@@ -43,7 +43,7 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
   <ol>
     <li>A store call that throws, rejects or times out (see the Redis store's <a href="/docs/stores/redis"><code>timeout</code></a>, default 2 seconds) is answered by the fallback store, so that request is counted there and gets a normal answer.</li>
     <li>From then on the primary store is skipped for <code>fallbackRetry</code>, so a dead store does not make every request wait for its timeout.</li>
-    <li>After <code>fallbackRetry</code>, the next request tries the primary store again. Requests that arrive while that one is in flight keep using the fallback. If it works, counting moves back to the primary store; if not, the fallback is used for another <code>fallbackRetry</code>.</li>
+    <li>After <code>fallbackRetry</code>, the next request tries the primary store again. Requests that arrive while that one is in flight keep using the fallback. If it works, counting moves back to the primary store; if not, the fallback is used for another <code>fallbackRetry</code>. A try that has not answered after another <code>fallbackRetry</code> is given up on: the next request tries again, and the late answer changes nothing.</li>
   </ol>
 
   <p>This works the same for every algorithm, <code>cost</code>, <code>limits</code>, bans and every adapter: the fallback is a store that wraps the two, so nothing else changes. With a synchronous primary and fallback (memory, SQLite) the check stays synchronous, also when the primary throws.</p>
@@ -72,12 +72,13 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     <li><strong>Counts are per process.</strong> An in-memory fallback starts from zero and is not shared, so during an outage each process (or container, or serverless instance) allows up to <code>limit</code>. With four app servers, a client can get up to four times the limit until Redis is back.</li>
     <li><strong>Counts do not move between stores.</strong> Requests counted on the fallback are not added to the primary store when it recovers, and the primary store's counts are not copied to the fallback when it fails.</li>
     <li><strong>Bans recorded on the primary store are not known to the fallback</strong>, so a banned client is not banned during an outage (bans applied during the outage are kept on the fallback).</li>
-    <li>A store that hangs without ever failing cannot be detected: give network stores a timeout (the Redis family has one by default).</li>
+    <li>A store that hangs without ever failing cannot be detected: give network stores a timeout (the Redis family has one by default). Once on the fallback, a hanging try of the primary store does not keep the limiter there (see above).</li>
+    <li><strong>Refunds</strong> (<a href="/docs/configuration/skip-responses"><code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code></a>) go to the store that counted the request, even after a switch. A refund for a request counted on the failing store, or counted while the switch happened, is dropped, so the request stays counted.</li>
   </ul>
 
   <h2 id="controls">get() and reset() during an outage</h2>
 
-  <p><a href="/docs/api/hitlimit"><code>limiter.get()</code></a> reads whichever store is in use, so during an outage it reports the fallback's count. <code>limiter.reset()</code> clears the key on the store in use and always on the fallback too, so counts from an earlier outage cannot come back in the next one.</p>
+  <p><a href="/docs/api/hitlimit"><code>limiter.get()</code></a> reads whichever store is in use, so during an outage it reports the fallback's count. <code>limiter.reset()</code> clears the key on both stores, so counts from an earlier outage cannot come back in the next one, and counts from before an outage cannot come back after it. During an outage it still tries the failing store (outside the circuit breaker, so it does not change which store counts); if that fails, the fallback is still cleared, the call does not throw, and <code>logger.warn('hitlimit: reset failed on the store, cleared on the fallback', {"{"} key, error {"}"})</code> is logged. A store that is down cannot be cleared: reset again once it is back.</p>
 
   <h2 id="checks">Start-up checks</h2>
 

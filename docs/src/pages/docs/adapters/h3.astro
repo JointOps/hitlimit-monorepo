@@ -183,6 +183,8 @@ app.get('/login/status', (event) => loginLimit.get(event))
 await loginLimit.reset('203.0.113.7')`}</code></pre>
   </div>
 
+  <p>On v2 the refund runs the rest of the chain through the <code>next</code> that h3 passes to middleware, so register the limiter as middleware (<code>app.use(limiter)</code> or a route's <code>middleware: [limiter]</code>). If you call it yourself from your own middleware, pass <code>next</code> along: <code>(event, next) =&gt; limiter(event, next)</code>. Called with the event alone, it cannot see the response, refunds nothing, and logs a one-time warning (to <code>logger.warn</code>, or <code>console.warn</code>) explaining this.</p>
+
   <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>

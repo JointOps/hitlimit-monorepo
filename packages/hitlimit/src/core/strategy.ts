@@ -13,7 +13,8 @@ import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
-import { markDropped, waitForSlot, waiting, type AbortHook } from './queue.js'
+import { markDropped, waitForSlot, waiting, type AbortHook, type QueueEstimate } from './queue.js'
+import type { FallbackStore } from './fallback.js'
 
 // How a request is counted: fixed window with a cost, sliding window, token bucket.
 //
@@ -265,9 +266,23 @@ function genericSlidingCounter(store: HitLimitStore, defaultCost: number, logger
  * that burst takes to refill, so the rate is unchanged).
  */
 export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?: HitLimitLogger): Counter {
-  const toResult = (bucket: BucketResult, limit: number, refillPerMs: number): StoreResult => {
+  const toResult = (bucket: BucketResult, limit: number, refillPerMs: number, cost: number): CountResult => {
     const now = Date.now()
-    if (!bucket.allowed) return blockedResult(limit + 1, now, bucket.retryAfterMs)
+    if (!bucket.allowed) {
+      let wait = Math.ceil(bucket.retryAfterMs)
+      // The tokens are there after (cost - tokens) / rate ms. When that lands on a whole ms,
+      // float rounding decides whether the store sees them at that ms or one ms later: the
+      // queue is given the later one, so it never comes back early
+      if (cost <= limit) {
+        const need = (cost - bucket.tokens) / refillPerMs
+        const whole = Math.round(need)
+        if (Math.abs(need - whole) < 1e-6 && wait <= whole) wait = whole + 1
+      }
+      // Headers keep the store's wait (whole seconds); only the queue's retryAt moves
+      const result = blockedResult(limit + 1, now, bucket.retryAfterMs)
+      result.retryAt = now + wait
+      return result
+    }
     const tokens = bucket.tokens
     // resetAt: when the bucket is full again
     return { count: limit - Math.floor(tokens), resetAt: now + Math.max(0, Math.ceil((limit - tokens) / refillPerMs)) }
@@ -277,14 +292,14 @@ export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?
     isSync: store.isSync,
     hit(key, windowMs, limit, cost = defaultCost) {
       const refillPerMs = limit / windowMs
-      return then(store.hitBucket!(key, limit, refillPerMs, cost), (bucket) => toResult(bucket, limit, refillPerMs))
+      return then(store.hitBucket!(key, limit, refillPerMs, cost), (bucket) => toResult(bucket, limit, refillPerMs, cost))
     },
     peek(key, windowMs, limit, cost) {
       const refillPerMs = limit / windowMs
       return then(store.hitBucket!(key, limit, refillPerMs, 0), (bucket) => {
-        if (bucket.tokens >= cost) return toResult({ allowed: true, tokens: bucket.tokens - cost, retryAfterMs: 0 }, limit, refillPerMs)
+        if (bucket.tokens >= cost) return toResult({ allowed: true, tokens: bucket.tokens - cost, retryAfterMs: 0 }, limit, refillPerMs, cost)
         const retryAfterMs = cost > limit ? Math.ceil(limit / refillPerMs) : Math.ceil((cost - bucket.tokens) / refillPerMs)
-        return toResult({ allowed: false, tokens: bucket.tokens, retryAfterMs }, limit, refillPerMs)
+        return toResult({ allowed: false, tokens: bucket.tokens, retryAfterMs }, limit, refillPerMs, cost)
       })
     },
     refund(key, windowMs, limit, cost) {
@@ -354,8 +369,9 @@ function windowsOf(config: ResolvedConfig<any>): number[] {
   const windows = new Set<number>([config.windowMs])
   if (config.tiers) {
     for (const name in config.tiers) {
+      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
       const tier = config.tiers[name]
-      if (tier.window !== undefined) windows.add(parseWindow(tier.window))
+      if (tier.window !== undefined) windows.add(typeof tier.window === 'number' ? tier.window : parseWindow(tier.window))
     }
   }
   return [...windows]
@@ -385,9 +401,12 @@ export function resetKey(config: ResolvedConfig<any>, key: string): Promise<void
 /** The store key a rule of `limits` counts `key` under. */
 export const ruleKey = (key: string, rule: ResolvedLimitRule) => key + ':' + rule.windowMs
 
-/** The integer a cost function's result counts as: fractions rounded down, anything else invalid is 0. */
+/**
+ * The integer a cost function's result counts as: fractions rounded down; negative numbers,
+ * `NaN` and non-numbers are 0. `Infinity` stays `Infinity` (more than any limit: blocked).
+ */
 export function normalizeCost(value: unknown): number {
-  if (typeof value !== 'number' || !(value > 0) || value === Infinity) return 0
+  if (typeof value !== 'number' || !(value > 0)) return 0
   return Math.floor(value)
 }
 
@@ -403,6 +422,10 @@ interface Decision {
   counted?: CountResult[]
   /** Native sliding window, without limits: the window the request was counted in */
   window?: number
+  /** The key turned out banned when a queued request was checked again: when the ban ends */
+  banEnds?: number
+  /** With fallback and refunds: the wrapper's stamps before and after counting */
+  via?: [number, number]
 }
 
 /**
@@ -424,6 +447,11 @@ export interface Receipt {
    * reported it (it may use its own clock), so the refund reaches it after a rollover too.
    */
   windows?: (number | undefined)[]
+  /**
+   * With `fallback`: the wrapper's stamps from before and after the request was counted, so
+   * the refund goes to the store that counted it, or is dropped (see `FallbackStore.pinned`).
+   */
+  via?: [number, number]
 }
 
 const receipts = new WeakMap<HitLimitResult, Receipt>()
@@ -494,14 +522,12 @@ export async function checkWithStrategy<TRequest>(
   const reportedCost = config.cost === undefined || config.cost === 1 ? undefined : cost
   const store = config.store
 
-  const banEnds = config.ban ? await banEnd(store, key, config.ban.durationMs) : null
-  if (banEnds !== null) {
-    // With limits, the numbers describe the first rule
+  // A ban: the numbers describe the first rule with limits
+  const banned = (banEnds: number): HitLimitResult => {
     const rule = config.limits ? config.limits[0] : undefined
-    const resetAt = banEnds
     const info: HitLimitInfo = {
-      limit: rule ? rule.limit : limit, remaining: 0, resetIn: Math.max(0, Math.ceil((resetAt - Date.now()) / 1000)), resetAt,
-      key, tier: tierName, banned: true, banExpiresAt: resetAt, group: groupId
+      limit: rule ? rule.limit : limit, remaining: 0, resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)), resetAt: banEnds,
+      key, tier: tierName, banned: true, banExpiresAt: banEnds, group: groupId
     }
     if (reportedCost !== undefined) info.cost = reportedCost
     if (rule) info.policy = rule.name
@@ -509,28 +535,61 @@ export async function checkWithStrategy<TRequest>(
     return { allowed: false, info, headers, body: buildBody(config.response, info) }
   }
 
+  const banEnds = config.ban ? await banEnd(store, key, config.ban.durationMs) : null
+  if (banEnds !== null) return banned(banEnds)
+
   const counter = counterFor(config)
+  // A cost above the limit (of any rule) can never fit: it is blocked without counting and never queued
+  const fits = config.limits ? config.limits.every(rule => cost <= rule.limit) : cost <= limit
+  // fallback + refunds: which store counts the request (see core/fallback.ts)
+  const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
   const count = async (at: number): Promise<Decision> => {
     if (config.limits) return checkRules(counter, key, config.limits, cost, at)
+    if (!fits) {
+      // Read without counting, for the headers (a fixed window on a store without peek: a full window)
+      if (typeof store.peek !== 'function' && (config.algorithm ?? 'fixed-window') === 'fixed-window') {
+        const now = Date.now()
+        return { count: limit + 1, resetAt: blockedUntil(now, windowMs), retryAt: now + windowMs, limit, windowMs, policy: tierName }
+      }
+      const r = await counter.peek(key, windowMs, limit, cost) as CountResult
+      return { count: r.count > limit ? r.count : limit + 1, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName }
+    }
+    const from = fallback !== null ? fallback.stamp() : 0
     const r = await counter.hit(key, windowMs, limit, cost, at)
-    return { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName, window: r.window }
+    const d: Decision = { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName, window: r.window }
+    if (fallback !== null) d.via = [from, fallback.stamp()]
+    return d
   }
   let at = Date.now()
   let d: Decision
   let dropped = false
-  if (config.queue && cost > 0) {
+  if (config.queue && cost > 0 && fits) {
     // queue: a request that would be blocked waits for a slot (core/queue.ts). When others
     // already wait for this key it joins them without checking, so it cannot overtake them.
     const first = waiting(config, key) > 0 ? null : await count(at)
     if (first !== null && first.count <= first.limit) {
       d = first
     } else {
-      const outcome = await waitForSlot(config, key, first, () => {
-        const t = Date.now()
-        return count(t).then(next => { at = t; return next })
+      const outcome = await waitForSlot(config, key, first, {
+        cost,
+        check: async () => {
+          // Banned while it waited (by this client's other requests): rejected with the ban
+          if (config.ban) {
+            const ends = await banEnd(store, key, config.ban.durationMs)
+            if (ends !== null) return { count: limit + 1, resetAt: ends, retryAt: Infinity, limit, windowMs, policy: tierName, banEnds: ends }
+          }
+          const t = Date.now()
+          const next = await count(t)
+          at = t
+          return next
+        },
+        // The client left while its check counted it: give the cost back
+        release: (counted) => giveBack(counter, config, key, cost, at, counted, windowMs, limit),
+        estimate: queueEstimate(config, limit, windowMs)
       }, abort)
       d = outcome.decision
       dropped = outcome.dropped
+      if (d.banEnds !== undefined) return banned(d.banEnds)
       if (d.count > d.limit && (outcome.waited || first === null)) {
         // Rejected on an older decision: say when to come back from now
         const now = Date.now()
@@ -577,11 +636,45 @@ export async function checkWithStrategy<TRequest>(
     attachReceipt(result, {
       key, windowMs, limit, cost, at,
       resetAt: d.counted ? d.counted.map(r => r.resetAt) : [d.resetAt],
-      windows: d.counted ? d.counted.map(r => r.window) : [d.window]
+      windows: d.counted ? d.counted.map(r => r.window) : [d.window],
+      via: d.via
     })
   }
   if (dropped) markDropped(result)
   return result
+}
+
+/** Gives back what an allowed decision counted (a queued request whose client left during its check). */
+function giveBack(
+  counter: Counter, config: ResolvedConfig<any>, key: string, cost: number, at: number,
+  d: Decision, windowMs: number, limit: number
+): unknown {
+  if (config.limits) {
+    return Promise.all(config.limits.map((rule, i) =>
+      counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at, d.counted?.[i].window)))
+  }
+  return counter.refund(key, windowMs, limit, cost, at, d.window)
+}
+
+/**
+ * The earliest a queued request could fit, from its place in the line, where the algorithm
+ * makes that exact: `units` (the cost of every waiter after the head, plus its own) on top
+ * of the head, which fits at `retryAt`. Ignores refunds and resets, which can only free room.
+ * - token bucket: the tokens come back at limit per window, one after another;
+ * - fixed window: each window after the head's holds at most `limit`.
+ * Sliding window and `limits`: null (only the head's wait is known).
+ */
+function queueEstimate(config: ResolvedConfig<any>, limit: number, windowMs: number): QueueEstimate | undefined {
+  if (config.limits) return undefined
+  const algorithm = config.algorithm ?? 'fixed-window'
+  if (algorithm === 'token-bucket') {
+    const msPerUnit = windowMs / limit
+    return (retryAt, _headCost, units) => retryAt + units * msPerUnit
+  }
+  if (algorithm === 'fixed-window') {
+    return (retryAt, headCost, units) => retryAt + (Math.ceil((headCost + units) / limit) - 1) * windowMs
+  }
+  return undefined
 }
 
 export { isDefault as usesDefaultCounting }

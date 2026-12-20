@@ -144,6 +144,19 @@ Bun.<span class="fn">serve</span>({"{"}
 {"}"})</code></pre>
   </div>
 
+  <p>The handler wrapped by <code>hitlimit(options, handler)</code> may also upgrade the connection itself and return <code>undefined</code>, as Bun expects after <code>server.upgrade(req)</code>. The limiter counts the upgrade request and passes the <code>undefined</code> through unchanged: no headers are added and, with <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, nothing is refunded for it.</p>
+
+  <div class="code-block">
+    <pre><code>{`Bun.serve({
+  port: 3000,
+  fetch: hitlimit({ limit: 10, window: '1m' }, (req, server) => {
+    if (server.upgrade(req)) return undefined
+    return new Response('Use WebSocket')
+  }),
+  websocket: { message(ws, msg) { ws.send('Echo: ' + msg) } }
+})`}</code></pre>
+  </div>
+
   <h2 id="error-handling">Error Handling</h2>
 
   <p><code>check()</code> catches store and key-function errors itself and hands them to <code>onStoreError</code>. That handler returns <code>'allow'</code> (fail-open, the default) or <code>'deny'</code>, which sends a 429 <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Use it rather than wrapping <code>check()</code> in try/catch:</p>

@@ -8,11 +8,17 @@
  * scenario without a result file is left out (or reported as "not measured"),
  * never filled in.
  *
- * Usage: cd benchmarks && npx tsx scripts/generate-benchmark-data.ts
+ * Suite files (results with a top-level `suite`: algorithms, features, cluster, upstash)
+ * never enter the core sections above; they go to the `suites` key only, so every
+ * existing entry keeps its shape.
+ *
+ * Usage: cd benchmarks && [BENCH_VERSION=2.0.0] npx tsx scripts/generate-benchmark-data.ts
+ * (BENCH_VERSION picks results/v<version>/; default: the newest version folder)
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { resultsVersion } from '../lib/version.js'
 
 // ---------------------------------------------------------------------------
 // Raw result file shape (see benchmarks/lib/types.ts)
@@ -45,6 +51,9 @@ interface RawScenario extends RawMeasured {
 }
 
 interface RawResult {
+  /** Suite files only (see runVariants in lib/runner.ts) */
+  suite?: string
+  variants?: { id: string; label: string; setup: string }[]
   benchmark: { framework: string; library: string; store: string; runtime: string }
   environment: {
     runtimeVersion: string
@@ -63,6 +72,7 @@ interface RawResult {
     targetBatchNs?: number
     maxBatchSize?: number
     concurrencyLevels?: number[]
+    smoke?: boolean
   }
   date: string
   /** Present once several passes of the suite are combined */
@@ -194,6 +204,55 @@ interface OutputJson {
   results: Record<Runtime, Record<string, Record<string, Record<string, ResultSet>>>>
   comparisons: Comparison[]
   bundleSize: Record<Runtime, BundleSize | null>
+  /** Added in 2.0: one entry per suite with results (algorithms, features, cluster, upstash) */
+  suites: Partial<Record<SuiteId, SuiteData>>
+}
+
+// ---------------------------------------------------------------------------
+// Suites (2.0): one library on one store and entry point, in several variants
+// ---------------------------------------------------------------------------
+
+type SuiteId = 'algorithms' | 'features' | 'cluster' | 'upstash'
+
+/** variant/baseline: 'faster' / 'slower' when the gap is larger than the larger run-to-run spread */
+type BaselineVerdict = 'faster' | 'tie' | 'slower'
+
+interface VsBaseline {
+  /** variant ops/sec divided by baseline ops/sec, 2 decimals */
+  ratio: number
+  verdict: BaselineVerdict
+}
+
+interface SuiteData {
+  id: SuiteId
+  label: string
+  description: string
+  /** The variant the others are measured against (e.g. 'fixed-window', 'default') */
+  baseline: string
+  /** Every variant measured in this suite, in run order */
+  variants: { id: string; label: string }[]
+  /** What each library's variant configures: setup[library][variant] */
+  setup: Record<string, Record<string, string>>
+  /** Scenario keys present anywhere in this suite */
+  scenarioKeys: ScenarioKey[]
+  /** results[runtime][framework][library][store][variant] */
+  results: Record<Runtime, Record<string, Record<string, Record<string, Record<string, ResultSet>>>>>
+  /** Each non-baseline variant against the baseline, same runtime, framework, library and store */
+  vsBaseline: Array<{
+    runtime: Runtime
+    framework: string
+    frameworkLabel: string
+    library: string
+    store: string
+    storeLabel: string
+    variant: string
+    variantLabel: string
+    serial: Partial<Record<ScenarioKey, VsBaseline>>
+    concurrent: Record<string, Partial<Record<ScenarioKey, VsBaseline>>>
+  }>
+  /** hitlimit against another library, same runtime, framework, store and variant */
+  comparisons: Array<Comparison & { variant: string; variantLabel: string }>
+  resultFiles: number
 }
 
 // ---------------------------------------------------------------------------
@@ -235,10 +294,40 @@ const FRAMEWORK_LABELS: Record<Runtime, Record<string, string>> = {
 
 const HITLIMIT = 'hitlimit'
 
+/** Stores that appear only in suites (the core STORES list and its shape are unchanged) */
+const SUITE_STORE_LABELS: Record<string, string> = {
+  'redis-cluster': 'Redis Cluster',
+  upstash: 'Upstash (REST)',
+}
+
+const SUITE_INFO: Record<SuiteId, { label: string; description: string; baseline: string }> = {
+  algorithms: {
+    label: 'Algorithms',
+    description: 'hitlimit fixed window, sliding window and token bucket on the same store and entry point. hitlimit only: rate-limiter-flexible and the framework limiters measured here implement a fixed window only (that comparison is in comparisons).',
+    baseline: 'fixed-window',
+  },
+  features: {
+    label: '2.0 options',
+    description: 'What one option costs on the allowed path, against the default configuration on the same store. hitlimit only; not a comparison with another library.',
+    baseline: 'default',
+  },
+  cluster: {
+    label: 'Redis Cluster',
+    description: 'A 3-master Redis Cluster on the same machine, through an ioredis Cluster client. rate-limiter-flexible (fixed window only) uses the same client.',
+    baseline: 'fixed-window',
+  },
+  upstash: {
+    label: 'Upstash REST',
+    description: 'hitlimit upstashStore against @upstash/ratelimit over the Upstash REST API, both against a local Upstash-compatible front (serverless-redis-http) for Redis on the same machine. Real Upstash adds an HTTPS round-trip to a region.',
+    baseline: 'fixed-window',
+  },
+}
+
 /** Result files name some libraries without their npm scope */
 const LIBRARY_LABELS: Record<string, string> = {
   'fastify-rate-limit': '@fastify/rate-limit',
   'nestjs-throttler': '@nestjs/throttler',
+  'upstash-ratelimit': '@upstash/ratelimit',
 }
 
 function libraryLabel(lib: string): string {
@@ -341,6 +430,7 @@ function loadResults(versionDir: string): RawResult[] {
     try {
       const parsed = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf-8')) as RawResult
       if (!parsed?.benchmark || !parsed?.scenarios) throw new Error('missing benchmark or scenarios')
+      if (parsed.config?.smoke || parsed.versions?.source === 'src') throw new Error('a BENCH_SMOKE / BENCH_FROM_SRC run, never published')
       results.push(parsed)
     } catch (err) {
       console.warn(`  Skipping ${file}: ${(err as Error).message}`)
@@ -367,9 +457,11 @@ function toMeasure(raw: RawMeasured): Measure | null {
   return m
 }
 
-function toResultSet(r: RawResult): ResultSet {
+function toResultSet(r: RawResult, prefix = ''): ResultSet {
   const set: ResultSet = {}
-  for (const [name, raw] of Object.entries(r.scenarios)) {
+  for (const [fullName, raw] of Object.entries(r.scenarios)) {
+    if (prefix && !fullName.startsWith(prefix)) continue
+    const name = fullName.slice(prefix.length)
     const key = SCENARIO_MAP[name]
     if (!key) continue
     const base = toMeasure(raw)
@@ -603,7 +695,10 @@ function measureBundle(runtime: Runtime, previous: Partial<OutputJson> | null): 
   }
 }
 
-function buildOutputJson(results: RawResult[], version: string, previous: Partial<OutputJson> | null): OutputJson {
+function buildOutputJson(all: RawResult[], version: string, previous: Partial<OutputJson> | null): OutputJson {
+  // The core matrix is built from core files only; suite files go to `suites`
+  const results = all.filter((r) => !r.suite)
+  const suiteFiles = all.filter((r) => r.suite)
   const matrix = buildMatrix(results)
   const frameworks = buildFrameworks(matrix)
 
@@ -637,7 +732,117 @@ function buildOutputJson(results: RawResult[], version: string, previous: Partia
     results: matrix,
     comparisons: buildComparisons(matrix, frameworks),
     bundleSize: { node: measureBundle('node', previous), bun: measureBundle('bun', previous) },
+    suites: buildSuites(suiteFiles),
   }
+}
+
+function suiteStoreLabel(key: string): string {
+  return STORES.find((s) => s.key === key)?.label ?? SUITE_STORE_LABELS[key] ?? key
+}
+
+function vsBaseline(v: Measure | undefined, b: Measure | undefined): VsBaseline | null {
+  if (!v || !b) return null
+  const ratio = v.opsPerSec / b.opsPerSec
+  const diffPct = (Math.abs(v.opsPerSec - b.opsPerSec) / Math.min(v.opsPerSec, b.opsPerSec)) * 100
+  const noise = Math.max(v.spreadPct ?? 0, b.spreadPct ?? 0)
+  return { ratio: Math.round(ratio * 100) / 100, verdict: diffPct <= noise ? 'tie' : ratio > 1 ? 'faster' : 'slower' }
+}
+
+function buildSuites(files: RawResult[]): OutputJson['suites'] {
+  const out: OutputJson['suites'] = {}
+  for (const id of Object.keys(SUITE_INFO) as SuiteId[]) {
+    const mine = files.filter((r) => r.suite === id)
+    if (mine.length === 0) continue
+    const info = SUITE_INFO[id]
+    const variants: { id: string; label: string }[] = []
+    const setup: SuiteData['setup'] = {}
+    const results: SuiteData['results'] = { node: {}, bun: {} }
+    const scenarioKeys = new Set<ScenarioKey>()
+
+    for (const r of mine) {
+      const { runtime, framework, store } = r.benchmark
+      if (runtime !== 'node' && runtime !== 'bun') continue
+      const library = libraryLabel(r.benchmark.library)
+      for (const v of r.variants ?? []) {
+        if (!variants.some((x) => x.id === v.id)) variants.push({ id: v.id, label: v.label })
+        ;(setup[library] ??= {})[v.id] = v.setup
+        const set = toResultSet(r, `${v.id}/`)
+        if (Object.keys(set).length === 0) continue
+        for (const k of Object.keys(set) as ScenarioKey[]) scenarioKeys.add(k)
+        ;((((results[runtime][framework] ??= {})[library] ??= {})[store] ??= {}))[v.id] = set
+      }
+    }
+
+    const label = (v: string) => variants.find((x) => x.id === v)?.label ?? v
+    const vs: SuiteData['vsBaseline'] = []
+    const comparisons: SuiteData['comparisons'] = []
+    for (const runtime of ['node', 'bun'] as Runtime[]) {
+      for (const [framework, libs] of Object.entries(results[runtime])) {
+        const frameworkLabel = FRAMEWORK_LABELS[runtime][framework] ?? framework
+        for (const [library, stores] of Object.entries(libs)) {
+          for (const [store, byVariant] of Object.entries(stores)) {
+            const base = byVariant[info.baseline]
+            if (!base) continue
+            for (const [variant, set] of Object.entries(byVariant)) {
+              if (variant === info.baseline) continue
+              const serial: Partial<Record<ScenarioKey, VsBaseline>> = {}
+              const concurrent: Record<string, Partial<Record<ScenarioKey, VsBaseline>>> = {}
+              for (const key of Object.keys(set) as ScenarioKey[]) {
+                const x = vsBaseline(set[key], base[key])
+                if (x) serial[key] = x
+                for (const level of Object.keys(set[key]?.concurrent ?? {})) {
+                  const c = vsBaseline(set[key]?.concurrent?.[level], base[key]?.concurrent?.[level])
+                  if (c) (concurrent[level] ??= {})[key] = c
+                }
+              }
+              if (Object.keys(serial).length === 0) continue
+              vs.push({ runtime, framework, frameworkLabel, library, store, storeLabel: suiteStoreLabel(store), variant, variantLabel: label(variant), serial, concurrent })
+            }
+          }
+        }
+        const mineLib = libs[HITLIMIT]
+        if (!mineLib) continue
+        for (const competitor of Object.keys(libs).filter((l) => !hitlimitLibrary(l)).sort()) {
+          for (const [store, byVariant] of Object.entries(mineLib)) {
+            for (const [variant, h] of Object.entries(byVariant)) {
+              const c = libs[competitor][store]?.[variant]
+              if (!c) continue
+              const serial: Comparison['serial'] = {}
+              const concurrent: Comparison['concurrent'] = {}
+              for (const key of Object.values(SCENARIO_MAP)) {
+                const p = pair(h[key], c[key], competitor)
+                if (p) serial[key] = p
+                for (const level of Object.keys(h[key]?.concurrent ?? {})) {
+                  const pc = pair(h[key]?.concurrent?.[level], c[key]?.concurrent?.[level], competitor)
+                  if (pc) (concurrent[level] ??= {})[key] = pc
+                }
+              }
+              if (Object.keys(serial).length === 0) continue
+              comparisons.push({
+                runtime, framework, frameworkLabel, store, storeLabel: suiteStoreLabel(store), competitor,
+                serial, concurrent, variant, variantLabel: label(variant),
+              })
+            }
+          }
+        }
+      }
+    }
+
+    out[id] = {
+      id,
+      label: info.label,
+      description: info.description,
+      baseline: info.baseline,
+      variants,
+      setup,
+      scenarioKeys: Object.values(SCENARIO_MAP).filter((k) => scenarioKeys.has(k)),
+      results,
+      vsBaseline: vs,
+      comparisons,
+      resultFiles: mine.length,
+    }
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -861,6 +1066,93 @@ function generateLlmsBenchmarks(data: OutputJson): string {
   ].join('\n')
 }
 
+/** The headline figure of a result set: multi10k at the top concurrency level when measured, else one at a time */
+function headline(set: ResultSet | undefined, top: number | undefined): { m: Measure; mode: string } | null {
+  const m = set?.multi10k
+  if (!m) return null
+  const c = top ? m.concurrent?.[String(top)] : undefined
+  return c ? { m: c, mode: `${top} in flight` } : { m, mode: '1 at a time' }
+}
+
+function describeVsBaseline(v: VsBaseline | undefined, baselineLabel: string): string {
+  if (!v) return ''
+  if (v.verdict === 'tie') return `within noise of ${baselineLabel.toLowerCase()}`
+  const pct = Math.round(Math.abs(v.ratio - 1) * 100)
+  return `${pct}% ${v.verdict === 'faster' ? 'faster' : 'slower'} than ${baselineLabel.toLowerCase()}`
+}
+
+/** hitlimit's algorithms side by side, 10,000 keys */
+function generateAlgorithms(data: OutputJson): string {
+  const suite = data.suites.algorithms
+  if (!suite) return '_Algorithms were not measured in this run._'
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const ids = suite.variants.map((v) => v.id)
+  const lines = [
+    `| Runtime | Entry point | Store | ${suite.variants.map((v) => v.label).join(' | ')} |`,
+    `|---------|-------------|-------|${suite.variants.map(() => '---').join('|')}|`,
+  ]
+  for (const runtime of ['node', 'bun'] as Runtime[]) {
+    for (const [framework, libs] of Object.entries(suite.results[runtime])) {
+      for (const [store, byVariant] of Object.entries(libs[HITLIMIT] ?? {})) {
+        const cells = ids.map((id) => {
+          const h = headline(byVariant[id], top)
+          return h ? formatOpsMeasured(h.m) : ''
+        })
+        const mode = headline(byVariant[ids[0]], top)?.mode
+        lines.push(`| ${runtime === 'node' ? 'Node.js' : 'Bun'} | ${FRAMEWORK_LABELS[runtime][framework] ?? framework} | ${suiteStoreLabel(store)}${mode && mode !== '1 at a time' ? ` (${mode})` : ''} | ${cells.join(' | ')} |`)
+      }
+    }
+  }
+  lines.push('')
+  lines.push(`hitlimit only, 10,000 unique IPs, ops/sec. The other libraries benchmarked here implement a fixed window only; for sliding window and token bucket against another library, see the Upstash comparison. Figures marked ~ had a run-to-run spread of ${NOISY_SPREAD_PCT}% or more.`)
+  return lines.join('\n')
+}
+
+/** What each 2.0 option costs against the default configuration */
+function generateFeatures(data: OutputJson): string {
+  const suite = data.suites.features
+  if (!suite) return '_The 2.0 options were not measured in this run._'
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const baseLabel = suite.variants.find((v) => v.id === suite.baseline)?.label ?? suite.baseline
+  const lines = ['| Runtime | Entry point | Store | Option | ops/sec | Against the default |', '|---------|-------------|-------|--------|---------|---------------------|']
+  for (const runtime of ['node', 'bun'] as Runtime[]) {
+    for (const [framework, libs] of Object.entries(suite.results[runtime])) {
+      for (const [store, byVariant] of Object.entries(libs[HITLIMIT] ?? {})) {
+        for (const v of suite.variants) {
+          const h = headline(byVariant[v.id], top)
+          if (!h) continue
+          const row = suite.vsBaseline.find((x) => x.runtime === runtime && x.framework === framework && x.store === store && x.library === HITLIMIT && x.variant === v.id)
+          const cmp = h.mode === '1 at a time' ? row?.serial.multi10k : row?.concurrent[String(top)]?.multi10k
+          lines.push(`| ${runtime === 'node' ? 'Node.js' : 'Bun'} | ${FRAMEWORK_LABELS[runtime][framework] ?? framework} | ${suiteStoreLabel(store)}${h.mode !== '1 at a time' ? ` (${h.mode})` : ''} | ${v.label} | ${formatOpsMeasured(h.m)} | ${v.id === suite.baseline ? 'baseline' : describeVsBaseline(cmp, baseLabel)} |`)
+        }
+      }
+    }
+  }
+  lines.push('')
+  lines.push('hitlimit only, 10,000 unique IPs, every request allowed. Shows what an option costs, not a comparison with another library.')
+  return lines.join('\n')
+}
+
+/** Suite head-to-heads (Upstash, Redis Cluster), one row per runtime, variant and mode */
+function generateSuiteComparisons(data: OutputJson, id: 'upstash' | 'cluster'): string {
+  const suite = data.suites[id]
+  if (!suite || suite.comparisons.length === 0) return `_${SUITE_INFO[id].label} was not measured in this run._`
+  const top = data.concurrencyLevels[data.concurrencyLevels.length - 1]
+  const lines = ['| Runtime | Algorithm | Mode | hitlimit | Competitor | Result |', '|---------|-----------|------|----------|------------|--------|']
+  for (const c of suite.comparisons) {
+    const modes: [string, Pairing | undefined][] = [['1 at a time', c.serial.multi10k], [`${top} in flight`, top ? c.concurrent[String(top)]?.multi10k : undefined]]
+    for (const [mode, p] of modes) {
+      if (!p) continue
+      lines.push(`| ${c.runtime === 'node' ? 'Node.js' : 'Bun'} | ${c.variantLabel} | ${mode} | ${formatOpsMeasured(p.hitlimit)} | ${c.competitor}: ${formatOpsMeasured(p.competitor)} | ${describePairing(p)} |`)
+    }
+  }
+  lines.push('')
+  lines.push(id === 'upstash'
+    ? 'Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit sends one request per call.'
+    : 'Store level, 10,000 unique IPs, ops/sec, 3-master Redis Cluster on the same machine, both through an ioredis Cluster client.')
+  return lines.join('\n')
+}
+
 type GeneratorMap = Record<string, (data: OutputJson) => string>
 
 const GENERATORS: GeneratorMap = {
@@ -876,6 +1168,11 @@ const GENERATORS: GeneratorMap = {
   EXAMPLES: generateExamples,
   LLMS_FACTS: generateLlmsFacts,
   LLMS_BENCHMARKS: generateLlmsBenchmarks,
+  // 2.0 suites; a file without these markers is left alone
+  ALGORITHMS: generateAlgorithms,
+  FEATURES: generateFeatures,
+  UPSTASH: (d) => generateSuiteComparisons(d, 'upstash'),
+  CLUSTER: (d) => generateSuiteComparisons(d, 'cluster'),
 }
 
 function updateReadme(filePath: string, data: OutputJson): void {
@@ -918,7 +1215,9 @@ function main(): void {
 
   const dirs = versionDirs()
   if (dirs.length === 0) throw new Error(`No version directories found in ${RESULTS_DIR}`)
-  const latest = dirs[dirs.length - 1]
+  // BENCH_VERSION=2.0.0 picks results/v2.0.0/; otherwise the newest version folder
+  const latest = process.env.BENCH_VERSION?.trim() ? `v${resultsVersion()}` : dirs[dirs.length - 1]
+  if (!dirs.includes(latest)) throw new Error(`No results folder ${latest} in ${RESULTS_DIR}`)
   const results = loadResults(latest)
   console.log(`Loaded ${results.length} result files from ${latest}\n`)
   if (results.length === 0) throw new Error(`No usable result files in ${latest}`)
@@ -935,16 +1234,30 @@ function main(): void {
   console.log('Measuring built packages...')
   const output = buildOutputJson(results, latest, previous)
 
-  fs.mkdirSync(path.dirname(OUTPUT_JSON), { recursive: true })
-  fs.writeFileSync(OUTPUT_JSON, JSON.stringify(output, null, 2) + '\n', 'utf-8')
-  console.log(`\nWrote ${path.relative(ROOT, OUTPUT_JSON)}`)
+  // --out=<file>: write the JSON there instead and leave the docs and READMEs untouched (a preview)
+  const outArg = process.argv.find((a) => a.startsWith('--out='))
+  const outFile = outArg ? path.resolve(outArg.slice('--out='.length)) : OUTPUT_JSON
+  fs.mkdirSync(path.dirname(outFile), { recursive: true })
+  fs.writeFileSync(outFile, JSON.stringify(output, null, 2) + '\n', 'utf-8')
+  console.log(`\nWrote ${path.relative(ROOT, outFile)}`)
   for (const s of output.stores) {
     console.log(`  ${s.label.padEnd(12)} node: ${s.status.node.padEnd(13)} bun: ${s.status.bun}${s.statusNote ? `  (${s.statusNote})` : ''}`)
   }
   console.log(`  ${output.comparisons.length} head-to-head comparisons`)
+  for (const suite of Object.values(output.suites)) {
+    console.log(`  suite ${suite!.id}: ${suite!.resultFiles} files, ${suite!.variants.length} variants, ${suite!.comparisons.length} comparisons`)
+  }
   for (const runtime of ['node', 'bun'] as Runtime[]) {
     const b = output.bundleSize[runtime]
     if (b) console.log(`  ${b.package}@${b.version}: dist/index.js ${formatBytes(b.indexJs.bytes)} (${formatBytes(b.indexJs.gzipBytes)} gzip), dist .js total ${formatBytes(b.distJs.bytes)} in ${b.distJs.files} files`)
+  }
+
+  if (outArg) {
+    console.log('\n--out given: READMEs left untouched. README blocks this data would write:')
+    for (const [marker, generator] of Object.entries(GENERATORS)) {
+      if (['ALGORITHMS', 'FEATURES', 'UPSTASH', 'CLUSTER'].includes(marker)) console.log(`\n<!-- BENCH:${marker} -->\n${generator(output)}`)
+    }
+    return
   }
 
   console.log('\nUpdating READMEs...')

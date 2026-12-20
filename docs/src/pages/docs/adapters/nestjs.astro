@@ -186,13 +186,31 @@ export class LoginController {
   </div>
 
   <ul>
-    <li><code>get(keyOrReq, route?)</code> reads the module-level counter, or with <code>route</code> (<code>'ControllerName.handlerName'</code>) a decorated handler's own counter. <code>reset(keyOrReq, route?)</code> clears the module counter and every route counter, or only <code>route</code>'s.</li>
+    <li><code>get(keyOrReq, route?)</code> reads the module-level counter, or with <code>route</code> (<code>'ControllerName.handlerName'</code>) a decorated handler's own counter.</li>
+    <li><code>reset(keyOrReq)</code> clears the key on the module-level counter and on the counter of every <code>@HitLimit</code> route. <code>reset(keyOrReq, 'ControllerName.handlerName')</code> clears only that route's counter; <code>reset(keyOrReq, '')</code> only the module-level counter. Routes with <code>shared: true</code> count on the module-level counter.</li>
     <li>A request goes through <code>key</code>, <code>tier</code> and <code>group</code> like the guard; a string is what your <code>key</code> returns.</li>
-    <li>A route's counter becomes reachable once that route has handled a request in this process (the guard builds it then).</li>
+    <li>Every route's counter is reachable as soon as the app has started: the limiters of all <code>@HitLimit</code> handlers are built when the module initialises, so after a restart on a shared store (Redis, ...) <code>get</code> and <code>reset</code> work before the route has handled a request. Route options that cannot work (for example a module <code>cost: 5</code> with a route <code>limit: 2</code>) throw a <code>ConfigError</code> from <code>app.init()</code> / <code>app.listen()</code>.</li>
+    <li>Every guard built from one <code>HitLimitModule</code> registration (<code>APP_GUARD</code>, <code>@UseGuards</code> in several modules) counts on the same counters, and the service reads those.</li>
     <li>The guard itself has the same <code>get</code> and <code>reset</code> methods.</li>
   </ul>
 
   <p>With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, the guard refunds a request by the response status once it has finished (Express or Fastify platform). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <h2 id="fastify">Fastify Platform</h2>
+
+  <p>The guard works the same with <code>@nestjs/platform-fastify</code>: on a <code>FastifyReply</code> it writes the headers with <code>reply.header()</code> and the 429 with <code>reply.code(429).send()</code>, and <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> and <code>queue</code> watch the underlying Node response (<code>reply.raw</code>). No option is needed:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">main.ts</span></div>
+    <pre><code>{`import { NestFactory } from '@nestjs/core'
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import { AppModule } from './app.module'
+
+const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter())
+await app.listen(3000)`}</code></pre>
+  </div>
+
+  <p>Only errors from the <code>key</code> function, the store and the <code>response</code> formatter go to <code>onStoreError</code>. An error while writing the response (a response object the guard cannot write to) is not a store error: it fails the request through Nest's exception handling instead of letting it through.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

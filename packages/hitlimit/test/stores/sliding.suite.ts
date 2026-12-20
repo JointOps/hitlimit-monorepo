@@ -132,6 +132,32 @@ export function describeSliding(t: TestApi, c: SlidingCase): void {
       expect((await slide(key, LONG, 20, 0)).current).toBe(20)
     }, 15_000)
 
+    // Many concurrent requests on a window of a few ms, so plenty of them straddle a
+    // boundary: a request must never move the stored window backwards (and so wipe the
+    // counts of a window another request already rolled over to). Every response that
+    // reports window w was counted in w, so the counts reported for w are exactly 1..n.
+    it('concurrent requests across window boundaries lose no counts', async () => {
+      if (!life.ready()) return
+      const key = freshKey()
+      const windowMs = 20
+      const seen = new Map<number, number[]>()
+      for (let round = 0; round < 30; round++) {
+        const results = await Promise.all(Array.from({ length: 32 }, () => life.store().hitSliding!(key, windowMs, 1_000_000, 1)))
+        for (const r of results) {
+          expect(r.allowed).toBe(true)
+          const counts = seen.get(r.window) ?? []
+          counts.push(r.current)
+          seen.set(r.window, counts)
+        }
+      }
+      const lost: string[] = []
+      for (const [w, counts] of seen) {
+        counts.sort((a, b) => a - b)
+        if (counts.some((c, i) => c !== i + 1)) lost.push(`window ${w}: ${counts.length} requests, counts ${counts.join(',')}`)
+      }
+      expect(lost).toEqual([])
+    }, 30_000)
+
     it('a refund gives back to the current window, never below 0', async () => {
       if (!life.ready()) return
       const key = freshKey()

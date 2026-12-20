@@ -245,7 +245,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>
 
-  <p>Registering the plugin decorates the instance with <code>hitlimit</code>: <code>fastify.hitlimit.get(keyOrRequest)</code> and <code>fastify.hitlimit.reset(keyOrRequest)</code>. In a route, use <code>request.server.hitlimit</code> (or <code>this.hitlimit</code> in a <code>function</code> handler). With several hitlimit plugins in one encapsulation scope, the decorator belongs to the first one registered there; register each limiter in its own scope to reach each. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+  <p>Registering the plugin decorates the instance with <code>hitlimit</code>: <code>fastify.hitlimit.get(keyOrRequest)</code> and <code>fastify.hitlimit.reset(keyOrRequest)</code>. In a route, use <code>request.server.hitlimit</code> (or <code>this.hitlimit</code> in a <code>function</code> handler). A limiter registered in a child scope decorates that scope with its own <code>hitlimit</code>, so inside the scope (and in the variable you keep for it) <code>hitlimit</code> is that limiter, while the parent's <code>hitlimit</code> stays the parent's. A second limiter in the same scope does not replace the first one's <code>hitlimit</code>; give it a <code>name</code> to reach it. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
 
   <div class="code-block">
     <pre><code>{`await app.register(async (scope) => {
@@ -261,6 +261,22 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
   </div>
 
   <p>With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> the plugin adds an <code>onResponse</code> hook that refunds the request by <code>reply.statusCode</code>; without them no hook is added. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <h3 id="named-limiters">Several limiters: <code>name</code></h3>
+
+  <p>Pass <code>name</code> to reach a limiter from anywhere in the app as <code>fastify.hitlimits[name]</code>. All named limiters of an app share one <code>hitlimits</code> object, set on the scope of the first named registration and inherited by its child scopes; register a limiter in the root scope (the usual setup) and <code>app.hitlimits</code> sees every name. A name used twice in one app throws a <code>ConfigError</code>.</p>
+
+  <div class="code-block">
+    <pre><code>{`await app.register(hitlimit, { name: 'global', limit: 100, window: '1m' })
+
+await app.register(async (scope) => {
+  await scope.register(hitlimit, { name: 'login', limit: 5, window: '15m' })
+  scope.post('/login', loginHandler)
+})
+
+await app.hitlimits.login.reset('203.0.113.7')   // the login limiter
+await app.hitlimit.get('203.0.113.7')            // the root limiter (also app.hitlimits.global)`}</code></pre>
+  </div>
 
   <h2 id="next-steps">Next Steps</h2>
 

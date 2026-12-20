@@ -43,15 +43,28 @@ class MongoStore implements HitLimitStore {
       this.ready = true
     } else {
       this.ready = false
-      this.indexesReady = this.createIndexes().then(() => { this.ready = true })
-      // A store created and closed before its indexes finish must not raise an unhandled
-      // rejection; operations that await indexesReady still see the failure.
-      this.indexesReady.catch(() => {})
+      void this.indexes()
     }
   }
 
   private col(name: string) {
     return this.db.collection(`${this.prefix}_${name}`)
+  }
+
+  // The schema is set up in the background from the constructor. A failed attempt (say the
+  // database is unreachable at start-up) is never an unhandled rejection: it rejects the
+  // calls waiting for it, so onStoreError or a fallback store handles them, and the next
+  // call tries again. One attempt at a time.
+  private indexes(): Promise<void> {
+    if (this.indexesReady === null) {
+      const attempt = this.createIndexes().then(() => { this.ready = true }, (err: unknown) => {
+        this.indexesReady = null
+        throw err
+      })
+      attempt.catch(() => {})
+      this.indexesReady = attempt
+    }
+    return this.indexesReady
   }
 
   private async createIndexes(): Promise<void> {
@@ -115,7 +128,7 @@ class MongoStore implements HitLimitStore {
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     if (cost === undefined || cost === 1) return this.atomicIncrement(this.col('hits'), key, windowMs)
     if (cost > 0) return this.atomicIncrement(this.col('hits'), key, windowMs, cost)
 
@@ -134,7 +147,7 @@ class MongoStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const doc = await this.col('hits').findOne(
       { key, resetAt: { $gt: Date.now() } },
       { projection: { _id: 0, count: 1, resetAt: 1 } }
@@ -149,7 +162,7 @@ class MongoStore implements HitLimitStore {
    * and the TTL index removes one once it would be full again (expireAt).
    */
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const now = { $toDouble: '$$NOW' }
     const refilled = { $min: [capacity, { $add: ['$tokens', { $multiply: [{ $max: [0, { $subtract: [now, '$updatedAt'] }] }, refillPerMs] }] }] }
 
@@ -199,7 +212,7 @@ class MongoStore implements HitLimitStore {
    * once both windows are over.
    */
   async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const projection = { _id: 0, win: 1, ms: 1, curr: 1, prev: 1, ts: 1, allowed: 1 }
 
     if (cost === 0) {
@@ -221,7 +234,7 @@ class MongoStore implements HitLimitStore {
         [
           {
             $set: {
-              ts: now,
+              ts: { $max: [now, '$ts'] },
               curr: { $cond: [{ $eq: ['$win', target] }, { $max: [0, { $add: ['$curr', cost] }] }, '$curr'] },
               prev: { $cond: [{ $eq: [{ $subtract: ['$win', 1] }, target] }, { $max: [0, { $add: ['$prev', cost] }] }, '$prev'] }
             }
@@ -235,7 +248,11 @@ class MongoStore implements HitLimitStore {
     const now = { $toLong: '$$NOW' }
     const w = { $floor: { $divide: ['$ts', windowMs] } }
     const update = [
-      { $set: { ts: now } },
+      // $$NOW is taken when the command starts, so a request can be applied after another
+      // one, whose clock was later, has rolled the document over. The stored time never
+      // moves backwards: the window is never moved back (which would wipe the newer
+      // window's counts), and a late request is counted in the window already stored.
+      { $set: { ts: { $cond: [{ $eq: ['$ms', windowMs] }, { $max: [now, '$ts'] }, now] } } },
       { $set: { _w: w } },
       {
         $set: {
@@ -282,13 +299,13 @@ class MongoStore implements HitLimitStore {
   }
 
   async banExpiresAt(key: string): Promise<number | null> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const ban = await this.col('bans').findOne({ key, expiresAt: { $gt: Date.now() } }, { projection: { _id: 0, expiresAt: 1 } })
     return ban === null ? null : Number(ban.expiresAt)
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const now = Date.now()
     const banExpiresAt = now + banDurationMs
 
@@ -337,13 +354,13 @@ class MongoStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const ban = await this.col('bans').findOne({ key, expiresAt: { $gt: Date.now() } })
     return ban !== null
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const expiresAt = Date.now() + durationMs
     await this.col('bans').updateOne(
       { key },
@@ -353,13 +370,13 @@ class MongoStore implements HitLimitStore {
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     const result = await this.atomicIncrement(this.col('violations'), key, windowMs)
     return result.count
   }
 
   async reset(key: string): Promise<void> {
-    if (!this.ready) await this.indexesReady
+    if (!this.ready) await this.indexes()
     await Promise.all([
       this.col('hits').deleteOne({ key }),
       this.col('bans').deleteOne({ key }),

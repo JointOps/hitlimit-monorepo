@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { postgresStore } from '../../src/stores/postgres.js'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
@@ -377,5 +377,59 @@ describe('PostgresStore concurrent', () => {
     // Exactly 9 should be over limit (counts 2-10)
     const overLimit = results.filter(r => r.count > 1)
     expect(overLimit.length).toBe(9)
+  })
+})
+
+describe('PostgresStore hitSliding at a window boundary', () => {
+  let pool: any
+  let available = false
+  const prefix = `hl_swlock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+
+  beforeAll(async () => {
+    try {
+      const pg = await import('pg')
+      pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 4 })
+      await pool.query('SELECT 1')
+      available = true
+    } catch {
+      available = false
+    }
+  }, 5000)
+
+  afterAll(async () => {
+    if (available) {
+      for (const table of ['hits', 'bans', 'violations', 'buckets', 'sliding']) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${table}`)
+    }
+    await pool?.end()
+  })
+
+  // A request reads the clock, then waits for the row lock; meanwhile a request whose
+  // clock was already in the next window rolls the row over. The late request must be
+  // counted in the row's (newer) window, not move it back and wipe its counts.
+  it('a request that waited for the row lock does not move the window back', async () => {
+    if (!available) return
+    const store = postgresStore({ pool, tablePrefix: prefix, cleanupInterval: 3_600_000 })
+    try {
+      const W = 600_000
+      const key = 'sliding-lock'
+      const seed = await store.hitSliding!(key, W, 1000, 50)
+      const c = await pool.connect()
+      let late: Promise<any>
+      try {
+        await c.query('BEGIN')
+        await c.query(`SELECT 1 FROM ${prefix}_sliding WHERE key = $1 FOR UPDATE`, [key])
+        late = store.hitSliding!(key, W, 1000, 1)
+        await new Promise(resolve => setTimeout(resolve, 300))
+        await c.query(`UPDATE ${prefix}_sliding SET win = win + 1, prev = curr, curr = 60, ts = (win + 1) * ms + 5 WHERE key = $1`, [key])
+        await c.query('COMMIT')
+      } finally {
+        c.release()
+      }
+      expect(await late).toMatchObject({ allowed: true, current: 61, previous: 50, window: seed.window + 1 })
+      const row = (await pool.query(`SELECT win, curr, prev FROM ${prefix}_sliding WHERE key = $1`, [key])).rows[0]
+      expect([Number(row.win), Number(row.curr), Number(row.prev)]).toEqual([seed.window + 1, 61, 50])
+    } finally {
+      store.shutdown?.()
+    }
   })
 })

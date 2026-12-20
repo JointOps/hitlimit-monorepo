@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execSync } from 'node:child_process'
 import * as p from '@clack/prompts'
 import pc from 'picocolors'
+import { resultsVersion } from './lib/version.js'
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -29,18 +30,24 @@ const RESULTS_DIR = path.resolve(BENCH_DIR, 'results')
 const COMPOSE_FILE = path.resolve(REPO_ROOT, 'docker-compose.yml')
 const COMPOSE = `docker compose -f "${COMPOSE_FILE}"`
 
-const VERSION = (() => {
-  try { return fs.readFileSync(path.resolve(REPO_ROOT, 'VERSION'), 'utf-8').trim() }
-  catch { return 'dev' }
-})()
+// BENCH_VERSION=2.0.0 files the run under results/v2.0.0/ before the VERSION file is bumped
+const VERSION = resultsVersion()
 const VERSION_DIR = path.resolve(RESULTS_DIR, `v${VERSION}`)
 
-const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql'] as const
-const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql'] as const
+const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash'] as const
+const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash'] as const
 const LOCAL_STORES = ['memory', 'sqlite'] as const
 const NODE_FRAMEWORKS = ['store', 'express', 'fastify', 'hono', 'nestjs'] as const
 const BUN_FRAMEWORKS = ['store', 'bun-serve', 'elysia', 'hono'] as const
+// Suites: <runtime>/<suite>/<framework>/<library>/<store>.ts, one library measured in
+// several variants (algorithms, 2.0 options). They run after the core files of the same store.
+const SUITES = ['algorithms', 'features', 'cluster', 'upstash'] as const
 
+// docker compose profiles each store needs (the Upstash REST front stores into the redis service)
+const STORE_PROFILES: Record<string, string[]> = {
+  'redis-cluster': ['cluster'],
+  upstash: ['redis', 'upstash'],
+}
 type Store = (typeof ALL_STORES)[number]
 type Runtime = 'node' | 'bun'
 
@@ -75,7 +82,8 @@ function startStore(store: string): void {
   const s = p.spinner()
   s.start(`Starting ${store}...`)
   try {
-    exec(`${COMPOSE} --profile ${store} up -d --wait --wait-timeout ${timeout}`, { silent: true })
+    const profiles = (STORE_PROFILES[store] ?? [store]).map((p) => `--profile ${p}`).join(' ')
+    exec(`${COMPOSE} ${profiles} up -d --wait --wait-timeout ${timeout}`, { silent: true })
     s.stop(pc.green(`${store} ready`))
   } catch {
     s.stop(pc.red(`Failed to start ${store}`))
@@ -88,18 +96,22 @@ function stopStore(store: string): void {
   if (!needsDocker(store)) return
   const s = p.spinner()
   s.start(`Stopping ${store}...`)
-  execSafe(`${COMPOSE} --profile ${store} down`)
+  execSafe(`${COMPOSE} ${(STORE_PROFILES[store] ?? [store]).map((p) => `--profile ${p}`).join(' ')} down`)
   s.stop(pc.dim(`${store} stopped`))
 }
 
 function stopAll(): void {
-  execSafe(`${COMPOSE} --profile all down --remove-orphans`)
+  execSafe(`${COMPOSE} --profile all --profile cluster down --remove-orphans`)
 }
 
 function cleanStore(store: string): void {
   switch (store) {
     case 'redis':
+    case 'upstash':
       execSafe('docker exec hitlimit-redis redis-cli FLUSHDB'); break
+    case 'redis-cluster':
+      for (const port of [7000, 7001, 7002]) execSafe(`docker exec hitlimit-redis-cluster redis-cli -p ${port} FLUSHALL`)
+      break
     case 'postgres':
       execSafe("docker exec hitlimit-postgres psql -U hitlimit -d hitlimit_test -c 'DROP SCHEMA public CASCADE; CREATE SCHEMA public;'"); break
     case 'valkey':
@@ -208,6 +220,37 @@ function runStoreBenchmarks(store: string, flags: CliFlags): number {
     }
   }
 
+  count += runSuiteBenchmarks(store, flags)
+  return count
+}
+
+// Suite files for one store: hitlimit first, then any competitor, both runtimes
+function runSuiteBenchmarks(store: string, flags: CliFlags): number {
+  let count = 0
+  for (const runtime of ['node', 'bun'] as Runtime[]) {
+    for (const suite of SUITES) {
+      const suiteDir = path.resolve(BENCH_DIR, runtime, suite)
+      if (!fs.existsSync(suiteDir)) continue
+      for (const fw of fs.readdirSync(suiteDir).sort()) {
+        const libs = fs.existsSync(path.resolve(suiteDir, fw)) && fs.statSync(path.resolve(suiteDir, fw)).isDirectory()
+          ? fs.readdirSync(path.resolve(suiteDir, fw)).sort((a, b) => (a === 'hitlimit' ? -1 : b === 'hitlimit' ? 1 : a.localeCompare(b)))
+          : []
+        for (const lib of libs) {
+          if (lib !== 'hitlimit' && flags.noCompetitors) continue
+          const file = `${runtime}/${suite}/${fw}/${lib}/${store}.ts`
+          if (!fs.existsSync(path.resolve(BENCH_DIR, file))) continue
+          const resultName = `${runtime}-${suite}-${fw}-${lib}-${store}`
+          if (flags.skipExisting && resultExists(resultName)) {
+            p.log.info(pc.dim(`Skip (exists): ${resultName}`))
+            continue
+          }
+          if (needsDocker(store)) cleanStore(store)
+          runBench(runtime, file)
+          count++
+        }
+      }
+    }
+  }
   return count
 }
 
@@ -216,12 +259,14 @@ function runStoreBenchmarks(store: string, flags: CliFlags): number {
 function buildPackages(): void {
   const s = p.spinner()
   s.start('Building packages...')
+  // build:node = types + hitlimit; build:bun = hitlimit-bun (not in the pnpm workspace,
+  // so the root `pnpm build` does not rebuild it and the Bun files would measure an old dist)
   try {
-    exec('pnpm build --silent', { silent: true })
+    exec('pnpm build:node --silent && pnpm build:bun', { silent: true })
     s.stop(pc.green('Packages built'))
   } catch {
     s.stop(pc.yellow('Retrying build (verbose)...'))
-    exec('pnpm build')
+    exec('pnpm build:node && pnpm build:bun')
   }
 }
 
@@ -658,6 +703,9 @@ ${pc.bold('  Commands:')}
 ${pc.bold('  Options:')}
     --skip-existing      Skip benchmarks that already have results
     --no-competitors     Skip competitor library benchmarks
+
+${pc.bold('  Environment:')}
+    BENCH_VERSION=2.0.0  File results under results/v2.0.0/ (default: the VERSION file)
 
 ${pc.bold('  Examples:')}
     ${pc.dim('npx tsx benchmarks/cli.ts')}                          Interactive menu

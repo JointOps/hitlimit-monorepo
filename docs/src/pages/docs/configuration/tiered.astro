@@ -32,10 +32,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><th>Field</th><th>Type</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>limit</code></td><td>number</td><td>Maximum requests per window for this tier (required)</td></tr>
+      <tr><td><code>limit</code></td><td>number</td><td>Maximum requests per window for this tier (required): a whole number, or <code>Infinity</code> for no limit (those requests skip the store). <code>0</code> blocks every request of the tier; with <code>algorithm: 'token-bucket'</code> the limit is the tier's bucket size, so at least 1.</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>Time window override for this tier. Falls back to the top-level <code>window</code> if omitted.</td></tr>
     </tbody>
   </table>
+
+  <p>Every tier is checked when the limiter is created: a <code>limit</code> or <code>window</code> that cannot work throws a <code>ConfigError</code> naming the tier (for example <code>tiers.pro.window: '1 hour' is not a window</code>).</p>
 
   <h2 id="different-windows">Different Windows per Tier</h2>
 

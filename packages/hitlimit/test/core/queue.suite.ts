@@ -114,16 +114,18 @@ export function describeQueue(t: QueueTestApi): void {
       expect(t.timerCount()).toBe(baseTimers)
     })
 
-    it('token bucket: waits the exact time a token takes, not a whole second', async () => {
+    it('token bucket: waits the time a token takes, not a whole second', async () => {
       const config = make({ limit: 10, window: '1s', algorithm: 'token-bucket', queue: true })
       await burst(config, 10)
       const next = start(config)
       await t.advance(99)
       expect(next.done).toBe(false)
-      await t.advance(1)
+      // The token is due at 100 ms exactly; a wait that lands on a whole ms comes back one ms
+      // later, because float rounding may leave the bucket a hair short at that ms
+      await t.advance(2)
       expect(next.done).toBe(true)
       expect(next.result!.allowed).toBe(true)
-      expect(next.at).toBe(100)
+      expect(next.at).toBe(101)
     })
 
     it('sliding window: waits until the estimate drops below the limit', async () => {
@@ -250,6 +252,72 @@ export function describeQueue(t: QueueTestApi): void {
     })
   })
 
+  describe('decided up front from the place in the line', () => {
+    it('fixed window: a request two windows back is rejected at once when maxWait is one window', async () => {
+      const config = make({ limit: 2, window: '1s', queue: { maxWait: 1500 } })
+      await burst(config, 2)
+      // Two fit in the next window (at 1000 ms); the third would need the window after (2000 ms)
+      const waiters = [start(config), start(config)]
+      await t.advance(0)
+      const third = start(config)
+      await t.advance(0)
+      expect(third.done).toBe(true)
+      expect(third.result!.allowed).toBe(false)
+      expect(waiting(config, 'k')).toBe(2)
+      await t.advance(1000)
+      expect(waiters.every(w => w.result!.allowed)).toBe(true)
+    })
+
+    it('token bucket: the wait grows with the tokens the waiters ahead need', async () => {
+      // 10 tokens per second: one every 100 ms
+      const config = make({ limit: 10, window: '1s', algorithm: 'token-bucket', queue: { maxWait: 250 } })
+      await burst(config, 10)
+      const a = start(config) // ~100 ms
+      const b = start(config) // ~200 ms
+      await t.advance(0)
+      expect(waiting(config, 'k')).toBe(2)
+      const c = start(config) // ~300 ms: past maxWait
+      await t.advance(0)
+      expect(c.done).toBe(true)
+      expect(c.result!.allowed).toBe(false)
+      expect(waiting(config, 'k')).toBe(2)
+      await t.advance(250)
+      expect(a.result!.allowed).toBe(true)
+      expect(b.result!.allowed).toBe(true)
+    })
+
+    it('a cost function above the limit is rejected at once, never queued and never counted', async () => {
+      for (const value of [11, 1e9, Infinity]) {
+        const config = make({ limit: 10, window: '1s', cost: () => value, queue: { maxWait: '5s' } })
+        const entry = start(config)
+        await t.advance(0)
+        expect(entry.done).toBe(true)
+        expect(entry.result!.allowed).toBe(false)
+        expect(waiting(config)).toBe(0)
+        expect(t.timerCount()).toBe(baseTimers)
+        expect(count()).toBe(0)
+      }
+    })
+  })
+
+  describe('bans while waiting', () => {
+    it('a client banned while its request waits is rejected with the ban, not let through', async () => {
+      const config = make({ limit: 1, window: '1s', ban: { threshold: 1, duration: '1m' }, queue: { maxWait: '3s', maxQueue: 1 } })
+      expect((await checkLimit(config, {})).allowed).toBe(true)
+      const queued = start(config)
+      await t.advance(10)
+      expect(waiting(config, 'k')).toBe(1)
+      // The line is full: rejected, a violation, which bans the client
+      const third = await checkLimit(config, {})
+      expect(third.info.banned).toBe(true)
+      await t.advance(3000)
+      expect(queued.result!.allowed).toBe(false)
+      expect(queued.result!.info.banned).toBe(true)
+      expect(Number(queued.result!.headers['Retry-After'])).toBeGreaterThan(50)
+      expect(waiting(config)).toBe(0)
+    })
+  })
+
   describe('clients that leave', () => {
     it('an aborted waiter leaves the line, frees its place and leaves no timer or listener', async () => {
       const config = make({ limit: 1, window: '1s', queue: true })
@@ -279,6 +347,37 @@ export function describeQueue(t: QueueTestApi): void {
       expect(count()).toBe(1)
       expect(waiting(config)).toBe(0)
       expect(t.timerCount()).toBe(baseTimers)
+    })
+
+    it('a client that leaves while its check is counting is not counted', async () => {
+      const base = memoryStore()
+      let gate: (() => void) | null = null
+      // A store whose hit waits for the test, so the abort lands mid-check
+      const slow: HitLimitStore = {
+        supportsCost: true,
+        hit: (key, windowMs, limit, cost) => {
+          const value = { ...(base.hit(key, windowMs, limit, cost) as StoreResult) }
+          if (gate === null) return value
+          return new Promise<StoreResult>(resolve => { gate = () => resolve(value) })
+        },
+        peek: (key) => base.peek!(key),
+        reset: (key) => base.reset(key)
+      }
+      const config = resolveConfig<Req>({ key: () => 'k', limit: 1, window: '1s', queue: true }, slow, () => 'k')
+      await checkLimit(config, {})
+      const controller = new AbortController()
+      const gone = start(config, { signal: controller.signal })
+      await t.advance(10)
+      gate = () => {}
+      await t.advance(990) // the recheck starts and waits in the store
+      expect(gone.done).toBe(false)
+      controller.abort()
+      gate!()
+      await t.advance(0)
+      expect(gone.done).toBe(true)
+      expect(gone.result!.allowed).toBe(false)
+      expect(wasDropped(gone.result!)).toBe(true)
+      expect((base.peek!('k') as StoreResult | null)?.count ?? 0).toBe(0)
     })
 
     it('an already aborted request does not wait', async () => {

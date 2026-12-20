@@ -1,6 +1,7 @@
 import type { HitLimitLogger, HitLimitResult, ResolvedConfig } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { counterFor, receiptOf, ruleKey, usesDefaultCounting, type Receipt } from './strategy.js'
+import type { FallbackStore } from './fallback.js'
 
 // skipSuccessfulRequests / skipFailedRequests.
 //
@@ -39,9 +40,23 @@ function warn(logger: HitLimitLogger | undefined, message: string, meta: Record<
  * - token bucket: the tokens go back into the bucket (never above its size);
  * - `limits`: every rule.
  *
+ * With `fallback`, the refund goes to the store that counted the request, even if the
+ * limiter has switched stores since; it is dropped when that store is the failing one, or
+ * when the switch happened while the request was being counted (which store counted it is
+ * then unknown). A dropped refund leaves the request counted.
+ *
  * Never rejects: a failing store is logged with `logger.warn('hitlimit: refund failed', ...)`.
  */
 export function refund(config: ResolvedConfig<any>, receipt: Receipt): Promise<void> {
+  const via = receipt.via
+  if (via !== undefined && config.fallback) {
+    // Every store call below is made synchronously, so all of them reach the pinned store
+    return (config.fallback as FallbackStore).pinned(via[0], via[1], () => giveBack(config, receipt)) ?? Promise.resolve()
+  }
+  return giveBack(config, receipt)
+}
+
+function giveBack(config: ResolvedConfig<any>, receipt: Receipt): Promise<void> {
   const logger = config.logger
   const report = (error: unknown) => warn(logger, 'hitlimit: refund failed', { key: receipt.key, error })
   try {

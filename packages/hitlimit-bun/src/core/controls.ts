@@ -17,12 +17,13 @@ export interface LimiterControls<TRequest> {
   /**
    * The client's current state, without counting anything: `limit`, `remaining`, `resetIn`,
    * `resetAt`, the `key` as stored, and `banned: true` when the key is banned. `null` when
-   * nothing is stored for the key (never seen, expired or reset; with the token bucket: a full bucket).
+   * nothing is counted for the key (never seen, expired, reset or every request refunded; with
+   * the token bucket: a full bucket), for every algorithm and store.
    *
    * Pass the request to apply `tiers` (a string is reported against the top-level `limit`
    * and `window`). With `limits`, the numbers describe the rule with the least left and
    * `policy` names it. Throws a `ConfigError` when the store has no `peek` (every built-in
-   * store has it), except with the token bucket.
+   * store has it), except with the token bucket and a store's own `hitSliding`.
    */
   get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>
   /**
@@ -73,16 +74,19 @@ export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyP
     const tier = tierName !== undefined && config.tiers ? config.tiers[tierName] : undefined
     if (tier) {
       limit = tier.limit
-      if (tier.window !== undefined) windowMs = parseWindow(tier.window)
+      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
+      if (tier.window !== undefined) windowMs = typeof tier.window === 'number' ? tier.window : parseWindow(tier.window)
     }
     return { key, groupId, tierName, limit, windowMs }
   }
 
   return {
     async get(keyOrRequest) {
-      if ((config.algorithm ?? 'fixed-window') !== 'token-bucket') {
-        requireCapabilities(config.store, { peek: true }, 'get()')
-      }
+      const algorithm = config.algorithm ?? 'fixed-window'
+      // The token bucket and the store's own sliding window are read without peek
+      const native = algorithm === 'token-bucket' ||
+        (algorithm === 'sliding-window' && !config.limits && typeof config.store.hitSliding === 'function')
+      if (!native) requireCapabilities(config.store, { peek: true }, 'get()')
       const t = await target(keyOrRequest)
       return readInfo(config, t)
     },
@@ -97,7 +101,11 @@ export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyP
   }
 }
 
-/** Counted state for one key and window, or null when there is none. */
+/**
+ * Counted state for one key and window, or null when there is none: nothing stored, or
+ * nothing counted that still matters (a count of 0, every request refunded, a previous
+ * sliding window that has decayed away), the same for every algorithm and store.
+ */
 async function read(config: ResolvedConfig<any>, key: string, limit: number, windowMs: number): Promise<StoreResult | null> {
   const store = config.store
   const algorithm = config.algorithm ?? 'fixed-window'
@@ -111,9 +119,8 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
   if (algorithm === 'sliding-window' && typeof store.hitSliding === 'function') {
     // The store's own sliding state, read without counting (cost 0)
     const r = await store.hitSliding(key, windowMs, limit, 0)
-    if (r.current === 0 && r.previous === 0) return null
     const estimate = Math.floor(r.previous * (1 - r.elapsedMs / windowMs) + r.current)
-    if (estimate <= 0 && r.current === 0) return null
+    if (estimate <= 0 && r.current <= 0) return null
     return { count: estimate, resetAt: Date.now() - r.elapsedMs + windowMs }
   }
   if (algorithm === 'sliding-window') {
@@ -123,12 +130,13 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
     if (current === null && previous === null) return null
     const elapsed = now - w * windowMs
     const prev = previous === null ? 0 : previous.count
-    const estimate = Math.floor(prev * (1 - elapsed / windowMs) + (current === null ? 0 : current.count))
-    if (estimate <= 0 && current === null) return null
+    const count = current === null ? 0 : current.count
+    const estimate = Math.floor(prev * (1 - elapsed / windowMs) + count)
+    if (estimate <= 0 && count <= 0) return null
     return { count: estimate, resetAt: (w + 1) * windowMs }
   }
   const result = await store.peek!(key)
-  return result === null ? null : { count: result.count, resetAt: result.resetAt }
+  return result === null || result.count <= 0 ? null : { count: result.count, resetAt: result.resetAt }
 }
 
 async function readInfo(config: ResolvedConfig<any>, t: Target): Promise<HitLimitInfo | null> {

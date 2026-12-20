@@ -12,13 +12,19 @@
  * and the file gets a top-level `passes` count. Benchmarks missing from any
  * pass are reported and left untouched.
  *
- * Usage: npx tsx scripts/aggregate-passes.ts
+ * Suite files (algorithms, features, cluster, upstash) are combined the same way: their
+ * scenario keys ("sliding-window/multi-ip-10k") are just more scenarios, and the
+ * top-level `suite` / `variants` fields are kept from the last pass.
+ *
+ * Usage: [BENCH_VERSION=2.0.0] npx tsx scripts/aggregate-passes.ts
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { resultsVersion } from '../lib/version.js'
 
 const benchmarksDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
-const version = fs.readFileSync(path.resolve(benchmarksDir, '..', 'VERSION'), 'utf-8').trim()
+// BENCH_VERSION=2.0.0 picks results/v2.0.0/ (default: the VERSION file)
+const version = resultsVersion()
 const resultsDir = path.resolve(benchmarksDir, 'results', `v${version}`)
 const runsDir = path.resolve(resultsDir, 'runs')
 
@@ -63,6 +69,10 @@ for (const file of [...files].sort()) {
     continue
   }
   const passes = present.map((d) => JSON.parse(fs.readFileSync(path.join(runsDir, d, file), 'utf-8')))
+  if (passes.some((p) => p.config?.smoke || p.versions?.source === 'src')) {
+    incomplete.push(`${file} (a pass is a BENCH_SMOKE / BENCH_FROM_SRC run)`)
+    continue
+  }
   const last = passes[passes.length - 1]
   const scenarios: Record<string, Measure> = {}
   for (const name of Object.keys(last.scenarios)) {
@@ -75,4 +85,4 @@ for (const file of [...files].sort()) {
 }
 
 console.log(`Combined ${passDirs.length} passes (${passDirs.join(', ')}): ${written} files written`)
-if (incomplete.length) console.log(`Not in every pass, left untouched:\n  ${incomplete.join('\n  ')}`)
+if (incomplete.length) console.log(`Left untouched (not in every pass, or a smoke run):\n  ${incomplete.join('\n  ')}`)

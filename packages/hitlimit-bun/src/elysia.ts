@@ -186,10 +186,11 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
       if (result.count <= limit) return undefined
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const text = blockedBody(resetIn, resetAt, key)
       if (retryAfterHeader) {
         set.headers['Retry-After'] = String(resetIn)
       }
-      const text = blockedBody(resetIn, resetAt, key)
       set.status = 429
       const headers: Record<string, string> = { 'Content-Type': 'application/json' }
       for (const name in set.headers) {

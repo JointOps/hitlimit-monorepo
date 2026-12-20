@@ -124,12 +124,12 @@ export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddle
       if (result.count <= limit) return true
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       if (retryAfterHeader) {
         res.setHeader('Retry-After', resetIn)
       }
-      res.status(429).json(buildResponseBody(responseConfig, {
-        limit, remaining: 0, resetIn, resetAt, key
-      }))
+      res.status(429).json(body)
       logBlocked(logger, key, limit, resetIn)
       return false
     }

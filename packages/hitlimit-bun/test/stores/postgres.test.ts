@@ -7,19 +7,16 @@ const POSTGRES_URL =
   process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
 
 // ─── Cleanup helpers ───────────────────────────────────────────────────────────
-// Drop only the three tables created by the store for a given prefix.
+// Drop the tables created by the store for a given prefix.
 // prefix is a validated string — safe to interpolate.
+const TABLES = ['hits', 'bans', 'violations', 'buckets', 'sliding']
 
 async function dropTablesBun(client: SQL, prefix: string): Promise<void> {
-  await client.unsafe(`DROP TABLE IF EXISTS ${prefix}_hits`)
-  await client.unsafe(`DROP TABLE IF EXISTS ${prefix}_bans`)
-  await client.unsafe(`DROP TABLE IF EXISTS ${prefix}_violations`)
+  for (const table of TABLES) await client.unsafe(`DROP TABLE IF EXISTS ${prefix}_${table}`)
 }
 
 async function dropTablesPg(pool: any, prefix: string): Promise<void> {
-  await pool.query(`DROP TABLE IF EXISTS ${prefix}_hits`)
-  await pool.query(`DROP TABLE IF EXISTS ${prefix}_bans`)
-  await pool.query(`DROP TABLE IF EXISTS ${prefix}_violations`)
+  for (const table of TABLES) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${table}`)
 }
 
 // ─── Validation tests (no live database required) ─────────────────────────────
@@ -455,6 +452,41 @@ for (const driverName of DRIVER_NAMES) {
       if (!isAvailable) return
       const r = await store.hitWithBan!('k1', 60000, 10, 3, 60000)
       expect(r.banExpiresAt).toBe(0)
+    })
+
+    // ── Behavior: sliding window at a boundary ──────────────────────────────
+
+    // A request reads the clock, then waits for the row lock; meanwhile a request whose
+    // clock was already in the next window rolls the row over. The late request must be
+    // counted in the row's (newer) window, not move it back and wipe its counts.
+    it('hitSliding: a request that waited for the row lock does not move the window back', async () => {
+      if (!isAvailable) return
+      const W = 600_000
+      const key = 'sliding-lock'
+      const seed = await store.hitSliding!(key, W, 1000, 50)
+      const inTx = async (body: (q: (text: string, values?: any[]) => Promise<any[]>) => Promise<void>) => {
+        if (driverName === 'legacy-pool') {
+          const c = await sharedPool.connect()
+          try {
+            await c.query('BEGIN')
+            await body(async (text, values) => (await c.query(text, values)).rows)
+            await c.query('COMMIT')
+          } finally { c.release() }
+        } else {
+          await sharedClient!.begin(async tx => { await body(async (text, values) => await tx.unsafe(text, values)) })
+        }
+      }
+      let late!: Promise<any>
+      await inTx(async q => {
+        await q(`SELECT 1 FROM ${prefix}_sliding WHERE key = $1 FOR UPDATE`, [key])
+        late = store.hitSliding!(key, W, 1000, 1)
+        await new Promise(resolve => setTimeout(resolve, 300))
+        await q(`UPDATE ${prefix}_sliding SET win = win + 1, prev = curr, curr = 60, ts = (win + 1) * ms + 5 WHERE key = $1`, [key])
+      })
+      expect(await late).toMatchObject({ allowed: true, current: 61, previous: 50, window: seed.window + 1 })
+      let row: any
+      await inTx(async q => { row = (await q(`SELECT win, curr, prev FROM ${prefix}_sliding WHERE key = $1`, [key]))[0] })
+      expect([Number(row.win), Number(row.curr), Number(row.prev)]).toEqual([seed.window + 1, 61, 50])
     })
 
     // ── Behavior: concurrent access ─────────────────────────────────────────

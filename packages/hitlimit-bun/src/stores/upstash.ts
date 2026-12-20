@@ -418,12 +418,11 @@ export class UpstashStore implements HitLimitStore {
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
-    const redisKey = upstashKeyBase(this.prefix, key) + ':violations'
-    const count = await this.command<number>(['INCR', redisKey])
-    if (count === 1) {
-      await this.command(['PEXPIRE', redisKey, windowMs])
-    }
-    return count
+    // One script, the hit one (INCR, then PEXPIRE while the key has no expiry): the count
+    // and its expiry are set together, so a failed second round trip can never leave a
+    // counter that never expires.
+    const result = await this.script<[number, number]>(UPSTASH_SCRIPTS.hit, [upstashKeyBase(this.prefix, key) + ':violations'], [windowMs])
+    return result[0]
   }
 
   async reset(key: string): Promise<void> {

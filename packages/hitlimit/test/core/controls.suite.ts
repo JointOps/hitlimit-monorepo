@@ -6,6 +6,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from '../../src/core/config.js'
 import { checkLimit } from '../../src/core/limiter.js'
 import { limiterControls } from '../../src/core/controls.js'
+import { settleResult } from '../../src/core/refund.js'
 import { memoryStore } from '../../src/stores/memory.js'
 
 export interface ControlsTestApi {
@@ -59,6 +60,34 @@ export function describeControls(t: ControlsTestApi): void {
       await l.hit()
       advance(60_001)
       expect(await l.get('u1')).toBeNull()
+    })
+
+    it('null once everything counted was refunded, the same for every algorithm and store', async () => {
+      const inner = memoryStore()
+      // The same memory store without its own hitSliding: the sliding window is built from peek + hit
+      const generic: HitLimitStore = {
+        supportsCost: true,
+        hit: (k, w, l, c) => inner.hit(k, w, l, c),
+        peek: (k) => inner.peek!(k),
+        hitBucket: (k, c, r, n) => inner.hitBucket!(k, c, r, n),
+        reset: (k) => inner.reset(k)
+      }
+      const cases: Array<[string, HitLimitOptions<Req>, () => HitLimitStore]> = [
+        ['fixed window', {}, memoryStore],
+        ['cost', { cost: 2 }, memoryStore],
+        ['sliding window (native)', { algorithm: 'sliding-window' }, memoryStore],
+        ['sliding window (generic)', { algorithm: 'sliding-window' }, () => generic],
+        ['token bucket', { algorithm: 'token-bucket' }, memoryStore],
+        ['limits', { limits: [{ limit: 5, window: '1m' }, { limit: 50, window: '1h' }] }, memoryStore]
+      ]
+      for (const [name, options, store] of cases) {
+        const base = options.limits ? options : { limit: 5, window: '1m', ...options }
+        const l = make({ ...base, skipFailedRequests: true }, store())
+        const counted = await l.hit({ user: name })
+        expect(await l.get(name)).not.toBeNull()
+        await settleResult(l.config, counted, 500)
+        expect([name, await l.get(name)]).toEqual([name, null])
+      }
     })
 
     it('a request goes through key, tier and group like the middleware', async () => {

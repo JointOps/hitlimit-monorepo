@@ -13,6 +13,8 @@ export interface BenchmarkConfig {
   targetBatchNs?: number
   maxBatchSize?: number
   concurrencyLevels?: number[]
+  /** Written by BENCH_SMOKE=1 runs; such files are never published */
+  smoke?: boolean
 }
 
 export interface ScenarioResult {
@@ -51,7 +53,19 @@ export interface ConcurrentResult {
   marginOfError: number
 }
 
+/** One variant of a suite file (see runVariants in runner.ts) */
+export interface VariantInfo {
+  id: string
+  label: string
+  /** What the variant configures, in one line */
+  setup: string
+}
+
 export interface BenchmarkOutput {
+  /** Suite files only ('algorithms', 'features', 'cluster', 'upstash'); absent in the core matrix */
+  suite?: string
+  /** Suite files only: the variants, in run order. Scenario keys are "<variant id>/<scenario>" */
+  variants?: VariantInfo[]
   benchmark: {
     framework: string
     library: string

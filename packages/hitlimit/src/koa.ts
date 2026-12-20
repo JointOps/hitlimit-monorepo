@@ -151,10 +151,11 @@ function middlewareFor(
       if (result.count <= limit) return true
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       if (retryAfterHeader) {
         ctx.set('Retry-After', String(resetIn))
       }
-      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       ctx.status = 429
       ctx.body = body
       logBlocked(logger, key, limit, resetIn)

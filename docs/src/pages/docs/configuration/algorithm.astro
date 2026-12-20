@@ -47,7 +47,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li>A blocked request is not counted, so retrying while blocked never pushes the reset later.</li>
     <li><code>Retry-After</code> is the time until the estimate leaves room for this request. <code>RateLimit-Reset</code> on an allowed request is the end of the current clock window.</li>
     <li>The store keeps, per key, the current and the previous window's counts and decides in one atomic step (<code>hitSliding</code>): memory, SQLite, the Redis family, Upstash, Cloudflare Durable Objects, Postgres and MongoDB. The Redis family, Upstash, Postgres and MongoDB place windows by the server's clock, so every app server agrees on where a window starts. MySQL builds it from two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window), read at once.</li>
-    <li>A custom store without <code>hitSliding</code> gets the same two-counter version, on <code>peek</code> and <code>supportsCost</code>; a custom store written for 1.x throws a <code>ConfigError</code> at start-up saying what to add.</li>
+    <li>A custom store without <code>hitSliding</code> gets the same two-counter version, on <code>peek</code> and <code>supportsCost</code>; a custom store with neither (one written for 1.x) throws a <code>ConfigError</code> at start-up naming both ways. A store with <code>hitSliding</code> needs neither <code>peek</code> nor <code>supportsCost</code> for the sliding window.</li>
   </ul>
 
   <h2 id="token-bucket">Token bucket</h2>
@@ -77,7 +77,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <ul>
     <li>Any other <code>algorithm</code> value throws a <code>ConfigError</code> listing the three valid ones.</li>
     <li><code>burst</code> without <code>algorithm: 'token-bucket'</code>, a <code>burst</code> that is not a whole number of at least 1, and <code>burst</code> together with <code>tiers</code> or <code>limits</code> (where each tier's or rule's limit is its own bucket size) each throw a <code>ConfigError</code>.</li>
-    <li><code>'token-bucket'</code> needs <code>limit</code> to be a whole number (not <code>Infinity</code>).</li>
+    <li><code>'token-bucket'</code> needs <code>limit</code> to be a whole number (not <code>Infinity</code>), and each tier's <code>limit</code> to be a whole number of at least 1 (the tier's bucket size) or <code>Infinity</code> (no limit).</li>
   </ul>
 
   <h2 id="combining">With other options</h2>

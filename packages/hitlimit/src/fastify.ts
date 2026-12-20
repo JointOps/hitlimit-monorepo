@@ -1,6 +1,7 @@
 import fp from 'fastify-plugin'
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
@@ -20,12 +21,31 @@ declare module 'fastify' {
   interface FastifyInstance {
     /**
      * `get(keyOrRequest)` and `reset(keyOrRequest)` for the limiter registered in this scope
-     * (the first one, when several are registered in the same scope): read a client's state
-     * without counting, and clear it. `await app.hitlimit.reset('user:42')`.
+     * (the first one, when several are registered in the same scope; a child scope's own
+     * limiter, when it has one, else the parent's): read a client's state without counting,
+     * and clear it. `await app.hitlimit.reset('user:42')`.
      */
     hitlimit: LimiterControls<FastifyRequest>
+    /**
+     * Every limiter registered with a `name`, by name: `await app.hitlimits.login.reset('user:42')`.
+     * One object per app, set on the scope of the first named registration and inherited by
+     * its child scopes (register a limiter in the root scope and `app.hitlimits` sees them all).
+     */
+    hitlimits: Record<string, LimiterControls<FastifyRequest>>
   }
 }
+
+/** Options of the Fastify plugin. */
+export interface FastifyHitLimitOptions extends HitLimitOptions<FastifyRequest> {
+  /**
+   * Exposes this limiter's `get`/`reset` as `fastify.hitlimits[name]`, so a second limiter
+   * (in the same scope or another one) is reachable from anywhere. Unique per app.
+   */
+  name?: string
+}
+
+// The named limiters of each app. Every scope of an app shares its `server`.
+const namedByServer = new WeakMap<object, Record<string, LimiterControls<FastifyRequest>>>()
 
 function getDefaultKey(req: FastifyRequest): string {
   return req.ip || 'unknown'
@@ -54,16 +74,32 @@ function buildResponseBody(
 
 async function hitlimitPlugin(
   fastify: FastifyInstance,
-  options: HitLimitOptions<FastifyRequest>
+  pluginOptions: FastifyHitLimitOptions
 ) {
+  const { name, ...options } = pluginOptions
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
+  const controls = limiterControls(config)
 
-  // fastify.hitlimit.get / .reset. A second limiter in the same scope keeps the first one's.
-  if (!fastify.hasDecorator('hitlimit')) fastify.decorate('hitlimit', limiterControls(config))
+  if (name !== undefined) {
+    if (typeof name !== 'string' || name === '') throw new ConfigError(`name must be a non-empty string (got ${String(name)})`)
+    const owner = (fastify.server ?? fastify) as object
+    let named = namedByServer.get(owner)
+    if (named === undefined) namedByServer.set(owner, named = {})
+    if (Object.prototype.hasOwnProperty.call(named, name)) {
+      throw new ConfigError(`A hitlimit named '${name}' is already registered in this app. Give each limiter its own name.`)
+    }
+    named[name] = controls
+    if (!fastify.hasDecorator('hitlimits')) fastify.decorate('hitlimits', named)
+  }
+
+  // fastify.hitlimit.get / .reset: the first limiter of each scope. A child scope gets its
+  // own (Fastify lets a scope shadow a decorator it inherited); a second limiter in the same
+  // scope keeps the first one's and is reachable through `name`.
+  if (!Object.prototype.hasOwnProperty.call(fastify, 'hitlimit')) fastify.decorate('hitlimit', controls)
 
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
@@ -136,12 +172,12 @@ async function hitlimitPlugin(
       if (result.count <= limit) return true
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       if (retryAfterHeader) {
         reply.header('Retry-After', resetIn)
       }
-      reply.status(429).send(buildResponseBody(responseConfig, {
-        limit, remaining: 0, resetIn, resetAt, key
-      }))
+      reply.status(429).send(body)
       logBlocked(logger, key, limit, resetIn)
       return false
     }

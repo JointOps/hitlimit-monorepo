@@ -1,7 +1,7 @@
 import type { HitLimitLogger, HitLimitOptions, HitLimitStore } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from '../stores/memory.js'
-import { logFallback, logRecovered } from './log.js'
+import { logFallback, logRecovered, logResetFailed } from './log.js'
 
 // The `fallback` option: a store that wraps the configured one and counts on a second store
 // while the first is failing.
@@ -12,7 +12,9 @@ import { logFallback, logRecovered } from './log.js'
 // - open: calls go straight to the fallback for `retryMs`, so a dead primary does not cost
 //   every request its timeout.
 // - probing: after `retryMs`, the next call tries the primary (one call: calls made while it
-//   is in flight use the fallback). Success closes the circuit; failure opens it again.
+//   is in flight use the fallback). Success closes the circuit; failure opens it again. A
+//   probe that has not settled after another `retryMs` is given up on: the next call probes
+//   again, and the late answer of the old probe changes nothing.
 //
 // The wrapper only exists when `fallback` is set, so the default configuration never runs
 // any of this. A synchronous primary and fallback (memory, SQLite) stay synchronous: a call
@@ -32,10 +34,29 @@ type AnyFn = (...args: unknown[]) => unknown
 const isThenable = (value: unknown): value is Promise<unknown> =>
   value !== null && typeof value === 'object' && typeof (value as Promise<unknown>).then === 'function'
 
+// A fallback answer handed on through a promise: a store may reuse one result object for
+// every call (the memory store does), and another request's call could change it before
+// the promise's reader runs. Store results are plain { count, resetAt }-style objects.
+const detach = (value: unknown): unknown =>
+  value !== null && typeof value === 'object' && !isThenable(value) ? { ...(value as object) } : value
+
 /** A store that counts on `fallback` while `primary` fails. */
 export interface FallbackStore extends HitLimitStore {
   /** True while calls go to the fallback (the circuit is open, or a probe is in flight). */
   readonly usingFallback: boolean
+  /**
+   * Where calls go right now, as a number that changes on every switch. Taken before and
+   * after counting a request, two equal stamps say which store counted it (see `pinned`).
+   */
+  stamp(): number
+  /**
+   * Runs `fn` with every call it makes synchronously sent to the store that counted a
+   * request between stamps `from` and `to`: the fallback, or the primary while the circuit
+   * is closed. Returns `undefined` without running `fn` when that cannot be known (the
+   * routing changed while the request was counted) or the primary counted it and is not in
+   * use now. Used for refunds, so they reach the store that counted the request.
+   */
+  pinned<T>(from: number, to: number, fn: () => T): T | undefined
 }
 
 /**
@@ -51,17 +72,23 @@ export function fallbackStore(
 ): FallbackStore {
   let state = CLOSED
   let retryAt = 0
-  // Bumped on every switch, so a call that started before the last recovery and fails
-  // afterwards is still answered by the fallback but does not reopen the circuit by itself.
+  // Bumped on every switch and on every probe, so a call that started before the last
+  // switch and fails afterwards is still answered by the fallback but does not reopen the
+  // circuit by itself, and the late answer of a superseded probe is ignored.
   let epoch = 0
+  // Set while `pinned` runs: every call goes to this store
+  let forced: HitLimitStore | null = null
 
   const onFallback = (name: string, args: unknown[]): unknown =>
     (fallback as unknown as Record<string, AnyFn>)[name].apply(fallback, args)
 
   const failed = (error: unknown, startedIn: number, probe: boolean, name: string, args: unknown[]): unknown => {
     if (probe) {
-      state = OPEN
-      retryAt = Date.now() + retryMs
+      // A superseded probe changes nothing; the current one reopens the circuit
+      if (startedIn === epoch) {
+        state = OPEN
+        retryAt = Date.now() + retryMs
+      }
     } else if (state === CLOSED && startedIn === epoch) {
       state = OPEN
       retryAt = Date.now() + retryMs
@@ -71,7 +98,8 @@ export function fallbackStore(
     return onFallback(name, args)
   }
 
-  const recovered = (): void => {
+  const recovered = (startedIn: number): void => {
+    if (startedIn !== epoch) return
     state = CLOSED
     epoch++
     logRecovered(logger)
@@ -87,18 +115,23 @@ export function fallbackStore(
     }
     if (isThenable(result)) {
       return result.then(
-        (value) => { if (probe) recovered(); return value },
-        (error) => failed(error, startedIn, probe, name, args)
+        (value) => { if (probe) recovered(startedIn); return value },
+        (error) => detach(failed(error, startedIn, probe, name, args))
       )
     }
-    if (probe) recovered()
+    if (probe) recovered(startedIn)
     return result
   }
 
   const route = (name: string, args: unknown[]): any => {
+    if (forced !== null) return (forced as unknown as Record<string, AnyFn>)[name].apply(forced, args)
     if (state === CLOSED) return onPrimary(name, args, false)
-    if (state === OPEN && Date.now() >= retryAt) {
+    const now = Date.now()
+    if (now >= retryAt) {
+      // First probe, or one in flight for longer than retryMs: (re)try the primary
       state = PROBING
+      retryAt = now + retryMs
+      epoch++
       return onPrimary(name, args, true)
     }
     return onFallback(name, args)
@@ -106,21 +139,47 @@ export function fallbackStore(
 
   const wrapper: FallbackStore = {
     get usingFallback() { return state !== CLOSED },
+    // Even while the circuit is closed: the primary answers every call of the epoch
+    stamp: () => epoch * 2 + (state === CLOSED ? 0 : 1),
+    pinned<T>(from: number, to: number, fn: () => T): T | undefined {
+      if (from !== to) return undefined
+      let target: HitLimitStore
+      if ((from & 1) === 1) target = fallback
+      else if (state === CLOSED) target = primary
+      else return undefined
+      const previous = forced
+      forced = target
+      try {
+        return fn()
+      } finally {
+        forced = previous
+      }
+    },
     hit: (...args: unknown[]) => route('hit', args),
     /**
-     * Clears the key on the store in use and, always, on the fallback, so counts from an
-     * earlier outage cannot come back in the next one.
+     * Clears the key on both stores, so counts from an earlier outage cannot come back in
+     * the next one and counts from before an outage cannot come back after it. While the
+     * circuit is closed the primary is called as usual (a failure opens the circuit); while it
+     * is open the primary is still tried, outside the circuit breaker, and a failure is
+     * logged. Rejects only when every store that was tried failed.
      */
     reset(key: string) {
-      const done = route('reset', [key])
-      let also: unknown
-      try {
-        also = fallback.reset(key)
-      } catch {
-        // the store in use was reset; a failing fallback reset is not the caller's problem
+      let primaryError: unknown
+      let fallbackFailed = false
+      // Closed: the breaker answers a failing primary with the fallback, as for any call
+      const closed = state === CLOSED && forced === null
+      const onPrimary = attempt(() => closed ? route('reset', [key]) : primary.reset(key), (error) => { primaryError = error })
+      const onFallback = attempt(() => fallback.reset(key), () => { fallbackFailed = true })
+      const finish = (first: unknown): void => {
+        if (first !== FAILED) return
+        // The caller hears about a failure only when nothing was cleared
+        if (fallbackFailed) throw primaryError
+        logResetFailed(logger, key, primaryError)
       }
-      if (isThenable(also)) also = also.then(undefined, () => {})
-      if (isThenable(done) || isThenable(also)) return Promise.all([done, also]).then(() => undefined)
+      if (isThenable(onPrimary) || isThenable(onFallback)) {
+        return Promise.all([onPrimary, onFallback]).then(([first]) => finish(first))
+      }
+      finish(onPrimary)
     },
     shutdown() {
       const pending = [primary.shutdown?.(), fallback.shutdown?.()].filter(isThenable)
@@ -136,6 +195,19 @@ export function fallbackStore(
     }
   }
   return wrapper
+}
+
+const FAILED = Symbol('failed')
+
+/** Runs `run`; a throw or rejection is passed to `onError` and turns into `FAILED`. */
+function attempt(run: () => unknown, onError: (error: unknown) => void): unknown {
+  const fail = (error: unknown) => { onError(error); return FAILED }
+  try {
+    const done = run()
+    return isThenable(done) ? done.then(() => undefined, fail) : done
+  } catch (error) {
+    return fail(error)
+  }
 }
 
 const show = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value)

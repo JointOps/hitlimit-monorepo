@@ -7,7 +7,7 @@ import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settle, settleOnFinish, statusOfError, type FinishableResponse, type Receipt } from './core/refund.js'
 import { limiterControls, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
 import { closeHook, signalHook, wasDropped, type AbortHook } from './core/queue.js'
@@ -28,7 +28,7 @@ export type { LimiterControls }
  * An h3 event handler that works as global middleware, route middleware or a Nitro server
  * middleware, with `get(keyOrEvent)` and `reset(keyOrEvent)` (see {@link LimiterControls}).
  */
-export type H3HitLimitHandler = ((event: H3Event) => H3HitLimitResult | Promise<H3HitLimitResult>) & LimiterControls<H3Event>
+export type H3HitLimitHandler = ((event: H3Event, next?: () => unknown) => H3HitLimitResult | Promise<H3HitLimitResult>) & LimiterControls<H3Event>
 
 // The parts of each major's event this adapter uses.
 // h3 v2: `event.req` is a Web Request, `event.res` holds the status and headers.
@@ -107,7 +107,12 @@ function statusOfValue(value: unknown, event: H3Event): number {
 
 const ERROR_BODY = { hitlimit: true, message: 'Rate limit error' } as const
 
-type H3Fn = (event: H3Event) => H3HitLimitResult | Promise<H3HitLimitResult>
+type H3Fn = (event: H3Event, next?: () => unknown) => H3HitLimitResult | Promise<H3HitLimitResult>
+
+const NO_NEXT =
+  'hitlimit: the h3 limiter was called without next(), so skipSuccessfulRequests / skipFailedRequests cannot see the response ' +
+  'and nothing is refunded. Register it as middleware (app.use(limiter), or a route\'s middleware: [limiter]), ' +
+  'or pass h3\'s next along when you call it yourself: return limiter(event, next).'
 
 /**
  * Rate limiting for h3 v1 (>= 1.8: Nitro 2, Nuxt 3 and 4) and h3 v2 (Nitro 3). The
@@ -247,10 +252,11 @@ function handlerFor(
       if (result.count <= limit) return undefined
 
       const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       if (retryAfterHeader) {
         set(target, 'Retry-After', String(resetIn))
       }
-      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
       setStatus(event, 429)
       logBlocked(logger, key, limit, resetIn)
       return body
@@ -300,6 +306,7 @@ function handlerFor(
 
   const refunds = !!config.refundWhen
   const queued = !!config.queue
+  let warnedNoNext = false
   // queue: a client that disconnects leaves the queue (v2: the Request's signal; v1: the Node response)
   const abortOf = (event: H3Event): AbortHook | undefined => isV2(event)
     ? signalHook((event as unknown as V2Event).req.signal)
@@ -340,6 +347,11 @@ function handlerFor(
     if (isV2(event)) {
       // v2 passes next(): run the rest of the chain here and refund from its result
       if (typeof next === 'function') return settleAfter(event, next, receipt)
+      // Called by hand without next: the response is out of reach, say so once
+      if (!warnedNoNext) {
+        warnedNoNext = true
+        logSetupWarning(logger, NO_NEXT)
+      }
       return undefined
     }
     // v1: refund when the Node response (or h3's mock of one) finishes; not when it is aborted
