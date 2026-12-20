@@ -121,7 +121,7 @@ if [ $ERRORS -eq 0 ]; then
     echo ""
     echo "Next steps:"
     echo "  1. Review CHANGELOG.md"
-    echo "  2. Run: ./scripts/release.sh"
+    echo "  2. Run: ./scripts/release.sh (tags and pushes; GitHub Actions publishes)"
     exit 0
 else
     echo -e "${RED}============================================================${NC}"

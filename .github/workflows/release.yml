@@ -63,6 +63,16 @@ jobs:
         image: redis:7
         ports:
           - 6379:6379
+      # Upstash-compatible REST front for the redis service above. Service containers
+      # share one network where each is reachable by its service name.
+      upstash-http:
+        image: hiett/serverless-redis-http:latest
+        ports:
+          - 8079:80
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: hitlimit-test-token
+          SRH_CONNECTION_STRING: redis://redis:6379
       postgres:
         image: postgres:16-alpine
         ports:
@@ -76,6 +86,26 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 5
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      dragonfly:
+        image: docker.dragonflydb.io/dragonflydb/dragonfly
+        ports:
+          - 6382:6379
+        options: >-
+          --ulimit memlock=-1
+      # The -lua build is required: the plain image has no scripting
+      kividb:
+        image: kividb/kividb:v1.3.0-lua
+        ports:
+          - 6383:6380
       mongodb:
         image: mongo:7-jammy
         ports:
@@ -123,10 +153,21 @@ jobs:
       - name: Install Bun dependencies
         run: cd packages/hitlimit-bun && bun install
 
+      # Same services as CI (see ci.yml): a store test returns early when its server is
+      # not reachable, so a service missing here would be skipped without a failure.
+      - name: Start Redis Cluster
+        run: docker compose --profile cluster up -d --wait redis-cluster
+
       - name: Run Node.js tests
         run: pnpm test:node
         env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
+          UPSTASH_URL: http://localhost:8079
+          UPSTASH_TOKEN: hitlimit-test-token
           POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
           MONGODB_URL: mongodb://localhost:27017
           MYSQL_HOST: localhost
@@ -138,7 +179,14 @@ jobs:
       - name: Run Bun tests
         run: pnpm test:bun
         env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
+          UPSTASH_URL: http://localhost:8079
+          UPSTASH_TOKEN: hitlimit-test-token
+          POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
           MONGODB_URL: mongodb://localhost:27017
           MYSQL_HOST: localhost
           MYSQL_PORT: 3306
@@ -153,10 +201,6 @@ jobs:
     name: Publish to npm
     needs: [validate, test]
     runs-on: ubuntu-latest
-    outputs:
-      types_published: ${{ steps.publish_types.outputs.published }}
-      hitlimit_published: ${{ steps.publish_hitlimit.outputs.published }}
-      bun_published: ${{ steps.publish_bun.outputs.published }}
     steps:
       - uses: actions/checkout@v4
 
@@ -186,11 +230,15 @@ jobs:
 
       # --- Publish @joint-ops/hitlimit-types ---
       - name: Publish @joint-ops/hitlimit-types
-        id: publish_types
         run: |
+          VERSION=${{ needs.validate.outputs.version }}
+          # A version already on npm is skipped, so a failed release can be re-run
+          if [ -n "$(npm view "@joint-ops/hitlimit-types@$VERSION" version 2>/dev/null)" ]; then
+            echo "@joint-ops/hitlimit-types@$VERSION is already on npm, skipping"
+            exit 0
+          fi
           cd packages/types
           npm publish --access public
-          echo "published=true" >> $GITHUB_OUTPUT
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -210,11 +258,15 @@ jobs:
         run: node scripts/readme-for-npm.mjs packages/hitlimit ${{ needs.validate.outputs.version }}
 
       - name: Publish @joint-ops/hitlimit
-        id: publish_hitlimit
         run: |
+          VERSION=${{ needs.validate.outputs.version }}
+          # A version already on npm is skipped, so a failed release can be re-run
+          if [ -n "$(npm view "@joint-ops/hitlimit@$VERSION" version 2>/dev/null)" ]; then
+            echo "@joint-ops/hitlimit@$VERSION is already on npm, skipping"
+            exit 0
+          fi
           cd packages/hitlimit
           npm publish --access public
-          echo "published=true" >> $GITHUB_OUTPUT
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -234,53 +286,21 @@ jobs:
         run: node scripts/readme-for-npm.mjs packages/hitlimit-bun ${{ needs.validate.outputs.version }}
 
       - name: Publish @joint-ops/hitlimit-bun
-        id: publish_bun
-        run: |
-          cd packages/hitlimit-bun
-          npm publish --access public
-          echo "published=true" >> $GITHUB_OUTPUT
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
-  # ============================================================
-  # ROLLBACK (on failure)
-  # ============================================================
-  rollback:
-    name: Rollback on Failure
-    needs: [validate, publish]
-    if: failure()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Rollback published packages
         run: |
           VERSION=${{ needs.validate.outputs.version }}
-
-          echo "Attempting rollback for version $VERSION..."
-
-          # Unpublish in reverse order
-          if [ "${{ needs.publish.outputs.bun_published }}" == "true" ]; then
-            echo "Unpublishing @joint-ops/hitlimit-bun@$VERSION..."
-            npm unpublish @joint-ops/hitlimit-bun@$VERSION --force || true
+          # A version already on npm is skipped, so a failed release can be re-run
+          if [ -n "$(npm view "@joint-ops/hitlimit-bun@$VERSION" version 2>/dev/null)" ]; then
+            echo "@joint-ops/hitlimit-bun@$VERSION is already on npm, skipping"
+            exit 0
           fi
-
-          if [ "${{ needs.publish.outputs.hitlimit_published }}" == "true" ]; then
-            echo "Unpublishing @joint-ops/hitlimit@$VERSION..."
-            npm unpublish @joint-ops/hitlimit@$VERSION --force || true
-          fi
-
-          if [ "${{ needs.publish.outputs.types_published }}" == "true" ]; then
-            echo "Unpublishing @joint-ops/hitlimit-types@$VERSION..."
-            npm unpublish @joint-ops/hitlimit-types@$VERSION --force || true
-          fi
-
-          echo "::error::Release failed and was rolled back. Please check the logs and try again."
+          cd packages/hitlimit-bun
+          npm publish --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  # No rollback job: npm never lets an unpublished version number be used again, so
+  # unpublishing after a partial failure would burn the version. A failed release is
+  # fixed and re-run instead; the publish steps skip what is already on npm.
 
   # ============================================================
   # GITHUB RELEASE

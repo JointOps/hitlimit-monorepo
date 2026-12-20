@@ -268,17 +268,18 @@ echo "2.0.0" > VERSION
 git add VERSION packages/*/package.json
 git commit -m "chore: bump version to 2.0.0"
 
-# 4. Release
+# 4. Merge that to main, then on an up-to-date main:
 ./scripts/release.sh
 ```
 
-The release script will:
-- Verify all tests pass
-- Build all packages
-- Publish to npm
-- Create a git tag
+`release.sh` does not publish. It runs the verification (versions, build, tests), asks for confirmation, then creates the `v<version>` tag and pushes it. The tag starts `.github/workflows/release.yml`, which:
 
-**Important**: Always update the `VERSION` file first — CI validates the git tag matches it.
+- checks that the tag, the `VERSION` file and the three package versions agree
+- runs the Node.js and Bun test suites against the same services as CI
+- publishes `@joint-ops/hitlimit-types`, `@joint-ops/hitlimit` and `@joint-ops/hitlimit-bun` to npm (needs the `NPM_TOKEN` repository secret)
+- creates the GitHub release
+
+If the workflow fails part-way, fix the cause and re-run the failed jobs: a package version that is already on npm is skipped. Nothing is unpublished, because npm never allows a version number to be reused.
 
 ## Getting Help
 
