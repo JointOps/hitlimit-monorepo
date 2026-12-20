@@ -79,7 +79,7 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><th>Value</th><th>Client address</th></tr>
     </thead>
     <tbody>
-      <tr><td>unset / <code>false</code></td><td>The connection address. When unset, Express, NestJS and Fastify keep using <code>req.ip</code>, so their own <code>trust proxy</code> setting applies; Koa uses <code>ctx.ip</code>; h3 uses <code>getRequestIP(event)</code>. An explicit <code>false</code> skips those and uses the socket address (on the Web adapter, <code>false</code> without a <code>key</code> throws a <code>ConfigError</code>)</td></tr>
+      <tr><td>unset / <code>false</code></td><td>The connection address. When unset, Express, NestJS and Fastify keep using <code>req.ip</code>, so their own <code>trust proxy</code> setting applies; Koa uses <code>ctx.ip</code>; h3 uses <code>getRequestIP(event)</code>. The Web adapter has no connection address: when unset it reads the first <code>X-Forwarded-For</code> entry, which a client can forge, and warns once. An explicit <code>false</code> skips those and uses the socket address (on the Web adapter, <code>false</code> without a <code>key</code> throws a <code>ConfigError</code>)</td></tr>
       <tr><td><code>1</code>, <code>2</code>, ...</td><td>You run that many proxies: the <em>n</em>-th <code>X-Forwarded-For</code> entry from the right. Entries further left came from the client and are ignored</td></tr>
       <tr><td><code>true</code></td><td>Same as <code>1</code></td></tr>
       <tr><td><code>'cloudflare'</code></td><td><code>CF-Connecting-IP</code></td></tr>
@@ -97,7 +97,7 @@ function throughput(runtime: Runtime, store: string): string {
   <p>
     A missing header, a list shorter than the number of proxies, or an entry that is not an IP address falls back to the
     connection address (or <code>'unknown'</code> where there is none), so a client can never choose its own key.
-    IPv6 addresses are lower-cased and IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) become plain IPv4. An invalid value throws a
+    With <code>trustProxy</code> set, IPv6 addresses are lower-cased and IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) become plain IPv4. An invalid value throws a
     <code>ConfigError</code> at start-up. The <a href="/docs/guides/proxies">proxies guide</a> covers each adapter and platform.
   </p>
 
