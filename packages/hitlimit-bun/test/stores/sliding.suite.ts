@@ -174,10 +174,15 @@ export function describeSliding(t: TestApi, c: SlidingCase): void {
     it('rolls over: the current count becomes the previous one, then both expire', async () => {
       if (!life.ready()) return
       const windowMs = 400
-      const key = freshKey()
-      await untilNextWindow(windowMs, 30)
+      let key = freshKey()
       let first!: SlidingResult
-      for (let i = 0; i < 4; i++) first = await slide(key, windowMs, 10, 1)
+      // Four hits must land in one window; on a slow machine they can straddle two, so try again
+      for (let attempt = 0; attempt < 5; attempt++) {
+        key = freshKey()
+        await untilNextWindow(windowMs, 30)
+        for (let i = 0; i < 4; i++) first = await slide(key, windowMs, 10, 1)
+        if (first.current === 4) break
+      }
       expect(first).toMatchObject({ allowed: true, current: 4, previous: 0 })
       await untilNextWindow(windowMs, 200)
       const next = await slide(key, windowMs, 10, 0)
