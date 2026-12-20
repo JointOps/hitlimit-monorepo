@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/logo.svg" width="96" height="96" alt="hitlimit logo">
+  <img src="../../assets/logo.svg" width="96" height="96" alt="hitlimit logo">
 </p>
 
 # @joint-ops/hitlimit
@@ -44,8 +44,8 @@ Every framework, against the rate limiter people usually reach for on it. Same m
 <!-- BENCH:CHART_NODE_FRAMEWORKS -->
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-frameworks-dark.svg?v=2026-12-19">
-  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~1.8M ops/s (hitlimit 6.9x faster). Express: hitlimit ~5.3M ops/s, express-rate-limit ~870K ops/s (hitlimit 6.1x faster), rate-limiter-flexible ~1.4M ops/s (hitlimit 3.7x faster). Fastify: hitlimit 58.1K ops/s, @fastify/rate-limit 58.1K ops/s (within noise). Hono: hitlimit 239K ops/s, hono-rate-limiter 200K ops/s (hitlimit 1.2x faster). NestJS: hitlimit 604K ops/s, @nestjs/throttler ~130K ops/s (hitlimit 4.5x faster)." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-frameworks.svg?v=2026-12-19">
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-frameworks-dark.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~1.8M ops/s (hitlimit 6.9x faster). Express: hitlimit ~5.3M ops/s, express-rate-limit ~870K ops/s (hitlimit 6.1x faster), rate-limiter-flexible ~1.4M ops/s (hitlimit 3.7x faster). Fastify: hitlimit 58.1K ops/s, @fastify/rate-limit 58.1K ops/s (within noise). Hono: hitlimit 239K ops/s, hono-rate-limiter 200K ops/s (hitlimit 1.2x faster). NestJS: hitlimit 604K ops/s, @nestjs/throttler ~130K ops/s (hitlimit 4.5x faster)." src="../../assets/charts/node-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_FRAMEWORKS -->
@@ -256,8 +256,8 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 <!-- BENCH:CHART_NODE_NETWORK -->
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-network-dark.svg?v=2026-12-19">
-  <img alt="Node.js: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit 134K ops/s, rate-limiter-flexible 75.2K ops/s (hitlimit 1.8x faster). Express · Redis · 64 calls in flight: hitlimit 124K ops/s, rate-limiter-flexible 78.9K ops/s (hitlimit 1.6x faster). Express · Postgres · 64 calls in flight: hitlimit ~18K ops/s, rate-limiter-flexible 17K ops/s (within noise). Fastify · Redis · 64 calls in flight: hitlimit ~35K ops/s, @fastify/rate-limit 39.9K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 81.5K ops/s, hono-rate-limiter ~74K ops/s (within noise)." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/node-network.svg?v=2026-12-19">
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-network-dark.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit 134K ops/s, rate-limiter-flexible 75.2K ops/s (hitlimit 1.8x faster). Express · Redis · 64 calls in flight: hitlimit 124K ops/s, rate-limiter-flexible 78.9K ops/s (hitlimit 1.6x faster). Express · Postgres · 64 calls in flight: hitlimit ~18K ops/s, rate-limiter-flexible 17K ops/s (within noise). Fastify · Redis · 64 calls in flight: hitlimit ~35K ops/s, @fastify/rate-limit 39.9K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 81.5K ops/s, hono-rate-limiter ~74K ops/s (within noise)." src="../../assets/charts/node-network.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_NETWORK -->

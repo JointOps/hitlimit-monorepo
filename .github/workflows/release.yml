@@ -206,6 +206,9 @@ jobs:
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
 
+      - name: Point hitlimit README images at the release tag
+        run: node scripts/readme-for-npm.mjs packages/hitlimit ${{ needs.validate.outputs.version }}
+
       - name: Publish @joint-ops/hitlimit
         id: publish_hitlimit
         run: |
@@ -226,6 +229,9 @@ jobs:
             pkg.dependencies['@joint-ops/hitlimit-types'] = '$VERSION';
             fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           "
+
+      - name: Point hitlimit-bun README images at the release tag
+        run: node scripts/readme-for-npm.mjs packages/hitlimit-bun ${{ needs.validate.outputs.version }}
 
       - name: Publish @joint-ops/hitlimit-bun
         id: publish_bun

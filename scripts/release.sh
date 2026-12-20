@@ -92,9 +92,12 @@ npm publish --access public
 cd ../..
 
 echo "Publishing hitlimit..."
+# npm cannot resolve the relative image paths of the README: point them at the release tag
+node scripts/readme-for-npm.mjs packages/hitlimit "$VERSION"
 cd packages/hitlimit
 npm publish --access public
 cd ../..
+git checkout -- packages/hitlimit/README.md
 
 echo "Publishing hitlimit-bun..."
 # Temporarily update @joint-ops/hitlimit-types dependency to version number for npm
@@ -104,9 +107,11 @@ const pkg = require('./packages/hitlimit-bun/package.json');
 pkg.dependencies['@joint-ops/hitlimit-types'] = '$VERSION';
 fs.writeFileSync('./packages/hitlimit-bun/package.json', JSON.stringify(pkg, null, 2) + '\n');
 "
+node scripts/readme-for-npm.mjs packages/hitlimit-bun "$VERSION"
 cd packages/hitlimit-bun
 npm publish --access public
 cd ../..
+git checkout -- packages/hitlimit-bun/README.md
 # Restore file: reference for local development
 node -e "
 const fs = require('fs');

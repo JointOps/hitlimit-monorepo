@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/logo.svg" width="96" height="96" alt="hitlimit logo">
+  <img src="../../assets/logo.svg" width="96" height="96" alt="hitlimit logo">
 </p>
 
 # @joint-ops/hitlimit-bun
@@ -44,8 +44,8 @@ Each Bun framework against its usual rate limiter. Same machine, same scenario, 
 <!-- BENCH:CHART_BUN_FRAMEWORKS -->
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-frameworks-dark.svg?v=2026-12-19">
-  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~11M ops/s, rate-limiter-flexible ~1.9M ops/s (hitlimit 5.7x faster). Elysia: hitlimit 515K ops/s, elysia-rate-limit 242K ops/s (hitlimit 2.1x faster). Hono: hitlimit 403K ops/s, hono-rate-limiter 356K ops/s (hitlimit 1.1x faster)." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-frameworks.svg?v=2026-12-19">
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-frameworks-dark.svg">
+  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~11M ops/s, rate-limiter-flexible ~1.9M ops/s (hitlimit 5.7x faster). Elysia: hitlimit 515K ops/s, elysia-rate-limit 242K ops/s (hitlimit 2.1x faster). Hono: hitlimit 403K ops/s, hono-rate-limiter 356K ops/s (hitlimit 1.1x faster)." src="../../assets/charts/bun-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_FRAMEWORKS -->
@@ -225,8 +225,8 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 <!-- BENCH:CHART_BUN_NETWORK -->
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-network-dark.svg?v=2026-12-19">
-  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~140K ops/s, rate-limiter-flexible 124K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 114K ops/s, hono-rate-limiter 113K ops/s (within noise)." src="https://raw.githubusercontent.com/JointOps/hitlimit-monorepo/main/assets/charts/bun-network.svg?v=2026-12-19">
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-network-dark.svg">
+  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~140K ops/s, rate-limiter-flexible 124K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 114K ops/s, hono-rate-limiter 113K ops/s (within noise)." src="../../assets/charts/bun-network.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_NETWORK -->

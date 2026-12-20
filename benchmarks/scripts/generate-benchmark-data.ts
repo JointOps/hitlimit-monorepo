@@ -359,6 +359,13 @@ const PACKAGES: Record<Runtime, string> = {
   bun: path.join(ROOT, 'packages', 'hitlimit-bun'),
 }
 
+/** READMEs that load the charts by relative path, and that path from each */
+const RELATIVE_CHART_DIRS: Record<string, string> = {
+  'README.md': './assets/charts',
+  [path.join('packages', 'hitlimit', 'README.md')]: '../../assets/charts',
+  [path.join('packages', 'hitlimit-bun', 'README.md')]: '../../assets/charts',
+}
+
 /** Files whose <!-- BENCH:NAME --> blocks are rewritten */
 const README_FILES = [
   path.join(ROOT, 'README.md'),
@@ -1172,7 +1179,8 @@ function generateSuiteComparisons(data: OutputJson, id: 'upstash' | 'cluster'): 
 // Each chart is written twice, <id>.svg (light card) and <id>-dark.svg (dark card); the
 // <!-- BENCH:CHART_* --> blocks embed them with <picture> so GitHub follows its theme and
 // npm (which shows only the <img>) gets the light card, readable on any page colour.
-// Images use absolute raw.githubusercontent.com URLs because npm cannot resolve relative ones.
+// Blocks are generated with absolute URLs; updateReadme() makes them relative for the READMEs
+// in RELATIVE_CHART_DIRS.
 //
 // Honesty rules, enforced here rather than by hand: every bar starts at 0, nothing is
 // filtered by who wins (every library measured on a framework/store is drawn, losses
@@ -1616,11 +1624,13 @@ function updateReadme(filePath: string, data: OutputJson, writeTo = filePath): v
       count++
     }
   }
-  // The root README is only read on GitHub, which resolves relative paths against the
-  // branch being viewed: its charts show on a branch or fork before they exist on main.
-  // The package READMEs are read on npm and keep the absolute URLs.
-  if (filePath === path.join(ROOT, 'README.md')) {
-    content = content.replace(new RegExp(`${CHART_BASE_URL.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}/([\\w-]+\\.svg)\\?v=[^"\\s]*`, 'g'), './assets/charts/$1')
+  // READMEs in the repository load the charts by relative path, so GitHub shows the files
+  // of the branch being viewed (also on a branch or fork, before they exist on main).
+  // npm cannot resolve relative paths: scripts/readme-for-npm.mjs points the package
+  // READMEs at the release tag just before publishing.
+  const relativeCharts = RELATIVE_CHART_DIRS[path.relative(ROOT, filePath)]
+  if (relativeCharts !== undefined) {
+    content = content.replace(new RegExp(`${CHART_BASE_URL.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}/([\\w-]+\\.svg)\\?v=[^"\\s]*`, 'g'), `${relativeCharts}/$1`)
   }
   if (count > 0) {
     fs.mkdirSync(path.dirname(writeTo), { recursive: true })
