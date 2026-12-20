@@ -191,12 +191,11 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What express-rate-limit has that hitlimit does not:</strong></p>
   <ul>
     <li>A <code>limit</code> that can be a function, and <code>handler</code>, <code>statusCode</code>, <code>requestPropertyName</code>, <code>identifier</code> and <code>validate</code> options.</li>
-    <li><code>ipv6Subnet</code>: its default key groups IPv6 clients by subnet; hitlimit keys on the full address unless you write a <code>key</code> function.</li>
     <li>A much larger user base and community, and a choice of external store packages.</li>
   </ul>
   <p>
     (Both have <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, the IETF draft-6, draft-7 and draft-8 headers alongside
-    <code>X-RateLimit-*</code>, and a way to clear a client's count.)
+    <code>X-RateLimit-*</code>, a default key that groups IPv6 clients by /56 network (<code>ipv6Subnet</code>), and a way to clear a client's count.)
   </p>
   <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
   <ul>
@@ -238,7 +237,6 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li>Named throttlers that can be skipped or overridden one by one (hitlimit's <a href="/docs/configuration/limits"><code>limits</code></a> also puts several limits on one route, but as one list).</li>
     <li><code>@SkipThrottle()</code> per controller or route, <code>skipIf</code>, <code>ignoreUserAgents</code>, and <code>limit</code>, <code>ttl</code> and <code>blockDuration</code> that can be functions. (Both can block a client after it goes over: its <code>blockDuration</code>, hitlimit's <a href="/docs/configuration/options"><code>ban</code></a>.)</li>
-    <li><code>ipv6SubnetPrefix</code> to group IPv6 clients by subnet.</li>
     <li>It is the NestJS project's own package, with documented WebSocket and GraphQL use through guard extension.</li>
   </ul>
   <p><strong>What hitlimit has that @nestjs/throttler does not:</strong></p>
@@ -256,7 +254,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What @fastify/rate-limit has that hitlimit does not:</strong></p>
   <ul>
     <li>Per-route settings through Fastify's route <code>config.rateLimit</code>, <code>max</code> and <code>timeWindow</code> that can be functions, and <code>createRateLimit()</code> for custom checks.</li>
-    <li><code>allowList</code>, <code>continueExceeding</code>, <code>exponentialBackoff</code>, <code>ipv6Subnet</code>, and <code>onExceeding</code> / <code>onExceeded</code> / <code>onBanReach</code> hooks.</li>
+    <li><code>allowList</code>, <code>continueExceeding</code>, <code>exponentialBackoff</code>, and <code>onExceeding</code> / <code>onExceeded</code> / <code>onBanReach</code> hooks.</li>
     <li>It is the Fastify project's own plugin.</li>
   </ul>
   <p>

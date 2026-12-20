@@ -1,4 +1,8 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+// tablePrefix is interpolated into SQL as an identifier, so it must be a plain one.
+const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 export interface PostgresStoreOptions {
   pool: any  // pg.Pool — typed as any to avoid requiring pg at compile time
@@ -109,7 +113,11 @@ class PostgresStore implements HitLimitStore {
 
   constructor(options: PostgresStoreOptions) {
     this.pool = options.pool
+    // Validate tablePrefix before any SQL interpolation
     const t = options.tablePrefix ?? 'hitlimit'
+    if (typeof t !== 'string' || !VALID_PREFIX.test(t)) {
+      throw new ConfigError(`Invalid tablePrefix: ${t}`)
+    }
     const skipTableCreation = options.skipTableCreation ?? false
 
     // Phase A1: Eager table creation, boolean ready flag

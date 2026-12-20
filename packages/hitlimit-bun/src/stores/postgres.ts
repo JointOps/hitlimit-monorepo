@@ -1,4 +1,5 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { SQL } from 'bun'
 
 const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -141,16 +142,16 @@ class PostgresStore implements HitLimitStore {
     // Validate: exactly one connection source required
     const provided = [url, client, pool].filter(v => v !== undefined)
     if (provided.length === 0) {
-      throw new Error('postgresStore requires exactly one of url, client, or pool')
+      throw new ConfigError('postgresStore requires exactly one of url, client, or pool')
     }
     if (provided.length > 1) {
-      throw new Error('postgresStore accepts only one of url, client, or pool')
+      throw new ConfigError('postgresStore accepts only one of url, client, or pool')
     }
 
     // Validate tablePrefix before any SQL interpolation
     const t = options.tablePrefix ?? 'hitlimit'
-    if (!VALID_PREFIX.test(t)) {
-      throw new Error(`Invalid tablePrefix: ${t}`)
+    if (typeof t !== 'string' || !VALID_PREFIX.test(t)) {
+      throw new ConfigError(`Invalid tablePrefix: ${t}`)
     }
 
     // url: create and own a Bun native SQL client.

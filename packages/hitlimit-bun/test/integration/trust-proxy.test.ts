@@ -54,7 +54,9 @@ describe('trustProxy: Bun.serve', () => {
   })
 
   it('cloudflare: CF-Connecting-IP', async () => {
-    expect(await run({ trustProxy: 'cloudflare' }, { 'cf-connecting-ip': '2001:DB8::1' })).toBe('2001:db8::1')
+    expect(await run({ trustProxy: 'cloudflare', ipv6Subnet: false }, { 'cf-connecting-ip': '2001:DB8::1' })).toBe('2001:db8::1')
+    // By default an IPv6 client is counted by its /56 network (see ipv6-subnet.test.ts)
+    expect(await run({ trustProxy: 'cloudflare' }, { 'cf-connecting-ip': '2001:DB8::1' })).toBe('2001:db8::/56')
   })
 
   it('full path (group) uses the same default key', async () => {

@@ -9,7 +9,7 @@ import { receiptOf, settle, settleOnFinish, statusOfError, type FinishableRespon
 import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, signalHook, wasDropped, type AbortHook } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -82,9 +82,9 @@ function getDefaultKey(event: H3Event): string {
 // Without trustProxy the key is the address the server runtime resolved (h3's
 // getRequestIP(event)), X-Forwarded-For not read. With it, hitlimit reads the header itself.
 function defaultKeyFor(options: HitLimitOptions<H3Event>): (event: H3Event) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (event) => resolve(event, requestIP(event))
+  return withIpv6Subnet(options.ipv6Subnet, (event) => resolve(event, requestIP(event)))
 }
 
 // Same body shape as the full path (core buildBody) and the other adapters

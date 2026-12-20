@@ -57,6 +57,32 @@ describe('Memory Default (v1.1.0)', () => {
     console.warn = originalWarn
   })
 
+  // The link in the warning must be a page that exists: docs/src/pages/docs/guides/migrating-to-2.astro
+  it('points every sqlitePath warning at the 2.0 migration guide', async () => {
+    const { hitlimit: elysiaPlugin } = await import('../src/elysia')
+    const warnings: string[] = []
+    const originalWarn = console.warn
+    console.warn = (msg: string) => warnings.push(msg)
+    try {
+      hitlimit({ sqlitePath: './ignored.db' }, () => new Response('ok'))
+      createHitLimit({ sqlitePath: './ignored.db' })
+      elysiaPlugin({ sqlitePath: './ignored.db' })
+    } finally {
+      console.warn = originalWarn
+    }
+    expect(warnings.length).toBe(3)
+    for (const warning of warnings) {
+      expect(warning).toContain('sqlitePath is deprecated and will be ignored')
+      expect(warning).toContain('Use store: sqliteStore({ path }) instead.')
+      expect(warning).toEndWith('See migration guide: https://hitlimit.jointops.dev/docs/guides/migrating-to-2#sqlite-path')
+      expect(warning).not.toContain('/docs/migration/')
+    }
+    expect(fs.existsSync('./ignored.db')).toBe(false)
+    const guide = fs.readFileSync(new URL('../../../docs/src/pages/docs/guides/migrating-to-2.astro', import.meta.url), 'utf8')
+    expect(guide).toContain('id="sqlite-path"')
+    expect(guide).toContain('sqlitePath')
+  })
+
   it('should NOT warn if store is explicitly provided', async () => {
     const handler = (req: Request) => new Response('ok')
     const warnings: string[] = []

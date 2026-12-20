@@ -168,3 +168,228 @@ export function clientIp(
 ): string {
   return clientIpResolver(trustProxy, callReader)(headers, connectionAddress)
 }
+
+const IPV6_SUBNET_HELP =
+  'ipv6Subnet must be a whole number from 1 to 128 (the prefix length IPv6 clients are grouped by, 56 by default), or false to count every IPv6 address on its own'
+
+/**
+ * Validates `ipv6Subnet`. Returns the prefix length (`56` when unset, `128` for
+ * `false`: every address on its own); throws a `ConfigError` for anything else.
+ */
+export function parseIpv6Subnet(value: unknown): number {
+  if (value === undefined) return 56
+  if (value === false) return 128
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 128) return value
+  throw new ConfigError(`${IPV6_SUBNET_HELP} (got ${typeof value === 'string' ? `'${value}'` : String(value)})`)
+}
+
+// Scratch space for the eight 16-bit groups of the address being grouped (the work is
+// synchronous, so one array serves every request and nothing is allocated).
+const groups = [0, 0, 0, 0, 0, 0, 0, 0]
+
+function hexValue(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48 // 0-9
+  if (code >= 97 && code <= 102) return code - 87 // a-f
+  if (code >= 65 && code <= 70) return code - 55 // A-F
+  return -1
+}
+
+// Reads the dotted IPv4 tail of an IPv6 address (ip[from..end)) into groups[at] and
+// groups[at + 1]. False when it is not four numbers from 0 to 255.
+function readIPv4Tail(ip: string, from: number, end: number, at: number): boolean {
+  let part = 0
+  let value = 0
+  let digits = 0
+  let packed = 0
+  for (let i = from; i <= end; i++) {
+    const code = i === end ? 46 : ip.charCodeAt(i)
+    if (code === 46 /* . */) {
+      if (digits === 0 || value > 255 || part === 4) return false
+      packed = packed * 256 + value
+      part++
+      value = 0
+      digits = 0
+    } else if (code >= 48 && code <= 57 && digits < 3) {
+      value = value * 10 + code - 48
+      digits++
+    } else {
+      return false
+    }
+  }
+  if (part !== 4) return false
+  groups[at] = Math.floor(packed / 65536)
+  groups[at + 1] = packed % 65536
+  return true
+}
+
+// Parses an IPv6 address into `groups`. Accepts `::` anywhere, either case, a dotted
+// IPv4 tail, a zone id (`%eth0`, ignored) and `[v6]` / `[v6]:port`. False for anything else.
+function readIPv6(ip: string): boolean {
+  let i = 0
+  let end = ip.length
+  if (ip.charCodeAt(0) === 91 /* [ */) {
+    const close = ip.indexOf(']')
+    if (close === -1) return false
+    if (close !== end - 1) {
+      // Only a port may follow the bracket
+      if (ip.charCodeAt(close + 1) !== 58 || close + 2 === end) return false
+      for (let p = close + 2; p < end; p++) {
+        const code = ip.charCodeAt(p)
+        if (code < 48 || code > 57) return false
+      }
+    }
+    i = 1
+    end = close
+  }
+  const zone = ip.indexOf('%')
+  if (zone !== -1 && zone < end) {
+    if (zone === end - 1) return false
+    end = zone
+  }
+
+  let count = 0
+  let compressAt = -1
+  let value = 0
+  let digits = 0
+  let tokenStart = i
+  if (ip.charCodeAt(i) === 58 /* : */) {
+    // A leading colon must be the start of `::`
+    if (ip.charCodeAt(i + 1) !== 58 || i + 1 >= end) return false
+    compressAt = 0
+    i += 2
+    tokenStart = i
+  }
+  for (; i < end; i++) {
+    const code = ip.charCodeAt(i)
+    if (code === 58 /* : */) {
+      if (digits === 0 || count === 8) return false
+      groups[count++] = value
+      value = 0
+      digits = 0
+      if (i + 1 === end) return false // a single trailing colon
+      if (ip.charCodeAt(i + 1) === 58) {
+        if (compressAt !== -1) return false
+        compressAt = count
+        i++
+      }
+      tokenStart = i + 1
+    } else if (code === 46 /* . */) {
+      if (count > 6 || !readIPv4Tail(ip, tokenStart, end, count)) return false
+      count += 2
+      digits = 0
+      break
+    } else {
+      const digit = hexValue(code)
+      if (digit === -1 || digits === 4) return false
+      value = value * 16 + digit
+      digits++
+    }
+  }
+  if (digits > 0) {
+    if (count === 8) return false
+    groups[count++] = value
+  }
+
+  if (compressAt === -1) return count === 8
+  if (count > 7) return false
+  // Move what followed `::` to the end and fill the gap with zeros
+  const tail = count - compressAt
+  for (let t = 1; t <= tail; t++) groups[8 - t] = groups[count - t]
+  for (let g = compressAt; g < 8 - tail; g++) groups[g] = 0
+  return true
+}
+
+const HEX = '0123456789abcdef'
+
+// `groups` as RFC 5952 text: lower-case, no leading zeros, the longest run of two or
+// more zero groups (the first, when two are as long) written as `::`.
+function formatGroups(): string {
+  let bestStart = -1
+  let bestLength = 1
+  let runStart = -1
+  for (let g = 0; g <= 8; g++) {
+    if (g < 8 && groups[g] === 0) {
+      if (runStart === -1) runStart = g
+    } else if (runStart !== -1) {
+      if (g - runStart > bestLength) {
+        bestStart = runStart
+        bestLength = g - runStart
+      }
+      runStart = -1
+    }
+  }
+  let text = ''
+  for (let g = 0; g < 8; g++) {
+    if (g === bestStart) {
+      text += '::'
+      g += bestLength - 1
+    } else {
+      if (g !== 0 && g !== bestStart + bestLength) text += ':'
+      const value = groups[g]
+      if (value > 0xfff) text += HEX[value >> 12]
+      if (value > 0xff) text += HEX[(value >> 8) & 15]
+      if (value > 0xf) text += HEX[(value >> 4) & 15]
+      text += HEX[value & 15]
+    }
+  }
+  return text
+}
+
+// ip contains a colon and prefix is 1 to 127
+function groupIPv6(ip: string, prefix: number): string {
+  // IPv4 clients on a dual-stack socket (`::ffff:1.2.3.4`) and the loopback address,
+  // as servers report them: kept as they are, without parsing
+  if (ip === '::1' || (ip.charCodeAt(6) === 58 && ip.startsWith('::ffff:') && ip.indexOf('.', 7) !== -1)) return ip
+  if (!readIPv6(ip)) return ip
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0) {
+    // IPv4-mapped in any spelling (`::FFFF:1.2.3.4`, `::ffff:102:304`), and `::1` written out
+    if (groups[5] === 0xffff) return ip
+    if (groups[5] === 0 && groups[6] === 0 && groups[7] === 1) return ip
+  }
+  const whole = prefix >> 4
+  const rest = prefix & 15
+  if (rest !== 0) groups[whole] &= 0xffff << (16 - rest)
+  for (let g = rest === 0 ? whole : whole + 1; g < 8; g++) groups[g] = 0
+  return formatGroups() + '/' + prefix
+}
+
+/**
+ * The network an IPv6 address belongs to, as a rate-limit key: `2001:db8:abcd:12ff::1`
+ * with the default prefix of 56 gives `'2001:db8:abcd:1200::/56'`. One IPv6 customer
+ * usually controls a whole /56 or /64, so counting per address lets them dodge a limit
+ * by changing address; counting per network does not.
+ *
+ * The default key does this already (see the `ipv6Subnet` option). Use this in a custom
+ * `key` function. Anything that is not a plain IPv6 address is returned unchanged:
+ * IPv4, IPv4-mapped IPv6 (`::ffff:1.2.3.4`), the loopback address `::1`, and text that
+ * is not an address. A zone id (`fe80::1%eth0`) is dropped. `false` or `128` as the
+ * prefix returns the address unchanged.
+ *
+ * @example
+ * hitlimit({ key: (req) => `${req.params.tenant}:${ipv6Subnet(req.ip ?? 'unknown')}` })
+ */
+export function ipv6Subnet(ip: string, prefix: number | false = 56): string {
+  const bits = parseIpv6Subnet(prefix)
+  if (bits === 128 || typeof ip !== 'string' || ip.indexOf(':') === -1) return ip
+  return groupIPv6(ip, bits)
+}
+
+/**
+ * Wraps an adapter's default-key function so IPv6 addresses are grouped by the
+ * `ipv6Subnet` option, once, at start-up. Returns `key` itself when grouping is off.
+ * A key without a colon (IPv4, 'unknown') costs one `indexOf`.
+ */
+export function withIpv6Subnet<TKey extends (source: any, extra?: any) => string>(option: unknown, key: TKey): TKey {
+  const prefix = parseIpv6Subnet(option)
+  if (prefix === 128) return key
+  // The last address grouped and its key: a client's requests tend to come in runs
+  let lastAddress = ''
+  let lastKey = ''
+  return ((source: any, extra?: any) => {
+    const address = key(source, extra)
+    if (address.indexOf(':') === -1) return address
+    if (address === lastAddress) return lastKey
+    lastAddress = address
+    return (lastKey = groupIPv6(address, prefix))
+  }) as TKey
+}

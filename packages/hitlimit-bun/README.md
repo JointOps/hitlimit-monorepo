@@ -65,6 +65,7 @@ Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 a
 | `hitlimit({}, handler)` | 100 requests per minute per client IP (from `server.requestIP()`), counted in memory, with a JSON 429 body |
 | nothing | `RateLimit-Limit` / `-Remaining` / `-Reset`, `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
+| nothing | IPv6 clients are counted by their /56 network, so switching address inside one subnet does not dodge the limit. `ipv6Subnet` changes the prefix length, `false` turns it off |
 | `store: sqliteStore({ path: './ratelimit.db' })` | Persistence through Bun's built-in `bun:sqlite`: no native addon to compile, no driver to install |
 | `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
@@ -121,7 +122,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 Bun.serve({ port: 3000, fetch: app.fetch })
 ```
 
-Need to check the limit yourself? `createHitLimit(...).check(req, server)` returns the 429 `Response` or `null`:
+Need to check the limit yourself? `createHitLimit(...).check(req, server)` gives the 429 `Response`, or `null` when the request may continue. It returns the value directly when the key, `skip` and store are all synchronous, and a promise otherwise, so always `await` it:
 
 ```typescript
 import { createHitLimit } from '@joint-ops/hitlimit-bun'

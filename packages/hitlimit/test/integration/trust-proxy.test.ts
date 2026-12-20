@@ -80,7 +80,9 @@ describe('trustProxy: Express', () => {
   })
 
   it('cloudflare: reads CF-Connecting-IP', async () => {
-    expect(await run({ trustProxy: 'cloudflare' }, { 'cf-connecting-ip': '2001:DB8::7', 'x-forwarded-for': '6.6.6.6' })).toBe('2001:db8::7')
+    expect(await run({ trustProxy: 'cloudflare', ipv6Subnet: false }, { 'cf-connecting-ip': '2001:DB8::7', 'x-forwarded-for': '6.6.6.6' })).toBe('2001:db8::7')
+    // By default an IPv6 client is counted by its /56 network (see ipv6-subnet.test.ts)
+    expect(await run({ trustProxy: 'cloudflare' }, { 'cf-connecting-ip': '2001:DB8::7', 'x-forwarded-for': '6.6.6.6' })).toBe('2001:db8::/56')
   })
 
   it('a custom key wins over trustProxy', async () => {

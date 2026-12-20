@@ -16,6 +16,14 @@ import { logFallback, logRecovered, logResetFailed } from './log.js'
 //   probe that has not settled after another `retryMs` is given up on: the next call probes
 //   again, and the late answer of the old probe changes nothing.
 //
+// Refunds (a negative cost: what a blocked or refunded request counted is handed back)
+// belong to the store that counted the request, so they follow two extra rules:
+// - a refund that fails on the primary is not replayed on the fallback, which never counted
+//   the request: it still opens the circuit, and the error goes to the caller (the counters
+//   log `hitlimit: refund failed` and leave the request counted);
+// - a refund is never the probe: while the circuit is open it goes to the fallback, where
+//   the request it belongs to was counted, and the next call that counts probes the primary.
+//
 // The wrapper only exists when `fallback` is set, so the default configuration never runs
 // any of this. A synchronous primary and fallback (memory, SQLite) stay synchronous: a call
 // returns a plain value, and a primary that throws is answered by the fallback in the same call.
@@ -33,6 +41,10 @@ type AnyFn = (...args: unknown[]) => unknown
 
 const isThenable = (value: unknown): value is Promise<unknown> =>
   value !== null && typeof value === 'object' && typeof (value as Promise<unknown>).then === 'function'
+
+// hit, hitBucket and hitSliding all take the cost as their 4th argument
+const isRefund = (name: string, args: unknown[]): boolean =>
+  typeof args[3] === 'number' && args[3] < 0 && (name === 'hit' || name === 'hitBucket' || name === 'hitSliding')
 
 // A fallback answer handed on through a promise: a store may reuse one result object for
 // every call (the memory store does), and another request's call could change it before
@@ -95,6 +107,8 @@ export function fallbackStore(
       epoch++
       logFallback(logger, error, retryMs)
     }
+    // The fallback never counted what this refund gives back
+    if (isRefund(name, args)) throw error
     return onFallback(name, args)
   }
 
@@ -127,7 +141,7 @@ export function fallbackStore(
     if (forced !== null) return (forced as unknown as Record<string, AnyFn>)[name].apply(forced, args)
     if (state === CLOSED) return onPrimary(name, args, false)
     const now = Date.now()
-    if (now >= retryAt) {
+    if (now >= retryAt && !isRefund(name, args)) {
       // First probe, or one in flight for longer than retryMs: (re)try the primary
       state = PROBING
       retryAt = now + retryMs

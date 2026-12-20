@@ -17,25 +17,52 @@ export interface HitLimitOptions<TRequest = any> {
   onStoreError?: StoreErrorHandler<TRequest>
   skip?: SkipFunction<TRequest>
   logger?: HitLimitLogger
-  /** Ban configuration. IPs that exceed the rate limit `threshold` times get banned for `duration`. */
+  /**
+   * Ban configuration. A key (by default the client address) that is blocked `threshold`
+   * times within `duration` is banned for `duration`: every request is rejected until the ban ends.
+   */
   ban?: BanConfig
   /** Group identifier for shared rate limits. Static string or function that resolves per-request. */
   group?: string | GroupIdResolver<TRequest>
   /**
    * Where the default key reads the client address from. Ignored when you pass `key`.
    *
-   * - unset / `false`: the connection address (Express, NestJS and Fastify keep using
-   *   `req.ip`, so their own `trust proxy` settings still apply).
-   * - a number `n`: you run `n` proxies; the client is the `n`-th `X-Forwarded-For`
+   * - unset (default): each adapter's own default. Express, NestJS, Fastify and Koa use the
+   *   framework's `req.ip` / `ctx.ip`, so the framework's own proxy setting (`trust proxy`,
+   *   `trustProxy`, `app.proxy`) still applies. Node.js HTTP, Hono, h3, `Bun.serve` and Elysia
+   *   use the connection address. `@joint-ops/hitlimit/web`, which has no connection to read,
+   *   uses the first `X-Forwarded-For` entry (which a client can forge) and warns once.
+   * - `false` or `0`: always the connection address, read from the socket. On Express, NestJS,
+   *   Fastify and Koa this is not `req.ip`: the framework's proxy setting no longer applies.
+   *   `@joint-ops/hitlimit/web` throws a `ConfigError`, because it has no connection address.
+   * - a number `n` of 1 or more: you run `n` proxies; the client is the `n`-th `X-Forwarded-For`
    *   entry from the right. Entries further left were sent by the client and are ignored.
    * - `true`: same as `1`.
    * - `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'`: the header that platform sets
    *   (`CF-Connecting-IP`, `X-Vercel-Forwarded-For`, `Fly-Client-IP`, right-most `X-Forwarded-For`).
    *
    * A missing, too short or malformed header falls back to the connection address,
-   * or `'unknown'` where the runtime has none.
+   * or `'unknown'` where the runtime has none. Any other value throws a `ConfigError`
+   * when the limiter is created.
    */
   trustProxy?: TrustProxy
+  /**
+   * How the default key groups IPv6 clients. Default `56`. Ignored when you pass `key`.
+   *
+   * One IPv6 customer usually controls a whole /56 or /64, so a limit counted per address
+   * is dodged by changing address. The default key therefore counts an IPv6 client by its
+   * network: `2001:db8:abcd:12ff::1` is counted under `'2001:db8:abcd:1200::/56'`, which is
+   * also what `info.key` shows and what `get` / `reset` take as a string.
+   *
+   * - a whole number from 1 to 128: the prefix length (`64` for one network per /64).
+   * - `false` or `128`: every IPv6 address on its own (the 1.x behaviour).
+   *
+   * IPv4 clients are not affected, including IPv4-mapped IPv6 (`::ffff:1.2.3.4`); the
+   * loopback address `::1` is kept as it is. Any other value throws a `ConfigError` when
+   * the limiter is created. For a custom `key`, the `ipv6Subnet(ip, prefix)` function
+   * exported by the package does the same grouping.
+   */
+  ipv6Subnet?: number | false
   /**
    * How much one request counts. Default `1`.
    *
@@ -55,7 +82,8 @@ export interface HitLimitOptions<TRequest = any> {
    *
    * Use instead of `limit` / `window` / `tiers`. A request blocked by one rule counts
    * against none of them. The headers describe the rule with the least left, and
-   * `info.policy` names it (the rule's `name`, or its window as written, e.g. `'1s'`).
+   * `info.policy` names it (the rule's `name`, or its window as written, e.g. `'1s'`; a window
+   * given in milliseconds is named like `'1000ms'`).
    * Needs a store with `peek` and `supportsCost` (every built-in store).
    */
   limits?: LimitRule[]
@@ -71,7 +99,8 @@ export interface HitLimitOptions<TRequest = any> {
   algorithm?: Algorithm
   /**
    * `algorithm: 'token-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
-   * Default: `limit`. The refill rate stays `limit` per `window`.
+   * Default: `limit`. The refill rate stays `limit` per `window`. Cannot be combined with
+   * `tiers` or `limits` (each tier's or rule's `limit` is its bucket size).
    */
   burst?: number
   /**
@@ -83,20 +112,25 @@ export interface HitLimitOptions<TRequest = any> {
    * Every request is counted when it arrives (so concurrent requests are still limited)
    * and refunded when its response turns out to be a success. A response that never
    * finishes (the client disconnects first) is not refunded. Blocked (429) responses
-   * from hitlimit are never refunded. Needs a store with `supportsCost` (every built-in store).
+   * from hitlimit are never refunded. `check()`-style APIs (`createHitLimit()`) never see the
+   * response: call `limiter.refund(request, status)` yourself. Needs a store with
+   * `supportsCost`, or with `algorithm: 'token-bucket'` only `hitBucket` (every built-in
+   * store has both); other stores throw a `ConfigError` when the limiter is created.
    */
   skipSuccessfulRequests?: boolean
   /**
    * Count only requests whose response is a success (see `isFailure`). Default `false`.
    * Requests that fail (5xx from a broken dependency, 4xx from bad input) are refunded
    * when their response is sent, so they do not use up the client's limit.
-   * Cannot be combined with `skipSuccessfulRequests` (nothing would ever count).
+   * Cannot be combined with `skipSuccessfulRequests` (nothing would ever count). The same
+   * rules and store requirements as `skipSuccessfulRequests` apply.
    */
   skipFailedRequests?: boolean
   /**
    * Decides whether a response counts as a failure for `skipSuccessfulRequests` and
    * `skipFailedRequests`. Receives the response status code. Default: `status >= 400`.
-   * An error thrown by the handler counts as status 500.
+   * Where the adapter sees an error thrown by the handler, it counts as the error's own
+   * `status` / `statusCode` when it has one (100 to 599), else as status 500.
    */
   isFailure?: (status: number) => boolean
   /**
@@ -116,12 +150,15 @@ export interface HitLimitOptions<TRequest = any> {
    *
    * Counts on an in-process fallback are per process and start from zero, so during an
    * outage each process allows up to `limit`; bans recorded on `store` are not known to it.
-   * Has no effect without `store` (the default memory store does not fail).
+   * Has no effect without `store` (the default memory store does not fail). The fallback
+   * must be a different store from `store`, and must support what the other options need
+   * (`cost`, `limits`, the algorithm), or a `ConfigError` is thrown when the limiter is created.
    */
   fallback?: boolean | 'memory' | HitLimitStore
   /**
    * With `fallback`: how long the failing store is left alone before one request tries it
-   * again. Default `'1s'`. A string like `'5s'` or milliseconds.
+   * again. Default `'1s'`. A string like `'5s'` or milliseconds. Setting it without
+   * `fallback` throws a `ConfigError`.
    */
   fallbackRetry?: string | number
   /**
@@ -132,13 +169,21 @@ export interface HitLimitOptions<TRequest = any> {
    * - `{ maxWait, maxQueue }`: your own limits (`maxWait`: a string like `'2s'` or ms;
    *   `maxQueue`: waiting requests per key).
    *
-   * A request whose wait would exceed `maxWait`, or that finds `maxQueue` requests already
-   * waiting for its key, gets the normal 429 straight away. Waiters for a key are served in
+   * A request that is certain not to fit within `maxWait`, or that finds `maxQueue` requests
+   * already waiting for its key, gets the normal 429 straight away. Any other blocked request
+   * waits, and still gets the 429 if `maxWait` runs out before it fits (for example when
+   * other processes sharing the store take the room first). Waiters for a key are served in
    * arrival order. A client that disconnects while waiting leaves the queue. Banned requests
-   * are never queued. Works with every algorithm; `'token-bucket'` and `'sliding-window'`
-   * give short, even waits. Waiting requests hold their connection open, so keep `maxWait`
-   * and `maxQueue` small. Only available on adapters that handle the request (middleware,
-   * `withHitLimit`, Bun's `hitlimit(options, handler)`), not on `check()`-style APIs.
+   * are never queued, and neither is a request whose `cost` is above the limit. Works with
+   * every algorithm; `'token-bucket'` and `'sliding-window'` give short, even waits. Waiting
+   * requests hold their connection open, so keep `maxWait` and `maxQueue` small.
+   *
+   * Only available on adapters that handle the request (middleware, plugins, the NestJS
+   * guard, `withHitLimit`, Bun's `hitlimit(options, handler)`). `check()`-style APIs
+   * (`createHitLimit().check()` / `.limit()`) throw a `ConfigError` when created with it.
+   * A waiting request is checked again and gives back what a blocked check counted, so the
+   * store needs `supportsCost`, or with `algorithm: 'token-bucket'` only `hitBucket` (every
+   * built-in store has both); other stores throw a `ConfigError` when the limiter is created.
    */
   queue?: boolean | QueueOptions
 }

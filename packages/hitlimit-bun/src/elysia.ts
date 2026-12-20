@@ -11,7 +11,7 @@ import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
@@ -75,9 +75,12 @@ const setHeader: HeaderSink<Record<string, unknown>> = (headers, name, value) =>
  * `trustProxy` the address your proxy reports (falling back to `server.requestIP`).
  */
 function addressKeyFor(options: ElysiaHitLimitOptions): (request: Request, server: ElysiaServer | null | undefined) => string {
-  if (options.trustProxy === undefined) return (request, server) => server?.requestIP(request)?.address || 'unknown'
+  type AddressKey = (request: Request, server: ElysiaServer | null | undefined) => string
+  if (options.trustProxy === undefined) {
+    return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (request, server) => server?.requestIP(request)?.address || 'unknown')
+  }
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (request, server) => resolve(request, server?.requestIP(request)?.address)
+  return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (request, server) => resolve(request, server?.requestIP(request)?.address))
 }
 
 const isThenable = <T>(value: unknown): value is PromiseLike<T> =>
@@ -117,14 +120,14 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
       '[hitlimit-bun] DEPRECATION WARNING: ' +
       'sqlitePath is deprecated and will be ignored. ' +
       'Use store: sqliteStore({ path }) instead. ' +
-      'See migration guide: https://hitlimit.jointops.dev/docs/migration/v1.1.0'
+      'See migration guide: https://hitlimit.jointops.dev/docs/guides/migrating-to-2#sqlite-path'
     )
   }
 
   const store = options.store ?? memoryStore()
   const addressKey = addressKeyFor(options)
   const defaultKey = options.trustProxy === undefined
-    ? getDefaultKey
+    ? withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
     : (ctx: ElysiaHitLimitContext) => addressKey(ctx.request, ctx.server)
   const config = resolveConfig(options, store, defaultKey)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
