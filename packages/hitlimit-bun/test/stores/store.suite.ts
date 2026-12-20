@@ -197,9 +197,11 @@ export function describeStore(t: TestApi, c: StoreCase): void {
       it('the ban ends after its duration', async () => {
         if (!available) return
         const key = freshKey()
-        await store.hitWithBan!(key, 150, 1, 1, 200)
-        expect((await store.hitWithBan!(key, 150, 1, 1, 200)).banned).toBe(true)
-        await sleep(300)
+        // The window is long enough that a slow first call cannot expire it
+        // before the second one lands; the sleep outlasts both window and ban.
+        await store.hitWithBan!(key, 1000, 1, 1, 300)
+        expect((await store.hitWithBan!(key, 1000, 1, 1, 300)).banned).toBe(true)
+        await sleep(1100)
         expect(await store.hitWithBan!(key, WINDOW, 1, 1, 200)).toMatchObject({ count: 1, banned: false })
       })
 
