@@ -45,7 +45,7 @@ Every framework, against the rate limiter people usually reach for on it. Same m
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-frameworks-dark.svg">
-  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.3M ops/s, express-rate-limit 750K ops/s (hitlimit 8.4x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~59K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 235K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.1x faster). NestJS: hitlimit 482K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.8x faster)." src="../../assets/charts/node-frameworks.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.3M ops/s, express-rate-limit 750K ops/s (hitlimit 8.4x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~60K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 245K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.2x faster). NestJS: hitlimit ~480K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.8x faster)." src="../../assets/charts/node-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_FRAMEWORKS -->
@@ -272,9 +272,9 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 | Store only | ~13M | rate-limiter-flexible: ~2.9M | hitlimit 4.5x |
 | Express | ~6.3M | express-rate-limit: 750K | hitlimit 8.4x |
 | Express | ~6.3M | rate-limiter-flexible: ~2.2M | hitlimit 2.9x |
-| Fastify | ~59K | @fastify/rate-limit: 61.2K | within noise (@fastify/rate-limit slightly higher) |
-| Hono | 235K | hono-rate-limiter: 211K | hitlimit 1.1x |
-| NestJS | 482K | @nestjs/throttler: 128K | hitlimit 3.8x |
+| Fastify | ~60K | @fastify/rate-limit: 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Hono | 245K | hono-rate-limiter: 211K | hitlimit 1.2x |
+| NestJS | ~480K | @nestjs/throttler: 128K | hitlimit 3.8x |
 
 Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
 <!-- /BENCH:NODE_COMPETITOR_TABLE -->
@@ -298,7 +298,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 </details>
 
 <!-- BENCH:NOTE -->
-> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4, median of 2 passes), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
 ---

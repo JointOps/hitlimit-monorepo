@@ -45,7 +45,7 @@ Each Bun framework against its usual rate limiter. Same machine, same scenario, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-frameworks-dark.svg">
-  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.7x faster). Elysia: hitlimit 638K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit 426K ops/s, hono-rate-limiter 379K ops/s (hitlimit 1.1x faster)." src="../../assets/charts/bun-frameworks.svg">
+  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.7x faster). Elysia: hitlimit 638K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit 426K ops/s, hono-rate-limiter 379K ops/s (within noise)." src="../../assets/charts/bun-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_FRAMEWORKS -->
@@ -227,7 +227,7 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/bun-network-dark.svg">
-  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible ~130K ops/s (hitlimit 1.5x faster). Store only · Postgres · 64 calls in flight: hitlimit ~22K ops/s, rate-limiter-flexible 17.6K ops/s (hitlimit 1.3x faster). Store only · MongoDB · 64 calls in flight: hitlimit ~15K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit ~4.4K ops/s, rate-limiter-flexible 3.3K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 145K ops/s, hono-rate-limiter 116K ops/s (hitlimit 1.3x faster)." src="../../assets/charts/bun-network.svg">
+  <img alt="Bun: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible ~130K ops/s (hitlimit 1.5x faster). Store only · Postgres · 64 calls in flight: hitlimit ~22K ops/s, rate-limiter-flexible 17.6K ops/s (hitlimit 1.3x faster). Store only · MongoDB · 64 calls in flight: hitlimit ~15K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit ~4.4K ops/s, rate-limiter-flexible 3.2K ops/s (hitlimit 1.4x faster). Hono · Redis · 64 calls in flight: hitlimit 145K ops/s, hono-rate-limiter 116K ops/s (hitlimit 1.3x faster)." src="../../assets/charts/bun-network.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_NETWORK -->
@@ -240,7 +240,7 @@ Every option with its default: [Bun API reference](https://hitlimit.jointops.dev
 |-----------|----------|------------|--------|
 | Store only | ~12M | rate-limiter-flexible: ~2.5M | hitlimit 4.7x |
 | Elysia | 638K | elysia-rate-limit: 301K | hitlimit 2.1x |
-| Hono | 426K | hono-rate-limiter: 379K | hitlimit 1.1x |
+| Hono | 426K | hono-rate-limiter: 379K | within noise |
 
 Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
 <!-- /BENCH:BUN_COMPETITOR_TABLE -->
@@ -264,7 +264,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 </details>
 
 <!-- BENCH:NOTE -->
-> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4, median of 2 passes), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
 ---

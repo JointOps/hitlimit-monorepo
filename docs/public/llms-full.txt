@@ -508,7 +508,7 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 ## Performance Benchmarks
 
 <!-- BENCH:LLMS_BENCHMARKS -->
-> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4, median of 2 passes), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 
 ### Head to head (10,000 unique IPs)
 
@@ -525,18 +525,18 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 | Node.js | Express | Postgres (64 in flight) | rate-limiter-flexible | 17.8K | 16.7K | within noise |
 | Node.js | Express | MongoDB (64 in flight) | rate-limiter-flexible | ~14K | ~12K | within noise |
 | Node.js | Express | MySQL (64 in flight) | rate-limiter-flexible | 4.3K | 3.4K | hitlimit 1.3x |
-| Node.js | Fastify | Memory | @fastify/rate-limit | ~59K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Node.js | Fastify | Memory | @fastify/rate-limit | ~60K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
 | Node.js | Fastify | Redis (64 in flight) | @fastify/rate-limit | 45.8K | ~33K | hitlimit 1.4x |
-| Node.js | Hono | Memory | hono-rate-limiter | 235K | 211K | hitlimit 1.1x |
+| Node.js | Hono | Memory | hono-rate-limiter | 245K | 211K | hitlimit 1.2x |
 | Node.js | Hono | Redis (64 in flight) | hono-rate-limiter | ~110K | 77.4K | hitlimit 1.5x |
-| Node.js | NestJS | Memory | @nestjs/throttler | 482K | 128K | hitlimit 3.8x |
+| Node.js | NestJS | Memory | @nestjs/throttler | ~480K | 128K | hitlimit 3.8x |
 | Bun | Store only | Memory | rate-limiter-flexible | ~12M | ~2.5M | hitlimit 4.7x |
 | Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
 | Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
 | Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
-| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.3K | within noise |
+| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.2K | hitlimit 1.4x |
 | Bun | Elysia | Memory | elysia-rate-limit | 638K | 301K | hitlimit 2.1x |
-| Bun | Hono | Memory | hono-rate-limiter | 426K | 379K | hitlimit 1.1x |
+| Bun | Hono | Memory | hono-rate-limiter | 426K | 379K | within noise |
 | Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |
 
 10,000 unique IPs, ops/sec. Network stores are shown with 64 calls in flight; one call at a time they are bound by the round-trip and land close together (every scenario and mode is on the benchmarks page). Figures marked ~ had a run-to-run spread of 15% or more.

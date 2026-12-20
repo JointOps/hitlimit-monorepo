@@ -55,7 +55,7 @@ Each framework against the rate limiter people usually reach for on it. Same mac
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/charts/node-frameworks-dark.svg">
-  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.3M ops/s, express-rate-limit 750K ops/s (hitlimit 8.4x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~59K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 235K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.1x faster). NestJS: hitlimit 482K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.8x faster)." src="./assets/charts/node-frameworks.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.3M ops/s, express-rate-limit 750K ops/s (hitlimit 8.4x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~60K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 245K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.2x faster). NestJS: hitlimit ~480K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.8x faster)." src="./assets/charts/node-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_FRAMEWORKS -->
@@ -64,7 +64,7 @@ Each framework against the rate limiter people usually reach for on it. Same mac
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./assets/charts/bun-frameworks-dark.svg">
-  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.7x faster). Elysia: hitlimit 638K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit 426K ops/s, hono-rate-limiter 379K ops/s (hitlimit 1.1x faster)." src="./assets/charts/bun-frameworks.svg">
+  <img alt="Bun: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~12M ops/s, rate-limiter-flexible ~2.5M ops/s (hitlimit 4.7x faster). Elysia: hitlimit 638K ops/s, elysia-rate-limit 301K ops/s (hitlimit 2.1x faster). Hono: hitlimit 426K ops/s, hono-rate-limiter 379K ops/s (within noise)." src="./assets/charts/bun-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_BUN_FRAMEWORKS -->
@@ -99,18 +99,18 @@ Each framework against the rate limiter people usually reach for on it. Same mac
 | Node.js | Express | Postgres (64 in flight) | rate-limiter-flexible | 17.8K | 16.7K | within noise |
 | Node.js | Express | MongoDB (64 in flight) | rate-limiter-flexible | ~14K | ~12K | within noise |
 | Node.js | Express | MySQL (64 in flight) | rate-limiter-flexible | 4.3K | 3.4K | hitlimit 1.3x |
-| Node.js | Fastify | Memory | @fastify/rate-limit | ~59K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Node.js | Fastify | Memory | @fastify/rate-limit | ~60K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
 | Node.js | Fastify | Redis (64 in flight) | @fastify/rate-limit | 45.8K | ~33K | hitlimit 1.4x |
-| Node.js | Hono | Memory | hono-rate-limiter | 235K | 211K | hitlimit 1.1x |
+| Node.js | Hono | Memory | hono-rate-limiter | 245K | 211K | hitlimit 1.2x |
 | Node.js | Hono | Redis (64 in flight) | hono-rate-limiter | ~110K | 77.4K | hitlimit 1.5x |
-| Node.js | NestJS | Memory | @nestjs/throttler | 482K | 128K | hitlimit 3.8x |
+| Node.js | NestJS | Memory | @nestjs/throttler | ~480K | 128K | hitlimit 3.8x |
 | Bun | Store only | Memory | rate-limiter-flexible | ~12M | ~2.5M | hitlimit 4.7x |
 | Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
 | Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
 | Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
-| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.3K | within noise |
+| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.2K | hitlimit 1.4x |
 | Bun | Elysia | Memory | elysia-rate-limit | 638K | 301K | hitlimit 2.1x |
-| Bun | Hono | Memory | hono-rate-limiter | 426K | 379K | hitlimit 1.1x |
+| Bun | Hono | Memory | hono-rate-limiter | 426K | 379K | within noise |
 | Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |
 
 10,000 unique IPs, ops/sec. Network stores are shown with 64 calls in flight; one call at a time they are bound by the round-trip and land close together (every scenario and mode is on the benchmarks page). Figures marked ~ had a run-to-run spread of 15% or more.
@@ -119,7 +119,7 @@ Each framework against the rate limiter people usually reach for on it. Same mac
 </details>
 
 <!-- BENCH:NOTE -->
-> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4, median of 2 passes), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
 Every store, the 2.0 algorithms, what each option costs, Upstash and Redis Cluster: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · method and commands to run them yourself: [`benchmarks/README.md`](./benchmarks/README.md).
