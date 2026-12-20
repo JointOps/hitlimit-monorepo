@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - 2026-12-20
 
+Upgrading from 1.x? The [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) lists every breaking change and what to do about it.
+
 ### Added
 
 - **KiviDB store** (`@joint-ops/hitlimit/stores/kividb`, `@joint-ops/hitlimit-bun/stores/kividb`): thin wrapper over the Redis store for KiviDB, a Redis-compatible database. Requires a Lua-enabled KiviDB build (the `-lua` or `-full` image); tested against KiviDB 1.3.0.
