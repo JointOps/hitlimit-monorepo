@@ -239,6 +239,7 @@ hitlimit({
 | group | string \| (req) => string | undefined | Namespaces the key as group:<id>:<key> |
 | response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
 | trustProxy | boolean \| number \| 'cloudflare' \| 'vercel' \| 'fly' \| 'aws' | unset (connection address) | Where the default key reads the client address behind a proxy: n = the n-th X-Forwarded-For entry from the right (true = 1); a platform = CF-Connecting-IP, X-Vercel-Forwarded-For, Fly-Client-IP, right-most X-Forwarded-For. Missing/malformed header falls back to the connection address, else 'unknown'. Ignored when key is set; invalid value throws ConfigError |
+| ipv6Subnet | number \| false | 56 | How the default key groups IPv6 clients: by the network of that prefix length (1-128), so '2001:db8:abcd:12ff::1' is counted under the key '2001:db8:abcd:1200::/56' (also what info.key shows and get/reset take). false or 128 = every address on its own (1.x behaviour). IPv4, IPv4-mapped IPv6 (::ffff:1.2.3.4) and ::1 are unchanged. Ignored when key is set (use the exported ipv6Subnet(ip, prefix?) helper in a custom key); invalid value throws ConfigError |
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; with fallback, warn on switching to the fallback store and info on recovery, once each; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
@@ -581,7 +582,7 @@ later releases may differ. Dependency counts are `dependencies` in package.json,
 https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (tested 8.7.6, MIT, 2 dependencies: debug and ip-address, Express only)
-- express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/requestPropertyName/identifier/validate options, ipv6Subnet (IPv6 clients grouped by subnet in the default key), a much larger community
+- express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/requestPropertyName/identifier/validate options, a much larger community (both group IPv6 clients by /56 in the default key: ipv6Subnet)
 - hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 11 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
@@ -594,7 +595,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
 ### vs @nestjs/throttler (tested 6.8.0, MIT, 0 dependencies, NestJS only)
-- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, ipv6SubnetPrefix, limit/ttl/blockDuration as functions, seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
+- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, limit/ttl/blockDuration as functions, seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
 - hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, groups, RateLimit-* headers alongside X-RateLimit-*, a choice of algorithm including token bucket, cost, skipSuccessfulRequests/skipFailedRequests, queue, fallback, use outside NestJS
 
 ### vs hono-rate-limiter (tested 0.5.5, MIT, 0 dependencies, Hono only)

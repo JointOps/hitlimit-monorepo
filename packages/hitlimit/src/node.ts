@@ -8,7 +8,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -22,9 +22,9 @@ function getDefaultKey(req: IncomingMessage): string {
 const readHeader = (req: IncomingMessage, name: string) => req.headers[name] as string | undefined
 
 function defaultKeyFor(options: HitLimitOptions<IncomingMessage>): (req: IncomingMessage) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (req) => resolve(req, req.socket?.remoteAddress)
+  return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
 
 export type { LimiterControls }

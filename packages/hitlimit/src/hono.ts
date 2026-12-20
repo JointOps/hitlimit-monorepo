@@ -8,7 +8,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -45,7 +45,7 @@ const NO_ADDRESS =
  * once (to `logger`, or `console.warn` once per process).
  */
 function defaultKeyFor(options: HitLimitOptions<Context>): (c: Context) => string {
-  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  const resolve = withIpv6Subnet(options.ipv6Subnet, clientIpResolver(options.trustProxy, readHeader))
   const logger = options.logger
   let warned = false
   return (c) => {

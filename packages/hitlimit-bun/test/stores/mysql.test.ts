@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test'
 import { mysqlStore } from '../../src/stores/mysql'
-import type { HitLimitStore } from '@joint-ops/hitlimit-types'
+import { ConfigError, type HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const MYSQL_HOST = process.env.MYSQL_HOST || 'localhost'
 const MYSQL_PORT = parseInt(process.env.MYSQL_PORT || '3306')
@@ -450,6 +450,37 @@ describe('MySQLStore server clock in a session time zone with DST', () => {
       expect(later.tokens).toBeCloseTo(6, 6)
     } finally {
       await pool.query('SET timestamp = DEFAULT')
+      store.shutdown?.()
+    }
+  })
+})
+
+// Needs no database: the prefix goes into every statement as an identifier, so anything
+// that is not a plain identifier is refused when the store is built.
+describe('mysqlStore tablePrefix validation', () => {
+  const calls: unknown[] = []
+  const record = async (...args: unknown[]) => { calls.push(args); return { rows: [], rowCount: 0 } }
+  const fakePool = { query: record, execute: record }
+
+  for (const bad of ['bad-prefix', 'bad;prefix', 'bad prefix', 'bad.prefix', '1bad', '', 'x; DROP TABLE users; --', 'a`b', 'a"b']) {
+    it(`rejects ${JSON.stringify(bad)} with a ConfigError before any SQL runs`, () => {
+      calls.length = 0
+      let thrown: unknown
+      try { mysqlStore({ pool: fakePool, tablePrefix: bad }) } catch (error) { thrown = error }
+      expect(thrown).toBeInstanceOf(ConfigError)
+      expect((thrown as ConfigError).code).toBe('CONFIG_ERROR')
+      expect((thrown as ConfigError).message).toBe(`Invalid tablePrefix: ${bad}`)
+      expect(calls).toEqual([])
+    })
+  }
+
+  it('rejects a tablePrefix that is not a string', () => {
+    expect(() => mysqlStore({ pool: fakePool, tablePrefix: 5 as any })).toThrow(ConfigError)
+  })
+
+  it('accepts letters, digits and underscores, and the default', () => {
+    for (const tablePrefix of ['my_app_v2', '_private', 'A1', undefined]) {
+      const store = mysqlStore({ pool: fakePool, tablePrefix, skipTableCreation: true })
       store.shutdown?.()
     }
   })

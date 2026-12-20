@@ -11,7 +11,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import type { TierConfig } from '@joint-ops/hitlimit-types'
 import { checkStandardHeaders } from './headers.js'
-import { parseTrustProxy } from './client-ip.js'
+import { parseIpv6Subnet, parseTrustProxy } from './client-ip.js'
 import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
 import { fallbackStore, resolveFallbackOption } from './fallback.js'
 
@@ -100,6 +100,7 @@ export function resolveConfig<TRequest>(
   // Wrong values fail here, at start-up, with a message that says what to write
   checkStandardHeaders(options.headers?.standard)
   parseTrustProxy(options.trustProxy)
+  parseIpv6Subnet(options.ipv6Subnet)
 
   const primary = options.store ?? defaultStore
   // fallback: count on a second store while the first fails (core/fallback.ts)

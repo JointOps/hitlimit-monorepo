@@ -7,7 +7,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -28,9 +28,9 @@ const setHeader: HeaderSink<Context> = (ctx, name, value) => { ctx.set(name, val
 // Without trustProxy the key is ctx.ip, so Koa's own `app.proxy` setting applies.
 // With it, hitlimit reads the address itself (see core/client-ip.ts).
 function defaultKeyFor(options: HitLimitOptions<Context>): (ctx: Context) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (ctx) => resolve(ctx, ctx.req.socket?.remoteAddress)
+  return withIpv6Subnet(options.ipv6Subnet, (ctx) => resolve(ctx, ctx.req.socket?.remoteAddress))
 }
 
 // Same body shape as the full path (core buildBody) and the other adapters

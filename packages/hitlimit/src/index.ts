@@ -7,13 +7,14 @@ import { receiptOf, settleOnFinish } from './core/refund.js'
 import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
+export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
 export type { LimiterControls }
 
@@ -33,9 +34,9 @@ const setHeader: HeaderSink<Response> = (res, name, value) => { res.setHeader(na
 // Without trustProxy the key is req.ip, so Express's own `trust proxy` setting applies.
 // With it, hitlimit reads the address itself (see core/client-ip.ts).
 function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (req) => resolve(req, req.socket?.remoteAddress)
+  return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
 
 // Inline response builder for performance

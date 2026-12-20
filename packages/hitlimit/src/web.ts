@@ -6,7 +6,7 @@ import { refundControl, statusOfError } from './core/refund.js'
 import { limiterControls } from './core/controls.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from './stores/memory.js'
@@ -137,7 +137,7 @@ function defaultKeyFor<TRequest extends Request>(options: WebHitLimitOptions<any
   if (options.key) return getForwardedKey // never called: the custom key wins
   if (options.trustProxy === undefined) {
     logSetupWarning(options.logger, UNTRUSTED_DEFAULT_KEY)
-    return getForwardedKey
+    return withIpv6Subnet(options.ipv6Subnet, getForwardedKey)
   }
   if (!options.trustProxy) {
     throw new ConfigError(
@@ -146,7 +146,7 @@ function defaultKeyFor<TRequest extends Request>(options: WebHitLimitOptions<any
     )
   }
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (request) => resolve(request, undefined)
+  return withIpv6Subnet(options.ipv6Subnet, (request) => resolve(request, undefined))
 }
 
 function jsonResponse(body: Record<string, any>, headers: Record<string, string>): Response {

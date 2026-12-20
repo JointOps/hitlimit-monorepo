@@ -43,6 +43,7 @@ function flakyStore(mode: Mode = 'sync', base: HitLimitStore = memoryStore()) {
     if (typeof method !== 'function') continue
     store[name] = (...args: unknown[]) => {
       calls[name] = (calls[name] ?? 0) + 1
+      handle.onCall?.(name, args)
       if (down) {
         failures++
         const error = new Error('store down')
@@ -53,14 +54,17 @@ function flakyStore(mode: Mode = 'sync', base: HitLimitStore = memoryStore()) {
       return mode === 'sync' ? value : Promise.resolve(value)
     }
   }
-  return {
+  const handle = {
     store: store as unknown as HitLimitStore,
     base,
     calls,
     get failures() { return failures },
     down() { down = true },
-    up() { down = false }
+    up() { down = false },
+    /** Runs at the start of every call, before the store decides whether it is down. */
+    onCall: undefined as ((name: string, args: unknown[]) => void) | undefined
   }
+  return handle
 }
 
 function recordingLogger() {
@@ -427,6 +431,154 @@ export function describeFallback(t: FallbackTestApi): void {
           const onPrimary = await checkLimit(config, {})
           await settleResult(config, onPrimary, 500)
           expect(await allowedCount(config, 3)).toEqual([true, true, false])
+        }
+      })
+    }
+  })
+
+  // With cost, limits or queue on the fixed window (and the sliding window on a store without
+  // hitSliding), a request is counted first and its cost handed back when it does not fit.
+  // The two store calls can land on either side of a switch between the stores.
+  describe('hit-then-refund of a blocked request around a failure', () => {
+    const count = (store: HitLimitStore, key = 'k') => (store.peek!(key) as StoreResult | null)?.count ?? 0
+
+    for (const mode of ['sync', 'async'] as const) {
+      it(`during an outage a blocked request counts nothing on the fallback and never reaches the primary (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 4, cost: 2, fallback }, flaky.store)
+        flaky.down()
+        expect(await allowedCount(config, 5)).toEqual([true, true, false, false, false])
+        expect(count(fallback)).toBe(4)
+        expect(flaky.calls.hit).toBe(1) // the call that opened the circuit
+        expect(count(flaky.base)).toBe(0)
+      })
+
+      it(`a request whose hit fails on the primary is counted once, on the fallback only (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 10, cost: 2, fallback }, flaky.store)
+        await allowedCount(config, 1)
+        flaky.down()
+        const result = await checkLimit(config, {})
+        expect(result.allowed).toBe(true)
+        expect(result.info.remaining).toBe(8) // the fallback's own count
+        expect(count(fallback)).toBe(2)
+        expect(count(flaky.base)).toBe(2)
+      })
+
+      it(`the primary fails between the hit and its refund: the fallback is not credited and the client stays blocked (${mode})`, async () => {
+        const { logger, events } = recordingLogger()
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 4, cost: 2, fallback, logger, fallbackRetry: '1s' }, flaky.store)
+        // What an earlier outage in the same window left on the fallback
+        fallback.hit('k', 60_000, 4, 2)
+        expect(await allowedCount(config, 2)).toEqual([true, true]) // the primary is full: 4 of 4
+        // The next hit reaches the primary; the primary goes down before the refund does
+        flaky.onCall = (name, args) => { if (name === 'hit' && (args[3] as number) < 0) flaky.down() }
+        const blocked = await checkLimit(config, {})
+        flaky.onCall = undefined
+        expect(blocked.allowed).toBe(false)
+        // The refund is not replayed on the fallback, which never counted the request
+        expect(count(fallback)).toBe(2)
+        // The primary keeps the cost of the blocked request: over-counted, never under-counted
+        expect(count(flaky.base)).toBe(6)
+        expect(events.filter(e => e[1] === 'hitlimit: refund failed')).toHaveLength(1)
+        expect(events.filter(e => e[1] === 'hitlimit: store failed, counting on the fallback store')).toHaveLength(1)
+        // The failed refund opened the circuit: the next request is counted on the fallback
+        const next = await checkLimit(config, {})
+        expect(next.info.fallback).toBe(true)
+        expect(next.allowed).toBe(true)
+        expect(count(fallback)).toBe(4)
+        // Recovery: back on the primary, where the client is still over the limit
+        flaky.up()
+        advance(1000)
+        const back = await checkLimit(config, {})
+        expect(back.info.fallback).toBeUndefined()
+        expect(back.allowed).toBe(false)
+        expect(count(flaky.base)).toBe(6) // this blocked request was refunded on the primary
+        expect(count(fallback)).toBe(4)
+      })
+
+      it(`the retry time passes between the hit and its refund: the refund stays on the fallback, the primary is not credited (${mode})`, async () => {
+        const fallback = flakyStore(mode)
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 4, cost: 2, fallback: fallback.store, fallbackRetry: '1s' }, flaky.store)
+        expect(await allowedCount(config, 3)).toEqual([true, true, false]) // the primary is full: 4 of 4
+        flaky.down()
+        expect(await allowedCount(config, 2)).toEqual([true, true]) // the fallback is full too
+        // The primary is back and the retry time passes while the fallback counts the next request
+        fallback.onCall = (name, args) => { if (name === 'hit' && (args[3] as number) > 0) { flaky.up(); advance(1000) } }
+        const hitsOnPrimary = flaky.calls.hit
+        const blocked = await checkLimit(config, {})
+        fallback.onCall = undefined
+        expect(blocked.allowed).toBe(false)
+        expect(flaky.calls.hit).toBe(hitsOnPrimary) // the refund was not sent to the primary as a probe
+        expect(count(flaky.base)).toBe(4) // still full: the client was not given anything back there
+        expect(count(fallback.base)).toBe(4) // the refund reached the store that counted the request
+        // The next request probes the primary and counting moves back to it
+        const back = await checkLimit(config, {})
+        expect(back.info.fallback).toBeUndefined()
+        expect(back.allowed).toBe(false)
+        expect(flaky.calls.hit).toBe(hitsOnPrimary + 2) // its hit and its refund
+        expect(count(flaky.base)).toBe(4)
+      })
+
+      it(`a refund is never the probe (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const store = fallbackStore(flaky.store, fallback, 1000)
+        await store.hit('k', 60_000, 10, 4)
+        flaky.down()
+        await store.hit('k', 60_000, 10, 4) // opens the circuit; counted on the fallback
+        flaky.up()
+        advance(1000)
+        await store.hit('k', 60_000, 10, -4)
+        expect(flaky.calls.hit).toBe(2)
+        expect(store.usingFallback).toBe(true)
+        expect(count(fallback)).toBe(0)
+        expect(count(flaky.base)).toBe(4)
+        await store.hit('k', 60_000, 10, 4) // the next request to count is the probe
+        expect(flaky.calls.hit).toBe(3)
+        expect(store.usingFallback).toBe(false)
+        expect(count(flaky.base)).toBe(8)
+      })
+
+      it(`recovery: a client over the limit before the outage is still over it afterwards (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 4, cost: 2, fallback, fallbackRetry: '1s' }, flaky.store)
+        expect(await allowedCount(config, 3)).toEqual([true, true, false])
+        expect(count(flaky.base)).toBe(4)
+        flaky.down()
+        // The fallback starts from zero (documented): a fresh allowance for the outage, no more
+        expect(await allowedCount(config, 4)).toEqual([true, true, false, false])
+        flaky.up()
+        advance(1000)
+        const probe = await checkLimit(config, {})
+        expect(probe.info.fallback).toBeUndefined()
+        expect(probe.allowed).toBe(false)
+        expect(probe.info.remaining).toBe(0)
+        expect(await allowedCount(config, 2)).toEqual([false, false])
+        // Nothing done during the outage, and none of the blocked requests since, changed the primary's count
+        expect(count(flaky.base)).toBe(4)
+        expect(count(fallback)).toBe(4)
+      })
+
+      it(`limits: an outage between the read and the count charges every rule once, on the fallback (${mode})`, async () => {
+        const fallback = memoryStore()
+        const flaky = flakyStore(mode)
+        const config = make({ limits: [{ limit: 2, window: '1s' }, { limit: 5, window: '1m' }], fallback }, flaky.store)
+        expect(await allowedCount(config, 1)).toEqual([true])
+        // The rules are read on the primary, which goes down before they are counted
+        flaky.onCall = (name) => { if (name === 'hit') flaky.down() }
+        const result = await checkLimit(config, {})
+        flaky.onCall = undefined
+        expect(result.allowed).toBe(true)
+        for (const key of ['k:1000', 'k:60000']) {
+          expect(count(flaky.base, key)).toBe(1) // the first request only
+          expect(count(fallback, key)).toBe(1)
         }
       })
     }

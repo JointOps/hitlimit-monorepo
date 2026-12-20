@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { postgresStore } from '../../src/stores/postgres.js'
-import type { HitLimitStore } from '@joint-ops/hitlimit-types'
+import { ConfigError, type HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const POSTGRES_URL = process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
 
@@ -429,6 +429,37 @@ describe('PostgresStore hitSliding at a window boundary', () => {
       const row = (await pool.query(`SELECT win, curr, prev FROM ${prefix}_sliding WHERE key = $1`, [key])).rows[0]
       expect([Number(row.win), Number(row.curr), Number(row.prev)]).toEqual([seed.window + 1, 61, 50])
     } finally {
+      store.shutdown?.()
+    }
+  })
+})
+
+// Needs no database: the prefix goes into every statement as an identifier, so anything
+// that is not a plain identifier is refused when the store is built.
+describe('postgresStore tablePrefix validation', () => {
+  const calls: unknown[] = []
+  const record = async (...args: unknown[]) => { calls.push(args); return { rows: [], rowCount: 0 } }
+  const fakePool = { query: record, execute: record }
+
+  for (const bad of ['bad-prefix', 'bad;prefix', 'bad prefix', 'bad.prefix', '1bad', '', 'x; DROP TABLE users; --', 'a`b', 'a"b']) {
+    it(`rejects ${JSON.stringify(bad)} with a ConfigError before any SQL runs`, () => {
+      calls.length = 0
+      let thrown: unknown
+      try { postgresStore({ pool: fakePool, tablePrefix: bad }) } catch (error) { thrown = error }
+      expect(thrown).toBeInstanceOf(ConfigError)
+      expect((thrown as ConfigError).code).toBe('CONFIG_ERROR')
+      expect((thrown as ConfigError).message).toBe(`Invalid tablePrefix: ${bad}`)
+      expect(calls).toEqual([])
+    })
+  }
+
+  it('rejects a tablePrefix that is not a string', () => {
+    expect(() => postgresStore({ pool: fakePool, tablePrefix: 5 as any })).toThrow(ConfigError)
+  })
+
+  it('accepts letters, digits and underscores, and the default', () => {
+    for (const tablePrefix of ['my_app_v2', '_private', 'A1', undefined]) {
+      const store = postgresStore({ pool: fakePool, tablePrefix, skipTableCreation: true })
       store.shutdown?.()
     }
   })

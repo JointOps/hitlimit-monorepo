@@ -42,6 +42,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td><a href="#memory-max-keys">Memory store holds at most 100,000 keys</a></td><td>One process tracks more than 100,000 clients within one window</td><td>Set <code>maxKeys</code></td></tr>
       <tr><td><a href="#hono">Hono default key</a></td><td>You use the Hono adapter without <code>key</code>, behind a proxy, CDN or on Cloudflare Workers</td><td>Add <code>trustProxy</code> or <code>key</code></td></tr>
       <tr><td><a href="#elysia">Elysia default key</a></td><td>You use the Elysia plugin without <code>key</code></td><td>Behind a proxy, add <code>trustProxy</code>; review your limits</td></tr>
+      <tr><td><a href="#ipv6-subnet">IPv6 clients are counted by /56 network</a></td><td>You use the default key (no <code>key</code> option) and have IPv6 clients</td><td>Nothing, or set <code>ipv6Subnet: false</code> for the 1.x behaviour; update code that passes an IPv6 address to <code>get()</code> / <code>reset()</code></td></tr>
       <tr><td><a href="#ratelimit-reset"><code>RateLimit-Reset</code> is a Unix timestamp</a></td><td>A client reads <code>RateLimit-Reset</code> as seconds from now</td><td>Read <code>Retry-After</code>, or set <code>headers: {'{'} standard: 'draft-6' {'}'}</code></td></tr>
       <tr><td><a href="#ban-headers">Ban headers report the time left</a></td><td>You use <code>ban</code></td><td>Nothing</td></tr>
       <tr><td><a href="#config-errors">Start-up <code>ConfigError</code>s</a></td><td>An option value is invalid (window, limit, tiers, ban, headers, store options)</td><td>Fix the value the error names</td></tr>
@@ -226,14 +227,44 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 <span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, key: () =&gt; <span class="str">'global'</span> {"}"})</code></pre>
   </div>
 
+  <h3 id="ipv6-subnet">IPv6 clients are counted by /56 network</h3>
+
+  <p>
+    <strong>What changed:</strong> in 1.x the default key was the client's full address. One IPv6 customer usually controls a whole
+    /56 or /64 network, so a client could dodge the limit by changing address. In 2.0 the default key of every adapter counts an IPv6
+    client by its /56 network, and the key is that network: <code>2001:db8:abcd:12ff::1</code> is counted under
+    <code>2001:db8:abcd:1200::/56</code>. IPv4 clients, IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) and <code>::1</code> keep their keys.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps that use the default key and have IPv6 clients. Clients in the same /56 now share one limit.
+    <code>info.key</code>, log lines and store keys show the network, and <code>limiter.get()</code> / <code>limiter.reset()</code> with a
+    string need that network, not the address (passing the request still works). With a persistent store, IPv6 clients' counts start over once.
+    A custom <code>key</code> is never changed.
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} hitlimit, ipv6Subnet {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+
+<span class="cm">// 1.x behaviour: every IPv6 address has its own limit</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> {"}"})
+
+<span class="cm">// Group by /64 instead of /56</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> {"}"})
+
+<span class="cm">// Clear a client by address: turn the address into its key first</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="fn">ipv6Subnet</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>))  <span class="cm">// resets '2001:db8:abcd:1200::/56'</span></code></pre>
+  </div>
+  <p>See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a>.</p>
+
   <h2 id="headers">Headers</h2>
 
   <h3 id="ratelimit-reset">RateLimit-Reset is always a Unix timestamp</h3>
 
   <p>
     <strong>What changed:</strong> with the default <code>headers.standard: true</code>, 1.x sent <code>RateLimit-Reset</code> as seconds until the
-    reset on its fast paths (any configuration without <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>), and as a Unix
-    timestamp in seconds otherwise. 2.0 sends the Unix timestamp on every path and adapter, matching <code>X-RateLimit-Reset</code> and the 1.x
+    reset on its fast paths, and as a Unix timestamp in seconds otherwise. The fast paths were: Express and <code>Bun.serve</code> without
+    <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>; Fastify, Hono, NestJS and Elysia only when in addition the store was
+    the memory or SQLite store and no custom <code>key</code> was set. <code>X-RateLimit-Reset</code> and <code>Retry-After</code> are unchanged. 2.0 sends the Unix timestamp on every path and adapter, matching <code>X-RateLimit-Reset</code> and the 1.x
     documentation.
   </p>
   <p>
@@ -285,6 +316,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td><code>headers.standard</code></td><td><code>true</code>, <code>false</code>, <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code></td></tr>
       <tr><td><code>trustProxy</code> (new)</td><td><code>true</code>, <code>false</code>, a whole number of proxies, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code></td></tr>
       <tr><td>Redis-family <code>keyPrefix</code></td><td>A string without <code>{'{'}</code> or <code>{'}'}</code></td></tr>
+      <tr><td>Postgres and MySQL <code>tablePrefix</code></td><td>Letters, digits and <code>_</code>, not starting with a digit (it becomes part of the table names). On Bun, <code>postgresStore</code> already checked this in 1.x but threw a plain <code>Error</code>.</td></tr>
       <tr><td>Redis-family <code>timeout</code>, memory <code>maxKeys</code> (new)</td><td>See <a href="#redis-timeout">above</a></td></tr>
     </tbody>
   </table>
@@ -304,7 +336,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   </p>
   <p>
     <strong>Who is affected:</strong> apps that relied on such an error becoming a 500. With the default <code>onStoreError</code> the request is now allowed.
-    Return <code>'deny'</code> from <code>onStoreError</code> to reject instead. Also fixed: a formatter that threw used to leave the 429 status or
+    Return <code>'deny'</code> from <code>onStoreError</code> to reject instead. Also fixed: on Express, a formatter that threw could leave
     <code>Retry-After</code> on a request <code>onStoreError</code> then allowed; nothing of the 429 is set now unless it is sent.
   </p>
 
@@ -452,6 +484,27 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     In 1.x a Hono handler that returned <code>new Response(...)</code>, <code>Response.redirect()</code> or a proxied <code>fetch()</code> got no rate limit headers.
     2.0 adds them after the handler runs (copying a response whose headers are immutable) and leaves alone a rate limit header the handler set itself.
   </p>
+
+  <h3 id="sqlite-path">Bun: sqlitePath is ignored</h3>
+
+  <p>
+    Not new in 2.0, but the deprecation warning links here. Since 1.1.0 the default store of <code>@joint-ops/hitlimit-bun</code> is the memory store,
+    and the <code>sqlitePath</code> option of <code>hitlimit()</code>, <code>createHitLimit()</code> and the Elysia plugin is deprecated: it is ignored, no database
+    file is created, and a warning is printed when it is set without <code>store</code>. To keep counters in SQLite, pass the store yourself:
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {'{'} hitlimit {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {'{'} sqliteStore {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
+
+<span class="cm">// Before: ignored, counts are kept in memory</span>
+<span class="fn">hitlimit</span>({'{'} sqlitePath: <span class="str">'./ratelimit.db'</span> {'}'}, handler)
+
+<span class="cm">// After</span>
+<span class="fn">hitlimit</span>({'{'} store: <span class="fn">sqliteStore</span>({'{'} path: <span class="str">'./ratelimit.db'</span> {'}'}) {'}'}, handler)</code></pre>
+  </div>
+
+  <p>See <a href="/docs/bun/api/stores#sqlite-store">sqliteStore()</a>.</p>
 
   <h3 id="smaller-fixes">Smaller fixes</h3>
 

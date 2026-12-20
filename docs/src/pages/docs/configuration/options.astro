@@ -55,6 +55,7 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Setting both throws a <code>ConfigError</code></td></tr>
       <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>Which response statuses are failures for the two options above</td></tr>
       <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. See <a href="#trust-proxy">Trusted proxies</a></td></tr>
+      <tr><td><code>ipv6Subnet</code></td><td>number | false</td><td>56</td><td>How the default key groups IPv6 clients: by their /56 network, so changing address inside it does not dodge the limit. A number from 1 to 128 is the prefix length; <code>false</code> counts every address on its own. Ignored when <code>key</code> is set. See <a href="#ipv6-subnet">IPv6 clients</a></td></tr>
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code> to send that IETF draft's <code>RateLimit</code> / <code>RateLimit-Policy</code> headers. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
@@ -99,6 +100,38 @@ function throughput(runtime: Runtime, store: string): string {
     IPv6 addresses are lower-cased and IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) become plain IPv4. An invalid value throws a
     <code>ConfigError</code> at start-up. The <a href="/docs/guides/proxies">proxies guide</a> covers each adapter and platform.
   </p>
+
+  <h2 id="ipv6-subnet">IPv6 clients</h2>
+
+  <p>
+    One IPv6 customer usually controls a whole /56 or /64 network, so a limit counted per address is dodged by changing
+    address. The default key therefore counts an IPv6 client by its /56 network: <code>2001:db8:abcd:12ff::1</code> is counted
+    under <code>2001:db8:abcd:1200::/56</code>. That string is the key: it is what <code>info.key</code> and the logger show, and
+    what <code>limiter.get()</code> and <code>limiter.reset()</code> take.
+  </p>
+
+  <table>
+    <thead>
+      <tr><th><code>ipv6Subnet</code></th><th>IPv6 clients are counted by</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>unset</td><td>Their /56 network</td></tr>
+      <tr><td><code>1</code> to <code>127</code></td><td>The network of that prefix length, for example <code>64</code></td></tr>
+      <tr><td><code>false</code> or <code>128</code></td><td>Their full address, as in 1.x</td></tr>
+    </tbody>
+  </table>
+
+  <p>
+    IPv4 clients are not affected, and neither are IPv4 clients that reach a dual-stack socket as
+    <code>::ffff:1.2.3.4</code>. The loopback address <code>::1</code> stays <code>::1</code>. Any other value throws a
+    <code>ConfigError</code> at start-up. The option only applies to the default key; in your own <code>key</code> function,
+    use the exported helper:
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit, ipv6Subnet } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="fn">hitlimit</span>({\n  key: (req) =&gt; `${req.params.tenant}:${<span class="fn">ipv6Subnet</span>(req.ip ?? <span class="str">&#39;unknown&#39;</span>)}`\n})\n\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>)      <span class="cm">// &#39;2001:db8:abcd:1200::/56&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>, <span class="num">64</span>)  <span class="cm">// &#39;2001:db8:abcd:12ff::/64&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;203.0.113.7&#39;</span>)                <span class="cm">// &#39;203.0.113.7&#39;</span>'
+    bun='<span class="kw">import</span> { hitlimit, ipv6Subnet } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="fn">hitlimit</span>({\n  key: (req) =&gt; `${req.headers.get(<span class="str">&#39;x-tenant&#39;</span>)}:${<span class="fn">ipv6Subnet</span>(req.headers.get(<span class="str">&#39;fly-client-ip&#39;</span>) ?? <span class="str">&#39;unknown&#39;</span>)}`\n}, handler)\n\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>)      <span class="cm">// &#39;2001:db8:abcd:1200::/56&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>, <span class="num">64</span>)  <span class="cm">// &#39;2001:db8:abcd:12ff::/64&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;203.0.113.7&#39;</span>)                <span class="cm">// &#39;203.0.113.7&#39;</span>'
+  />
 
   <h2 id="logging">Logging</h2>
 

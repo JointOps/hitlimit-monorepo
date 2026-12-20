@@ -9,7 +9,7 @@ import { receiptBook, settle } from './core/refund.js'
 import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -57,9 +57,9 @@ const setHeader: HeaderSink<FastifyReply> = (reply, name, value) => { reply.head
 // Without trustProxy the key is request.ip, so Fastify's own `trustProxy` option applies.
 // With it, hitlimit reads the address itself (see core/client-ip.ts).
 function defaultKeyFor(options: HitLimitOptions<FastifyRequest>): (req: FastifyRequest) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (req) => resolve(req, req.socket?.remoteAddress)
+  return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
 
 function buildResponseBody(

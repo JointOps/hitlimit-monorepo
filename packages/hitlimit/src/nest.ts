@@ -20,7 +20,7 @@ import { receiptOf, settleOnFinish, type FinishableResponse } from './core/refun
 import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
@@ -89,9 +89,9 @@ const writerFor = (response: NestResponse): ResponseWriter =>
 // Without trustProxy the key is req.ip, so Express's own `trust proxy` setting applies.
 // With it, hitlimit reads the address itself (see core/client-ip.ts).
 function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => string {
-  if (options.trustProxy === undefined) return getDefaultKey
+  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
   const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return (req) => resolve(req, req.socket?.remoteAddress)
+  return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
 
 type GuardCheck = (request: Request, response: Response) => boolean | Promise<boolean>

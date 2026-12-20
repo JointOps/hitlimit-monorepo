@@ -1,4 +1,4 @@
-import type { HitLimitInfo, HitLimitOptions, HitLimitResult, ResolvedConfig, StoreResult, TrustProxy } from '@joint-ops/hitlimit-types'
+import type { HitLimitInfo, HitLimitOptions, HitLimitResult, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
@@ -8,12 +8,13 @@ import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
-import { clientIpResolver } from './core/client-ip.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
+export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
 
 export interface BunHitLimitOptions extends HitLimitOptions<Request> {
@@ -78,10 +79,13 @@ const setHeaders: HeaderSink<Headers> = (headers, name, value) => { headers.set(
  * The default key, built once per limiter: `server.requestIP(req)`, or with `trustProxy`
  * the address your proxy reports (falling back to `server.requestIP(req)`).
  */
-function addressKeyFor(trustProxy: TrustProxy | undefined): (req: Request, server: BunServer | null | undefined) => string {
-  if (trustProxy === undefined) return (req, server) => server?.requestIP(req)?.address || 'unknown'
-  const resolve = clientIpResolver(trustProxy, readHeader)
-  return (req, server) => resolve(req, server?.requestIP(req)?.address)
+function addressKeyFor(options: BunHitLimitOptions): (req: Request, server: BunServer | null | undefined) => string {
+  type AddressKey = (req: Request, server: BunServer | null | undefined) => string
+  if (options.trustProxy === undefined) {
+    return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (req, server) => server?.requestIP(req)?.address || 'unknown')
+  }
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (req, server) => resolve(req, server?.requestIP(req)?.address))
 }
 
 export function hitlimit(
@@ -99,7 +103,7 @@ function buildFetch(
   // Which server each in-flight request came from, for default key resolution in
   // checkLimit (one limiter may be shared by several servers)
   const servers = new WeakMap<Request, BunServer>()
-  const addressKey = addressKeyFor(options.trustProxy)
+  const addressKey = addressKeyFor(options)
 
   const defaultKey = (req: Request) => addressKey(req, servers.get(req))
 
@@ -109,7 +113,7 @@ function buildFetch(
       '[hitlimit-bun] DEPRECATION WARNING: ' +
       'sqlitePath is deprecated and will be ignored. ' +
       'Use store: sqliteStore({ path }) instead. ' +
-      'See migration guide: https://hitlimit.jointops.dev/docs/migration/v1.1.0'
+      'See migration guide: https://hitlimit.jointops.dev/docs/guides/migrating-to-2#sqlite-path'
     )
   }
 
@@ -333,7 +337,7 @@ export interface HitLimiter extends BunLimiterControls {
 
 export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const servers = new WeakMap<Request, BunServer>()
-  const addressKey = addressKeyFor(options.trustProxy)
+  const addressKey = addressKeyFor(options)
 
   const defaultKey = (req: Request) => addressKey(req, servers.get(req))
 
@@ -343,7 +347,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       '[hitlimit-bun] DEPRECATION WARNING: ' +
       'sqlitePath is deprecated and will be ignored. ' +
       'Use store: sqliteStore({ path }) instead. ' +
-      'See migration guide: https://hitlimit.jointops.dev/docs/migration/v1.1.0'
+      'See migration guide: https://hitlimit.jointops.dev/docs/guides/migrating-to-2#sqlite-path'
     )
   }
 

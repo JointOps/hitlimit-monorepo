@@ -1,4 +1,8 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+// tablePrefix is interpolated into SQL as an identifier, so it must be a plain one.
+const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 // The server's clock in ms since the epoch (UTC_TIMESTAMP is fixed for the whole statement).
 // Not UNIX_TIMESTAMP(NOW()): it reads NOW() back through the session time zone, which maps
@@ -31,7 +35,12 @@ class MySQLStore implements HitLimitStore {
 
   constructor(options: MySQLStoreOptions) {
     this.pool = options.pool
-    this.prefix = options.tablePrefix ?? 'hitlimit'
+    // Validate tablePrefix before any SQL interpolation
+    const prefix = options.tablePrefix ?? 'hitlimit'
+    if (typeof prefix !== 'string' || !VALID_PREFIX.test(prefix)) {
+      throw new ConfigError(`Invalid tablePrefix: ${prefix}`)
+    }
+    this.prefix = prefix
 
     if (options.skipTableCreation) {
       this.ready = true

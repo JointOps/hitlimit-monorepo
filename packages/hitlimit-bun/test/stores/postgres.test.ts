@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test'
 import { SQL } from 'bun'
 import { postgresStore } from '../../src/stores/postgres'
-import type { HitLimitStore } from '@joint-ops/hitlimit-types'
+import { ConfigError, type HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const POSTGRES_URL =
   process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
@@ -85,6 +85,33 @@ describe('PostgresStore — constructor validation', () => {
     expect(() => postgresStore({ pool: fakePool, tablePrefix: '1bad' })).toThrow(
       'Invalid tablePrefix: 1bad'
     )
+  })
+
+  // Option mistakes are ConfigError everywhere else in the library, so callers can tell
+  // them from a store failure.
+  it('throws a ConfigError for every option mistake', () => {
+    const fakeClient = {} as any
+    const mistakes: Array<() => unknown> = [
+      () => postgresStore({} as any),
+      () => postgresStore({ url: 'postgres://x', client: fakeClient }),
+      () => postgresStore({ url: 'postgres://x', pool: fakePool }),
+      () => postgresStore({ pool: fakePool, tablePrefix: 'bad-prefix' }),
+      () => postgresStore({ pool: fakePool, tablePrefix: 'x; DROP TABLE users; --' }),
+      () => postgresStore({ pool: fakePool, tablePrefix: '' })
+    ]
+    for (const mistake of mistakes) {
+      let thrown: unknown
+      try { mistake() } catch (error) { thrown = error }
+      expect(thrown).toBeInstanceOf(ConfigError)
+      expect((thrown as ConfigError).code).toBe('CONFIG_ERROR')
+    }
+  })
+
+  it('rejects a bad tablePrefix before running any SQL', () => {
+    const queries: unknown[] = []
+    const recordingPool = { query: async (q: unknown) => { queries.push(q); return { rows: [] } } }
+    expect(() => postgresStore({ pool: recordingPool, tablePrefix: 'x; DROP TABLE users; --' })).toThrow(ConfigError)
+    expect(queries).toEqual([])
   })
 
   it('accepts valid tablePrefix with underscores and digits', () => {
