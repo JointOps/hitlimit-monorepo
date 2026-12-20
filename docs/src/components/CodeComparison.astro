@@ -34,23 +34,23 @@
           <div class="p-6 font-mono text-sm overflow-x-auto">
             <pre class="code-text"><code><span class="cm">// Create separate limiters for each tier</span>
 <span class="kw">const</span> freeLimiter = <span class="fn">rateLimit</span>({"{"}
-  windowMs: <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>, <span class="cm">// 1 hour?</span>
-  max: <span class="num">100</span>
+  windowMs: <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>, <span class="cm">// 1 hour</span>
+  limit: <span class="num">100</span>
 {"}"})
 
 <span class="kw">const</span> proLimiter = <span class="fn">rateLimit</span>({"{"}
-  windowMs: <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>,
-  max: <span class="num">5000</span>
+  windowMs: <span class="num">24</span> * <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>, <span class="cm">// 1 day</span>
+  limit: <span class="num">5000</span>
 {"}"})
 
 <span class="kw">const</span> enterpriseLimiter = <span class="fn">rateLimit</span>({"{"}
-  windowMs: <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>,
-  max: <span class="num">100000</span>
+  windowMs: <span class="num">24</span> * <span class="num">60</span> * <span class="num">60</span> * <span class="num">1000</span>,
+  limit: <span class="num">100000</span>
 {"}"})
 
 <span class="cm">// Manual routing logic</span>
 app.<span class="fn">use</span>((<span class="pr">req</span>, <span class="pr">res</span>, <span class="pr">next</span>) => {"{"}
-  <span class="kw">const</span> tier = <span class="fn">getUserTier</span>(req)
+  <span class="kw">const</span> tier = req.user?.plan
   <span class="kw">if</span> (tier === <span class="str">'enterprise'</span>) {"{"}
     <span class="kw">return</span> <span class="fn">enterpriseLimiter</span>(req, res, next)
   {"}"} <span class="kw">else if</span> (tier === <span class="str">'pro'</span>) {"{"}
@@ -65,7 +65,7 @@ app.<span class="fn">use</span>((<span class="pr">req</span>, <span class="pr">r
                 <svg class="w-4 h-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                   <path d="M6 18L18 6M6 6l12 12" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                25 lines
+                23 lines
               </span>
               <span class="flex items-center gap-1">
                 <svg class="w-4 h-4 text-red-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -103,8 +103,8 @@ app.<span class="fn">use</span>((<span class="pr">req</span>, <span class="pr">r
 <span class="fn">hitlimit</span>({"{"}
   tiers: {"{"}
     free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-    pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-    enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
+    pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1d'</span> {"}"},
+    enterprise: {"{"} limit: <span class="num">100000</span>, window: <span class="str">'1d'</span> {"}"}
   {"}"},
   tier: (<span class="pr">req</span>) => req.user?.plan || <span class="str">'free'</span>
 {"}"})</code></pre>
@@ -116,7 +116,7 @@ app.<span class="fn">use</span>((<span class="pr">req</span>, <span class="pr">r
                   <path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/>
                   <path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
-                7 lines
+                9 lines
               </span>
               <span class="flex items-center gap-1">
                 <svg class="w-4 h-4 text-green-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -148,8 +148,8 @@ app.<span class="fn">use</span>((<span class="pr">req</span>, <span class="pr">r
     <!-- Reduction callout -->
     <div class="mt-12 text-center reveal">
       <div class="inline-flex items-center gap-3 px-6 py-3 rounded-full border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/5">
-        <span class="text-4xl font-black gradient-text">3x</span>
-        <span class="text-[var(--color-text-secondary)]">less code for the same result</span>
+        <span class="text-4xl font-black gradient-text">2.5x</span>
+        <span class="text-[var(--color-text-secondary)]">less code for the same limits</span>
       </div>
     </div>
   </div>

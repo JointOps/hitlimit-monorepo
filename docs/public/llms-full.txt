@@ -239,7 +239,7 @@ hitlimit({
 | group | string \| (req) => string | undefined | Namespaces the key as group:<id>:<key> |
 | response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
 | trustProxy | boolean \| number \| 'cloudflare' \| 'vercel' \| 'fly' \| 'aws' | unset (connection address) | Where the default key reads the client address behind a proxy: n = the n-th X-Forwarded-For entry from the right (true = 1); a platform = CF-Connecting-IP, X-Vercel-Forwarded-For, Fly-Client-IP, right-most X-Forwarded-For. Missing/malformed header falls back to the connection address, else 'unknown'. Ignored when key is set; invalid value throws ConfigError |
-| ipv6Subnet | number \| false | 56 | How the default key groups IPv6 clients: by the network of that prefix length (1-128), so '2001:db8:abcd:12ff::1' is counted under the key '2001:db8:abcd:1200::/56' (also what info.key shows and get/reset take). false or 128 = every address on its own (1.x behaviour). IPv4, IPv4-mapped IPv6 (::ffff:1.2.3.4) and ::1 are unchanged. Ignored when key is set (use the exported ipv6Subnet(ip, prefix?) helper in a custom key); invalid value throws ConfigError |
+| ipv6Subnet | number \| false | 56 | How the default key groups IPv6 clients: by the network of that prefix length (1-128), so '2001:db8:abcd:12ff::1' is counted under the key '2001:db8:abcd:1200::/56' (also what info.key shows; get/reset with the default key take the full address or that network). false or 128 = every address on its own (1.x behaviour). IPv4, IPv4-mapped IPv6 (::ffff:1.2.3.4) and ::1 are unchanged. Ignored when key is set (use the exported ipv6Subnet(ip, prefix?) helper in a custom key); invalid value throws ConfigError |
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; with fallback, warn on switching to the fallback store and info on recovery, once each; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
@@ -643,7 +643,7 @@ hitlimit accepts human-readable durations:
 - Numeric values in milliseconds also accepted
 
 ## Response Headers
-hitlimit sends these headers on responses that go through the limiter, allowed ones included (Retry-After only on a 429):
+Middleware, plugins, the NestJS guard, `withHitLimit` and Bun's `hitlimit(options, handler)` set these headers on allowed responses and on the 429. With `createHitLimit()` you get them as `result.headers` (Node http) or `limit().headers` (Web) to set yourself; Bun's `check()` only puts them on the 429 it returns:
 - RateLimit-Limit: maximum requests allowed
 - RateLimit-Remaining: requests remaining in window
 - RateLimit-Reset: Unix timestamp (seconds) when the window resets

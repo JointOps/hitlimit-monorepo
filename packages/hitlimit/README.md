@@ -92,9 +92,9 @@ Without `trustProxy`, Express, NestJS and Fastify key on `req.ip`, so their own 
 
 ## New in 2.0
 
-Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
-**Upgrading from 1.x?** A few defaults changed (for example the Hono default key and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
+**Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
 ---
 

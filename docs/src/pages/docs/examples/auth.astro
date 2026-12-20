@@ -207,6 +207,13 @@ router.<span class="fn">post</span>(<span class="str">'/token/refresh'</span>, l
 
   <p>This layered approach provides protection against multiple attack vectors.</p>
 
+  <p>
+    These keys use <code>req.ip</code> as it is. The default key counts an IPv6 client by its /56 network, but a custom
+    <code>key</code> is used exactly as you return it, so a client that rotates through the addresses of its IPv6 network
+    gets a fresh counter each time. Where that matters (the IP-only limiters above), wrap the address with the exported helper:
+    <code>import {"{"} hitlimit, ipv6Subnet {"}"} from '@joint-ops/hitlimit'</code>, then <code>ipv6Subnet(req.ip)</code>.
+  </p>
+
   <h3>Vague Error Messages</h3>
 
   <p>

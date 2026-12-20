@@ -20,7 +20,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <h2 id="signature">Function Signature</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">function</span> <span class="fn">hitlimit</span>(options?: HitLimitOptions&lt;Request&gt;): Middleware</code></pre>
+    <pre><code><span class="kw">function</span> <span class="fn">hitlimit</span>(options?: HitLimitOptions&lt;Request&gt;): HitLimitMiddleware</code></pre>
   </div>
 
   <h2 id="parameters">Parameters</h2>
@@ -58,7 +58,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code>. See <a href="/docs/configuration/headers">Headers</a></td></tr>
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom error response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>tiers</code></td><td>Record&lt;string, TierConfig&gt;</td><td>-</td><td>Named tier configurations</td></tr>
-      <tr><td><code>tier</code></td><td>(req) =&gt; string</td><td>-</td><td>Resolve tier name per request</td></tr>
+      <tr><td><code>tier</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>-</td><td>Resolve tier name per request</td></tr>
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban after repeated violations</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. <code>'deny'</code> responds 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code></td></tr>
       <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>-</td><td>Logs blocked requests (<code>info</code>), store errors and bans (<code>warn</code>). See <a href="/docs/configuration/options#logging">Logging</a></td></tr>
@@ -108,7 +108,7 @@ await loginLimit.reset('203.0.113.7')`}</code></pre>
 
   <ul>
     <li><strong>A request</strong> goes through your <code>key</code>, <code>tier</code> and <code>group</code> exactly like the middleware, so <code>get(req)</code> and <code>reset(req)</code> reach the middleware's counter.</li>
-    <li><strong>A string</strong> is what your <code>key</code> function returns for the client (with the default key, the IP address). A static <code>group</code> adds the same <code>group:&lt;id&gt;:</code> prefix the middleware stores under. With a <code>group</code> function the group cannot be known from a string, so the string is used as the full stored key (<code>group:&lt;id&gt;:&lt;key&gt;</code>); or pass the request. A string is reported against the top-level <code>limit</code> and <code>window</code>, not a tier.</li>
+    <li><strong>A string</strong> is what your <code>key</code> function returns for the client (with the default key, the IP address; for an IPv6 client, its /56 network such as <code>2001:db8:abcd:1200::/56</code>, which the exported <code>ipv6Subnet(ip)</code> helper returns. A bare IPv6 address string is not grouped for you). A static <code>group</code> adds the same <code>group:&lt;id&gt;:</code> prefix the middleware stores under. With a <code>group</code> function the group cannot be known from a string, so the string is used as the full stored key (<code>group:&lt;id&gt;:&lt;key&gt;</code>); or pass the request. A string is reported against the top-level <code>limit</code> and <code>window</code>, not a tier.</li>
     <li><code>get</code> returns <code>null</code> when nothing is counted for the key (never seen, expired, reset, every request refunded; with the token bucket, a full bucket), the same for every algorithm and store. It never counts. With <code>limits</code> it describes the rule with the least left. When the key is banned, <code>banned: true</code> and <code>remaining: 0</code>; <code>banExpiresAt</code> is exact on every built-in store (they have <code>banExpiresAt()</code>), and an upper bound (the full ban duration from now) on a custom store with only <code>isBanned()</code>.</li>
     <li><code>get</code> needs a store with <code>peek</code> (every built-in store has it; the token bucket uses <code>hitBucket</code> instead, and the sliding window without <code>limits</code> uses the store's <code>hitSliding</code> when it has one). A custom store without it throws a <code>ConfigError</code> when <code>get</code> is called.</li>
     <li><code>reset</code> clears the counter (every window of the sliding window, every rule of <code>limits</code>, the token bucket) and, on the built-in stores, the key's ban and violation count. With a synchronous store and a string key it has happened when the call returns.</li>

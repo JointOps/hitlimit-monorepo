@@ -22,7 +22,8 @@ pnpm preview
 
 ```
 docs/
-├── public/              # Static assets (favicon, etc.)
+├── integrations/        # Build step that writes a .md copy of every docs page
+├── public/              # Static assets (favicon, llms.txt, llms-full.txt, etc.)
 ├── src/
 │   ├── components/      # Astro components
 │   ├── data/
@@ -62,13 +63,15 @@ docs/src/**/*.astro                              ← pages and components
 | `version`, `hitlimitVersion`, `date`, `dateRange` | Results folder, package versions measured, date of the newest result file |
 | `passes`, `runsPerPass`, `iterationsPerRun`, `concurrencyLevels` | How the numbers were taken (`passes` is 1 unless several passes of the suite were combined) |
 | `environment` | CPU, cores, OS, arch, RAM, Node.js and Bun versions, plus a one-line `machine` string |
-| `scenarios` | Labels for `singleIp`, `multi1k`, `multi10k`, `blocked1k` |
+| `scenarios` | Labels for `singleIp`, `multi1k`, `multi10k`, `customKey10k`, `blocked1k` |
 | `stores` | Every store with `status.node` / `status.bun` (`measured`, `partial`, `not-measured`) and a `statusNote` such as "Not measured yet" |
 | `frameworks` | Frameworks measured per runtime and the libraries measured on each |
 | `node`, `bun` | hitlimit store-only results keyed by store |
 | `results` | Every result: `results[runtime][framework][library][store]` |
 | `comparisons` | Every hitlimit vs competitor pairing: both numbers, spreads, `ratio` and a `verdict` (`ahead`, `tie` when the gap is within the run-to-run spread, `behind`), serial and per concurrency level |
 | `bundleSize` | Raw and gzip size of `dist/index.js` and of all `dist/**/*.js`, per package (only when the packages were built) |
+| `suites` | The extra suites: `algorithms`, `features`, `cluster`, `upstash` |
+| `resultFiles` | How many result files were read |
 
 Each scenario entry has `opsPerSec`, `spreadPct`, `latencyAvgNs`/`P50`/`P95`/`P99`, and optionally `batchSize`, `memoryMB`, `passOpsPerSec` and, for network stores, `concurrent["16"]` / `concurrent["64"]`. **Anything a run did not measure is absent**, so every lookup can be `undefined`; show "not measured" or leave the row out, never a fallback number.
 
@@ -108,16 +111,16 @@ cd benchmarks
 pnpm bench:update-docs     # or: npx tsx scripts/generate-benchmark-data.ts
 ```
 
-The generator reads `benchmarks/results/v{latest}/`, writes `docs/src/data/benchmarks.json`, measures `packages/*/dist` if built, and rewrites the `<!-- BENCH:NAME -->` blocks listed below. Re-running it is all that is needed after new results land.
+The generator reads `benchmarks/results/v{latest}/`, writes `docs/src/data/benchmarks.json`, measures `packages/*/dist` if built, writes the README charts to `assets/charts/`, and rewrites the `<!-- BENCH:NAME -->` blocks listed below. Re-running it is all that is needed after new results land.
 
 ### README benchmark markers
 
 Files that can't import TypeScript use HTML comment markers; the generator replaces everything between `<!-- BENCH:NAME -->` and `<!-- /BENCH:NAME -->`:
 
-- `README.md` — `ROOT_SUMMARY`, `NOTE`
-- `packages/hitlimit/README.md` — `NODE_HERO`, `NODE_STORE_TABLE`, `NODE_COMPETITOR_TABLE`, `NOTE`
-- `packages/hitlimit-bun/README.md` — `BUN_HERO`, `BUN_STORE_TABLE`, `BUN_COMPETITOR_TABLE`, `NOTE`
-- `benchmarks/README.md` — `COMPARISONS`, `NOTE`, `EXAMPLES`
+- `README.md` — `ROOT_SUMMARY`, `CHART_NODE_FRAMEWORKS`, `CHART_BUN_FRAMEWORKS`, `BUN_SOLO_NOTE`, `CHART_NODE_NETWORK`, `COMPARISONS`, `NOTE`
+- `packages/hitlimit/README.md` — `NODE_HERO`, `CHART_NODE_FRAMEWORKS`, `CHART_NODE_NETWORK`, `NODE_COMPETITOR_TABLE`, `NODE_STORE_TABLE`, `NOTE`
+- `packages/hitlimit-bun/README.md` — `BUN_HERO`, `CHART_BUN_FRAMEWORKS`, `BUN_SOLO_NOTE`, `CHART_BUN_NETWORK`, `BUN_COMPETITOR_TABLE`, `BUN_STORE_TABLE`, `NOTE`
+- `benchmarks/README.md` — `COMPARISONS`, `NOTE`, `EXAMPLES`, `ALGORITHMS`, `FEATURES`, `UPSTASH`, `CLUSTER`
 - `docs/public/llms.txt` — `LLMS_FACTS`; `docs/public/llms-full.txt` — `LLMS_BENCHMARKS`
 
 ### Adding a new store to the docs

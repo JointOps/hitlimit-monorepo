@@ -152,14 +152,14 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>
 
-  <p>The middleware also has <code>get(keyOrCtx)</code> and <code>reset(keyOrCtx)</code>: pass <code>ctx</code> to reach the middleware's counter, or the string your <code>key</code> returns. With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the request is refunded by <code>ctx.res</code>'s status once the response has finished. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+  <p>The middleware also has <code>get(keyOrCtx)</code> and <code>reset(keyOrCtx)</code>: pass <code>ctx</code> to reach the middleware's counter, or the string your <code>key</code> returns (with the default key, the IP address; for an IPv6 client its /56 network, which <code>ipv6Subnet(ip)</code> from <code>@joint-ops/hitlimit</code> returns). With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the request is refunded by <code>ctx.res</code>'s status once the response has finished. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <div class="code-block">
     <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
 app.use(loginLimit)
 
 router.get('/login/status', async (ctx) => { ctx.body = await loginLimit.get(ctx) })
-router.post('/admin/unblock/:ip', async (ctx) => { await loginLimit.reset(ctx.params.ip); ctx.status = 204 })`}</code></pre>
+router.post('/admin/unblock/:ip', async (ctx) => { await loginLimit.reset(ipv6Subnet(ctx.params.ip)); ctx.status = 204 })`}</code></pre>
   </div>
 
   <h2 id="next-steps">Next Steps</h2>
@@ -167,7 +167,7 @@ router.post('/admin/unblock/:ip', async (ctx) => { await loginLimit.reset(ctx.pa
   <ul>
     <li><a href="/docs/configuration/options">Configuration Options</a> - All available options</li>
     <li><a href="/docs/stores/overview">Stores</a> - Memory, SQLite, Redis and more</li>
-    <li><a href="/docs/adapters/h3">h3 Adapter</a> - h3 v2 integration</li>
+    <li><a href="/docs/adapters/h3">h3 Adapter</a> - h3 v1 and v2 integration</li>
   </ul>
 </DocsLayout>
 

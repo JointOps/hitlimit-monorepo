@@ -6,7 +6,7 @@ const features = [
   { name: 'Bun-specific package', hitlimit: 'bun:sqlite', expressRL: false, rateFlexible: false, nestThrottler: false, highlight: true },
   { name: 'Algorithms', hitlimit: 'Fixed, sliding, token bucket', expressRL: 'Fixed window', rateFlexible: 'Fixed window', nestThrottler: 'Per-hit expiry*', plain: true },
   { name: 'Auto-ban on abuse', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: true },
-  { name: 'Built-in storage backends', hitlimit: '11 (10 on Bun)', expressRL: 'External', rateFlexible: 'More than a dozen', nestThrottler: 'External' },
+  { name: 'Built-in storage backends', hitlimit: '11 (10 on Bun)', expressRL: 'Memory only', rateFlexible: 'More than a dozen', nestThrottler: 'Memory only' },
   { name: 'Standard headers', hitlimit: 'Both', expressRL: 'Both', rateFlexible: 'Manual', nestThrottler: 'Legacy' },
   { name: 'MongoDB / MySQL / Postgres', hitlimit: true, expressRL: 'External', rateFlexible: true, nestThrottler: 'External' },
   { name: 'Weighted requests', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: false },
@@ -22,7 +22,7 @@ function renderValue(val: boolean | string, plain = false) {
   if (plain && typeof val === 'string') return { text: val, color: 'plain' } as const;
   if (val === true) return { icon: 'check', color: 'green' } as const;
   if (val === false) return { icon: 'x', color: 'red' } as const;
-  if (val === 'Manual' || val === 'DIY' || val === 'External' || val === 'Per-route' || val === 'Legacy' || val === 'limit(req)' || val === 'limit(ctx)' || val === 'Custom store') return { text: val, color: 'yellow' } as const;
+  if (val === 'Manual' || val === 'DIY' || val === 'External' || val === 'Memory only' || val === 'Per-route' || val === 'Legacy' || val === 'limit(req)' || val === 'limit(ctx)' || val === 'Custom store') return { text: val, color: 'yellow' } as const;
   return { text: val, color: 'green' } as const;
 }
 

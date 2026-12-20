@@ -96,9 +96,9 @@ Bun.serve({
 
 ## New in 2.0
 
-Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `get()` / `reset()` on every limiter, IETF header drafts, and the Redis Cluster, Upstash and KiviDB stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `get()` / `reset()` on every limiter, IETF header drafts, and the Redis Cluster, Upstash and KiviDB stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
-**Upgrading from 1.x?** A few defaults changed (for example the Hono default key and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
+**Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
 ---
 

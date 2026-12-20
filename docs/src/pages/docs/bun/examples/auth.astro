@@ -43,10 +43,11 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
   keyPrefix: <span class="str">'auth:rl:'</span>
 {"}"})
 
-<span class="cm">// Key functions only receive the Request. Behind a proxy that sets</span>
-<span class="cm">// X-Forwarded-For, take its first entry (clients can forge it otherwise).</span>
+<span class="cm">// Key functions only receive the Request. Behind one proxy that appends to</span>
+<span class="cm">// X-Forwarded-For, the client is the last entry; entries further left are</span>
+<span class="cm">// sent by the client and can be forged. Without a proxy, any client can send it.</span>
 <span class="kw">const</span> <span class="fn">clientIp</span> = (req: Request) =>
-  req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
+  req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">pop</span>()?.<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>
 
 <span class="cm">// Login - strict limits per (email, IP) pair</span>
 <span class="kw">export const</span> loginLimit = <span class="fn">createHitLimit</span>({"{"}

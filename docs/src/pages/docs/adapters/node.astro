@@ -55,7 +55,7 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
 
   <h2 id="behind-a-proxy">Behind a Proxy</h2>
 
-  <p>The default key is the socket address (<code>req.socket.remoteAddress</code>). Behind a proxy, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+  <p>The default key is the socket address (<code>req.socket.remoteAddress</code>); IPv6 clients are counted by their /56 network (<a href="/docs/configuration/options#ipv6-subnet">ipv6Subnet</a>). Behind a proxy, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
@@ -145,7 +145,7 @@ http.createServer(async (req, res) => {
   await limiter.refund(req, res.statusCode)   // refunded only when the login succeeded
 })
 
-await limiter.get('203.0.113.7')     // the default key is the socket address
+await limiter.get('203.0.113.7')     // the default key is the socket address (an IPv6 client's /56 network: ipv6Subnet(ip))
 await limiter.reset('203.0.113.7')`}</code></pre>
   </div>
 

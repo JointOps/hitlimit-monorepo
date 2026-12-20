@@ -58,7 +58,7 @@ hitlimit-monorepo/
 ```bash
 pnpm test              # Run all tests
 pnpm build             # Build all packages
-pnpm clean             # Clean all build artifacts
+pnpm clean             # Clean all build artifacts and delete node_modules
 pnpm typecheck         # Run TypeScript type checking
 ```
 
@@ -241,13 +241,16 @@ benchmarks/
 │   ├── express/            # Express middleware (hitlimit vs express-rate-limit vs rate-limiter-flexible)
 │   ├── fastify/            # Fastify plugin (hitlimit vs @fastify/rate-limit)
 │   ├── hono/               # Hono middleware (hitlimit vs hono-rate-limiter)
-│   └── nestjs/             # NestJS guard (hitlimit vs @nestjs/throttler)
+│   ├── nestjs/             # NestJS guard (hitlimit vs @nestjs/throttler)
+│   └── algorithms/, features/, cluster/, upstash/   # The 2.0 suites
 ├── bun/
 │   ├── store/              # Raw store benchmarks
 │   ├── bun-serve/          # Bun.serve benchmarks
 │   ├── elysia/             # Elysia plugin (hitlimit vs elysia-rate-limit)
-│   └── hono/               # Hono on Bun (hitlimit vs hono-rate-limiter)
+│   ├── hono/               # Hono on Bun (hitlimit vs hono-rate-limiter)
+│   └── algorithms/, features/, cluster/, upstash/   # The 2.0 suites
 ├── lib/                    # Shared benchmark runner, scenarios, types
+├── scripts/                # generate-benchmark-data.ts (docs data, README blocks, charts), multi-pass runner
 └── results/                # Saved benchmark results
 ```
 

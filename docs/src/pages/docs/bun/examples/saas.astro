@@ -60,12 +60,13 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 
   <span class="cm">// Rate limit by workspace, not individual user.</span>
   <span class="cm">// The key function receives only the Request (no server), so for</span>
-  <span class="cm">// anonymous callers use a header set by your proxy.</span>
+  <span class="cm">// anonymous callers use the X-Forwarded-For entry your proxy appended</span>
+  <span class="cm">// (the last one with a single proxy; earlier entries can be forged).</span>
   key: (req) => {"{"}
     <span class="kw">const</span> user = <span class="fn">getUser</span>(req)
     <span class="kw">return</span> user
       ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span>
-      : <span class="str">`ip:</span>${"{"}req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>{"}"}<span class="str">`</span>
+      : <span class="str">`ip:</span>${"{"}req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">pop</span>()?.<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>{"}"}<span class="str">`</span>
   {"}"},
 
   <span class="cm">// Custom response matching your API style</span>

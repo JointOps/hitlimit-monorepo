@@ -204,7 +204,7 @@ app.use('/api', hitlimit({
 
 Every option with its default: [configuration reference](https://hitlimit.jointops.dev/docs/configuration/options).
 
-**Upgrading from 1.x?** 2.0 adds the algorithms, cost, several limits, queueing, the fallback store, `trustProxy`, the Koa, h3 and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. Some defaults changed (the Hono default key, the Redis key layout, NestJS per-route counters): read the **[migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** and the [changelog](./CHANGELOG.md).
+**Upgrading from 1.x?** 2.0 adds the algorithms, cost, several limits, queueing, the fallback store, `trustProxy`, `ipv6Subnet`, the Koa, h3 and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. Some defaults changed (the Hono default key, IPv6 clients counted by /56 network, the Redis key layout, NestJS per-route counters): read the **[migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** and the [changelog](./CHANGELOG.md).
 
 ## Stores
 

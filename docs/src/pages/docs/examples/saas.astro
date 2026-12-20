@@ -195,14 +195,17 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
       {"}"}),
       inject: [ConfigService]
     {"}"})
-  ]
+  ],
+  <span class="cm">// Re-export it: @Global() only shares what the module exports, and</span>
+  <span class="cm">// HitLimitGuard in other modules needs the options registered here</span>
+  exports: [HitLimitModule]
 {"}"})
 <span class="kw">export class</span> RateLimitModule {"{}"}</code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/projects/projects.controller.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Controller, Get, Post, UseGuards {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+    <pre><code><span class="kw">import</span> {"{"} Body, Controller, Get, Post, Query, UseGuards {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
 <span class="kw">import</span> {"{"} HitLimitGuard, HitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 <span class="kw">@Controller</span>(<span class="str">'projects'</span>)
@@ -215,8 +218,8 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
   {"}"}
 
   <span class="cm">// Route options are merged over the module options, so clear the module's</span>
-  <span class="cm">// tiers (otherwise the tier limit wins) and use a separate key (otherwise</span>
-  <span class="cm">// the route shares the module-wide counter).</span>
+  <span class="cm">// tiers (otherwise the tier limit wins). A handler with @HitLimit() counts on</span>
+  <span class="cm">// its own: its keys are prefixed with 'ProjectsController.search:'.</span>
   <span class="kw">@Get</span>(<span class="str">'search'</span>)
   <span class="kw">@HitLimit</span>({"{"}
     limit: <span class="num">30</span>, window: <span class="str">'1m'</span>, tiers: <span class="kw">undefined</span>,

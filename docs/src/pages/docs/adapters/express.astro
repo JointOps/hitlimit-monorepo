@@ -138,7 +138,7 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>
 
-  <p>The middleware <code>hitlimit()</code> returns also has <code>get(keyOrReq)</code> and <code>reset(keyOrReq)</code>. Passing <code>req</code> reaches exactly the counter the middleware uses; a string is what your <code>key</code> returns (the IP address by default). With <code>skipSuccessfulRequests: true</code> only failed logins count, and a response is refunded once it has finished (an aborted one is not). See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a> and <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+  <p>The middleware <code>hitlimit()</code> returns also has <code>get(keyOrReq)</code> and <code>reset(keyOrReq)</code>. Passing <code>req</code> reaches exactly the counter the middleware uses; a string is what your <code>key</code> returns (the IP address by default; for an IPv6 client the default key is its /56 network, which <code>ipv6Subnet(ip)</code> from <code>@joint-ops/hitlimit</code> returns, see <a href="/docs/configuration/options#ipv6-subnet">ipv6Subnet</a>). With <code>skipSuccessfulRequests: true</code> only failed logins count, and a response is refunded once it has finished (an aborted one is not). See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a> and <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
 
   <div class="code-block">
     <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
@@ -150,7 +150,7 @@ app.get('/login/status', async (req, res) => {
 })
 
 app.post('/admin/unblock/:ip', async (req, res) => {
-  await loginLimit.reset(req.params.ip)  // clears the count, ban and violations
+  await loginLimit.reset(ipv6Subnet(req.params.ip))  // clears the count, ban and violations
   res.sendStatus(204)
 })`}</code></pre>
   </div>

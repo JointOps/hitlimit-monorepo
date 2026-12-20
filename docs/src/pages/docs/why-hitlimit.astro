@@ -93,7 +93,7 @@ const faq = [
   },
   {
     q: 'Does hitlimit work with Redis Cluster?',
-    a: 'Yes. Pass cluster: { nodes } to redisStore (or an ioredis Cluster as client); every key the store writes for one client shares a hash tag, so its scripts never hit CROSSSLOT. Tested against Redis 7 and Valkey 8 clusters; DragonflyDB and KiviDB cluster modes and Redis Sentinel have not been tested.',
+    a: 'Yes. Pass cluster: { nodes } to redisStore (or an ioredis Cluster as client); every key the store writes for one client shares a hash tag, so its scripts never hit CROSSSLOT. Tested against a Redis 7 cluster; Valkey, DragonflyDB and KiviDB cluster modes and Redis Sentinel have not been tested.',
   },
   {
     q: 'Does hitlimit work with Nuxt?',
@@ -138,7 +138,7 @@ const faq = [
       </tr>
       <tr>
         <td>Tests</td>
-        <td>About 1,770 test cases: about 960 for Node.js, about 810 for Bun</td>
+        <td>About 1,950 test cases: about 1,050 for Node.js, about 900 for Bun</td>
         <td><a href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a>, <a href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
       </tr>
       <tr>
@@ -191,8 +191,8 @@ const faq = [
   <h2 id="tests">3. Tests</h2>
 
   <p>
-    The Node.js package has about 960 test cases (vitest, 71 files under <code>packages/hitlimit/test</code>) and the
-    Bun package about 810 (<code>bun test</code>, 61 files under <code>packages/hitlimit-bun/test</code>). They cover
+    The Node.js package has about 1,050 test cases (vitest, 74 test files under <code>packages/hitlimit/test</code>) and the
+    Bun package about 900 (<code>bun test</code>, 65 test files under <code>packages/hitlimit-bun/test</code>). They cover
     each adapter, the core limiter, headers, error handling, concurrency, tiers, the algorithms, queueing, the fallback
     store, loggers and every store.
   </p>
@@ -274,12 +274,12 @@ const faq = [
   <h2 id="small-api">7. Small API, easy to remove</h2>
 
   <p>
-    Each adapter is one function. The core options are <code>limit</code>, <code>window</code>, <code>key</code>,
+    Most adapters are a single function (NestJS is a module with a guard and decorators). The core options are <code>limit</code>, <code>window</code>, <code>key</code>,
     <code>skip</code>, <code>tiers</code>, <code>tier</code>, <code>ban</code>, <code>group</code>,
     <code>response</code>, <code>headers</code>, <code>store</code>, <code>onStoreError</code> and
     <code>logger</code>; 2.0 adds opt-in <code>algorithm</code>, <code>cost</code>, <code>limits</code>,
     <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>queue</code>, <code>fallback</code> and
-    <code>trustProxy</code> (<a href="/docs/configuration/options">all options and defaults</a>). For a basic Express
+    <code>trustProxy</code>, plus <code>ipv6Subnet</code>, which is on by default (IPv6 clients are counted per /56 network) (<a href="/docs/configuration/options">all options and defaults</a>). For a basic Express
     limiter, moving between express-rate-limit and hitlimit is a two-line change in either direction:
   </p>
   <div class="code-block"><pre><code>{swapToHitlimit}</code></pre></div>
@@ -303,7 +303,7 @@ const faq = [
       fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
       <code>algorithm: 'sliding-window'</code> if that matters. (<a href="/docs/configuration/algorithm">Algorithms</a>)
     </li>
-    <li><strong>Redis Cluster is tested on Redis 7 and Valkey 8 only.</strong> DragonflyDB and KiviDB cluster modes and Redis Sentinel setups have not been tested. (<a href="/docs/stores/redis#cluster">Redis Cluster</a>)</li>
+    <li><strong>Redis Cluster is tested on Redis 7 only.</strong> Valkey, DragonflyDB and KiviDB cluster modes and Redis Sentinel setups have not been tested. (<a href="/docs/stores/redis#cluster">Redis Cluster</a>)</li>
     <li><strong>Queueing and the in-memory fallback are per process.</strong> With <code>queue</code>, each process keeps its own line of waiting requests (the count stays in your store); with <code>fallback: true</code>, each process counts on its own during a store outage, so a client can get up to <code>limit</code> per process until the store is back. (<a href="/docs/configuration/queue">Request Queueing</a>, <a href="/docs/configuration/fallback">Fallback Store</a>)</li>
     <li><strong>Nuxt and Nitro are not in the test suite.</strong> The h3 adapter is tested against h3 v1 and v2; use inside Nuxt 3/4 (Nitro 2) or Nitro 3 server middleware is not tested in place. (<a href="/docs/adapters/nuxt">Nuxt and Nitro</a>)</li>
     <li>
@@ -325,7 +325,7 @@ const faq = [
 
   <ul>
     <li>You need a leaky bucket or a store hitlimit does not have (Memcached, DynamoDB, Prisma). rate-limiter-flexible offers those stores; see the <a href="/docs/comparison">comparison</a>.</li>
-    <li>You run Redis Cluster on DragonflyDB or KiviDB, or behind Redis Sentinel, and cannot test it yourself first.</li>
+    <li>You run a Valkey, DragonflyDB or KiviDB cluster, or Redis behind Sentinel, and cannot test it yourself first.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>
     <li>You rely on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
