@@ -270,7 +270,7 @@ hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50
 - cost: a request that does not fit is blocked and counts nothing (counted then refunded in the same check: concurrent requests never over-admit). cost 0 from a function: checked, never blocked or counted. info.cost holds the cost. A static cost keeps the synchronous fast path; the Web adapter calls cost(request, context)
 - limits: every rule is read first (peek); if one is full the request is blocked and counts against none; else counted in every rule (concurrently on async stores), refunding the others if a concurrent request filled one. Headers and info.policy describe the rule with the least left (or the one that blocked; with several, the longest wait). Rule keys: key:windowMs. Rule name defaults to the window as written ('1s'). Duplicate windows or names, empty list, bad limit/window throw ConfigError
 - Combinations: cost, limits, algorithm, tiers, ban, group all combine, except limits with tiers (ConfigError) and burst with tiers or limits (ConfigError). With ban plus cost / limits / sliding / bucket, violations use banExpiresAt (or isBanned) / recordViolation / ban (an already-banned request gets the time left on the ban as Retry-After; the full ban duration only with a custom store that has isBanned but no banExpiresAt)
-- Store needs (checked at start-up, ConfigError naming the missing method): cost -> supportsCost; limits and sliding window -> peek + supportsCost; token bucket -> hitBucket. Every built-in store has all of them
+- Store needs (checked at start-up, ConfigError naming the missing method): cost -> supportsCost; limits -> peek + supportsCost; sliding window -> hitSliding, or else peek + supportsCost; skipSuccessfulRequests / skipFailedRequests and queue -> supportsCost (not with token bucket); token bucket -> hitBucket. Every built-in store has all of them
 - reset(key) on createHitLimit() clears the key's sliding windows, bucket and every limits rule
 
 ## Count Only Failed or Successful Requests
@@ -284,7 +284,7 @@ hitlimit({ limit: 100, window: '1h', skipFailedRequests: true, isFailure: (statu
 - The refund takes back the request's cost, in every limits rule, in the window it was counted in (sliding window: the same slot even after rollover; fixed window: never into a newer window); token bucket: tokens back, capped at the bucket size
 - Never refunded: hitlimit's own 429, aborted responses (no listeners left behind). Refund errors -> logger.warn('hitlimit: refund failed'), never the client; isFailure throwing -> logger.warn, no refund
 - Both options -> ConfigError; isFailure alone -> ConfigError; store needs supportsCost (token bucket: hitBucket), checked at start-up. Without the options nothing runs after the response
-- Status source: Express/Node middleware/Koa/NestJS the Node response 'finish'; Fastify an onResponse hook (added only with the options); Hono c.res after next(); h3 v2 the returned Response / event.res.status, h3 v1 the Node response; Web withHitLimit and Bun.serve hitlimit() the handler's Response; Elysia onAfterResponse
+- Status source: Express/Koa/NestJS the Node response 'finish' (createHitLimit().check() on Node http, Web and Bun: call refund(req, status) yourself); Fastify an onResponse hook (added only with the options); Hono c.res after next(); h3 v2 the returned Response / event.res.status, h3 v1 the Node response; Web withHitLimit and Bun.serve hitlimit() the handler's Response; Elysia onAfterResponse
 - createHitLimit() (Node http, Web, Bun): refund(req, status?) after check(); without status refunds unconditionally; throws ConfigError when neither option is set
 
 ## Request Queueing
@@ -336,7 +336,7 @@ await loginLimit.reset('203.0.113.7')   // clears counter, ban and violations
 ### Memory Store (default)
 - In-process, no I/O; see Performance Benchmarks below
 - No setup; expired entries are swept on a timer
-- Option: maxKeys (default 100_000; Infinity disables). When full, a new key drops the oldest key, which starts over at its next request; hits, bans and violations are capped separately. maxKeys of 0, negative, NaN or a non-number throws ConfigError
+- Option: maxKeys (default 100_000; Infinity disables). When full, a new key drops the oldest key, which starts over at its next request; hits, bans, violations, token buckets and sliding windows are capped separately. maxKeys of 0, negative, NaN or a non-number throws ConfigError
 - Best for: single-instance deployments; counts are per process
 - Data lost on restart
 
@@ -350,7 +350,7 @@ await loginLimit.reset('203.0.113.7')   // clears counter, ban and violations
 - Atomic Lua scripts via ioredis defineCommand()
 - Redis Cluster supported; Sentinel untested
 - Options: url, keyPrefix (must not contain { or }), redisOptions (passed to the ioredis constructor; ignored with client), timeout, client (an existing ioredis Redis or Cluster; the store does not close a client it did not create), cluster ({ nodes: ClusterNode[]; options?: ClusterOptions }, instead of url)
-- Key layout: every key for one client shares a hash tag: <keyPrefix>{<key>}:hits, :ban, :violations, :bucket. A key that is empty or contains { or } is stored as <keyPrefix>{<key without braces>}~<key>:..., still one slot, no collisions. redisKeyBase(prefix, key) returns the name without the suffix. Breaking vs 1.x (<keyPrefix><key>, <keyPrefix>ban:<key>, <keyPrefix>violations:<key>): 1.x counters and bans are not read by 2.0 and expire on their own
+- Key layout: every key for one client shares a hash tag: <keyPrefix>{<key>}:hits, :ban, :violations, :bucket, :sliding. A key that is empty or contains { or } is stored as <keyPrefix>{<key without braces>}~<key>:..., still one slot, no collisions. redisKeyBase(prefix, key) returns the name without the suffix. Breaking vs 1.x (<keyPrefix><key>, <keyPrefix>ban:<key>, <keyPrefix>violations:<key>): 1.x counters and bans are not read by 2.0 and expire on their own
 - Requests take one round trip and one command (EVALSHA), single node or cluster
 - timeout (ms, default 2000, 0 disables): sets ioredis commandTimeout and connectTimeout on the connection the store creates unless redisOptions sets them; never applied to a client passed in. Covers a server that is down and one that accepts but never answers, so with the default onStoreError a request is allowed after about `timeout` instead of hanging. shutdown() closes the connection even when Redis does not answer
 - ioredis auto-pipelining is off by default; enable it with redisOptions: { enableAutoPipelining: true }
@@ -367,7 +367,7 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - hit, cost, peek, hitWithBan, bans/violations, hitBucket and reset all work on a cluster (no CROSSSLOT: every multi-key script gets keys with one hash tag, all through KEYS)
 - redisOptions and timeout apply to every node; cluster.options.redisOptions wins. A cluster the store creates does not queue commands while no node is reachable: each waits up to timeout for the cluster to be ready, then goes to onStoreError
 - Nodes that announce addresses the app cannot reach (Docker network, NAT, Kubernetes pod IPs): pass ioredis natMap in cluster.options, or set cluster-announce-ip / cluster-announce-port on the nodes
-- Tested against three-master Redis 7 and Valkey 8 clusters (valkeyStore takes the same cluster option); DragonflyDB and KiviDB cluster modes untested
+- Tested against a three-master Redis 7 cluster (valkeyStore takes the same cluster option, but the repository has no Valkey cluster setup); DragonflyDB and KiviDB cluster modes untested
 - cluster with url or client, or an empty nodes list, throws ConfigError
 - Requires: ioredis peer dependency
 - Best for: horizontal scaling, multi-instance
@@ -407,15 +407,15 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - Distributed rate limiting using MongoDB
 - Atomic findOneAndUpdate with aggregation pipeline
 - TTL indexes for automatic expired document cleanup
-- Three collections: hits, bans, violations (configurable prefix)
+- Five collections: hits, bans, violations, buckets, sliding (configurable prefix); tested on MongoDB 7
 - Requires: mongodb (>=6.0.0) peer dependency
-- Best for: MEAN/MERN stacks, MongoDB Atlas, DocumentDB
+- Best for: MEAN/MERN stacks, MongoDB Atlas (DocumentDB untested)
 
 ### MySQL Store
-- Distributed rate limiting using MySQL / MariaDB
+- Distributed rate limiting using MySQL (tested on MySQL 8.4; MariaDB untested)
 - INSERT ON DUPLICATE KEY UPDATE with LAST_INSERT_ID() for atomic operations
 - InnoDB with row-level locking for concurrent access
-- Three tables: hits, bans, violations (configurable prefix)
+- Four tables: hits, bans, violations, buckets (configurable prefix); no hitSliding, so the sliding window uses hit + peek
 - Background cleanup of expired records (configurable interval)
 - Requires: mysql2 (>=3.0.0) peer dependency
 - Best for: LAMP stacks, existing MySQL/MariaDB infrastructure
@@ -609,7 +609,7 @@ https://hitlimit.jointops.dev/docs/comparison
 ## Known Limitations
 
 - No leaky bucket (fixed window, sliding window and token bucket are built in); with the default fixed window a client can use its full limit at the end of one window and again at the start of the next
-- Redis Sentinel untested; Redis Cluster tested with Redis 7 and Valkey 8, not with DragonflyDB or KiviDB cluster modes
+- Redis Sentinel untested; Redis Cluster tested with Redis 7 (no Valkey cluster setup in the repository), not with DragonflyDB or KiviDB cluster modes
 - h3 adapter tested against h3 v1 and v2, not inside Nuxt/Nitro
 - Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
 - Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; TCP network store drivers (ioredis, pg, mysql2, mongodb) untested on edge runtimes; on edge runtimes use the Upstash store (tested in workerd) or, on Workers, the Durable Objects store

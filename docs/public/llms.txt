@@ -26,7 +26,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
 - Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`
 - Resilience: `fallback: true` keeps limiting in memory while the store is down (circuit breaker, `fallbackRetry`); `queue: true` makes requests over the limit wait for a slot instead of getting a 429
-- Redis Cluster: supported by the Redis store (`cluster` option or an ioredis `Cluster`), tested on Redis 7 and Valkey 8 clusters
+- Redis Cluster: supported by the Redis store (`cluster` option or an ioredis `Cluster`), tested on a Redis 7 cluster (the repository has no Valkey cluster setup)
 - Young project with a small community; see Evaluating hitlimit for what to check
 
 ## Evaluating
@@ -79,14 +79,14 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Stores Overview](https://hitlimit.jointops.dev/docs/stores/overview.md): Choosing a store, migrating between stores
 - [Memory Store](https://hitlimit.jointops.dev/docs/stores/memory.md): Default; per process; counts reset on restart
 - [SQLite Store](https://hitlimit.jointops.dev/docs/stores/sqlite.md): better-sqlite3 on Node.js, bun:sqlite on Bun; single server, persistent
-- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis.md): ioredis, atomic Lua scripts; single node or Redis Cluster (tested on Redis 7 and Valkey 8 clusters)
+- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis.md): ioredis, atomic Lua scripts; single node or Redis Cluster (cluster tests run on Redis 7)
 - [Valkey Store](https://hitlimit.jointops.dev/docs/stores/valkey.md): Same ioredis client and Lua scripts as the Redis store
 - [DragonflyDB Store](https://hitlimit.jointops.dev/docs/stores/dragonfly.md): Same ioredis client and Lua scripts as the Redis store
 - [KiviDB Store](https://hitlimit.jointops.dev/docs/stores/kividb.md): Same client and scripts; needs a Lua-enabled KiviDB build
 - [Postgres Store](https://hitlimit.jointops.dev/docs/stores/postgres.md): pg on Node.js, Bun native SQL on Bun; atomic upserts
 - [MongoDB Store](https://hitlimit.jointops.dev/docs/stores/mongodb.md): findOneAndUpdate upserts, TTL indexes; TLS caveats on Bun
 - [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql.md): mysql2, INSERT ... ON DUPLICATE KEY UPDATE
-- [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; the production store for Workers, Deno, Vercel Edge
+- [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; meant for Workers, Deno, Vercel Edge (tested on Node.js, Bun and workerd against a REST emulator; not on Deno, Vercel Edge or the hosted service)
 - [Cloudflare Durable Objects Store](https://hitlimit.jointops.dev/docs/stores/cloudflare.md): One Durable Object per key, exact counts, no external database; wrangler config and Worker example (Node.js package)
 - [Custom Stores](https://hitlimit.jointops.dev/docs/stores/custom.md): Implement hit() and reset() for any backend
 

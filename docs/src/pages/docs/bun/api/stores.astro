@@ -129,10 +129,10 @@ const storeRows = bench.stores.map((s) => {
   <h3>Signature</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(): HitLimitStore</code></pre>
+    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(options?: {"{"} maxKeys?: <span class="kw">number</span> {"}"}): HitLimitStore</code></pre>
   </div>
 
-  <p>No options. Returns a <code>HitLimitStore</code> instance.</p>
+  <p>One option, <code>maxKeys</code> (default <code>100_000</code>, <code>Infinity</code> for no cap): the most keys kept at once; when the store is full, the oldest key is dropped. Anything other than a positive number or <code>Infinity</code> throws a <code>ConfigError</code>. See <a href="/docs/stores/memory#options">Memory store</a>. Returns a <code>HitLimitStore</code> instance.</p>
 
   <h3>Import</h3>
 
@@ -275,6 +275,12 @@ const storeRows = bench.stores.map((s) => {
         <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
       </tr>
       <tr>
+        <td><code>timeout</code></td>
+        <td><code>number</code></td>
+        <td><code>2000</code></td>
+        <td>How long (ms) a command or connection attempt may take before it fails and goes to <code>onStoreError</code>. Sets ioredis <code>commandTimeout</code> and <code>connectTimeout</code> unless <code>redisOptions</code> sets them. <code>0</code> disables. Ignored when <code>client</code> is given. See <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a>.</td>
+      </tr>
+      <tr>
         <td><code>client</code></td>
         <td><code>Redis | Cluster</code></td>
         <td>-</td>
@@ -315,7 +321,7 @@ const storeRows = bench.stores.map((s) => {
 
   <h3 id="redis-cluster">Redis Cluster</h3>
 
-  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. Tested with Redis 7 and Valkey 8 clusters. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. The repository's cluster tests run against a three-master Redis 7 cluster; Valkey cluster mode takes the same option but has no test setup in the repository. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
@@ -494,7 +500,7 @@ const storeRows = bench.stores.map((s) => {
     database written in Rust. Thin wrapper over <code>RedisStore</code> — uses the same ioredis
     client and Lua scripts. Needs a Lua-enabled KiviDB build (the <code>-lua</code> or
     <code>-full</code> image, e.g. <code>kividb/kividb:v1.3.0-lua</code>); the default build
-    rejects <code>EVAL</code>. Single node only, like the Redis store.
+    rejects <code>EVAL</code>. Tested against a single KiviDB node; the <code>cluster</code> option is accepted but KiviDB cluster mode has not been tested.
   </p>
 
   <h3>Signature</h3>
@@ -639,7 +645,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>skipTableCreation</code></td>
         <td><code>boolean</code></td>
         <td><code>false</code></td>
-        <td>Skip automatic table creation on startup. If the database cannot be reached then, the next store call tries again.</td>
+        <td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again.</td>
       </tr>
     </tbody>
   </table>
@@ -709,13 +715,13 @@ const storeRows = bench.stores.map((s) => {
         <td><code>collectionPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit'</code></td>
-        <td>Prefix for the <code>_hits</code>, <code>_bans</code>, <code>_violations</code> and <code>_buckets</code> collections.</td>
+        <td>Prefix for the <code>_hits</code>, <code>_bans</code>, <code>_violations</code>, <code>_buckets</code> and <code>_sliding</code> collections.</td>
       </tr>
       <tr>
         <td><code>skipIndexCreation</code></td>
         <td><code>boolean</code></td>
         <td><code>false</code></td>
-        <td>Skip TTL and unique index creation. If skipped, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all three collections yourself.</td>
+        <td>Skip TTL and unique index creation. If skipped, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all five collections yourself.</td>
       </tr>
     </tbody>
   </table>
@@ -800,7 +806,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>skipTableCreation</code></td>
         <td><code>boolean</code></td>
         <td><code>false</code></td>
-        <td>Skip automatic table creation on startup. If the database cannot be reached then, the next store call tries again.</td>
+        <td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again.</td>
       </tr>
     </tbody>
   </table>
@@ -916,7 +922,7 @@ const storeRows = bench.stores.map((s) => {
     Implement the <code>HitLimitStore</code> interface to create a custom storage backend.
     At minimum, provide <code>hit()</code> and <code>reset()</code> methods. To support the
     <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and
-    <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect.
+    <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect on the default fixed window, and throws a <code>ConfigError</code> at start-up together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code>.
     With <code>banExpiresAt()</code> as well, a request that arrives while its key is banned reports
     the time left as <code>Retry-After</code>; with only <code>isBanned()</code>, the full ban duration.
   </p>
@@ -1030,7 +1036,7 @@ const storeRows = bench.stores.map((s) => {
 
   <p>
     Memory and SQLite stores run synchronously on Bun's main thread, avoiding
-    Promise overhead entirely. The network stores (Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL) require network I/O, so they return Promises.
+    Promise overhead entirely. The network stores (Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash) require network I/O, so they return Promises.
     Choose based on whether you need persistence or distribution.
   </p>
 </DocsLayout>

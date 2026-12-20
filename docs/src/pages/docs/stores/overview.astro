@@ -111,7 +111,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
   <span class="fn">banExpiresAt</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span> | <span class="kw">null</span>&gt; | <span class="str">number</span> | <span class="kw">null</span>
   <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
-  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt;
+  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt; | HitWithBanResult
 {"}"}
 
 <span class="cm">// StoreResult</span>
@@ -121,7 +121,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
 {"}"}</code></pre>
   </div>
 
-  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option a store must also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect. With <code>banExpiresAt()</code> as well, a banned client's <code>Retry-After</code> is the time left on the ban instead of the full ban duration.</p>
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option a store must also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with the default fixed window, and throws a <code>ConfigError</code> at start-up together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code>, which need <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code>. With <code>banExpiresAt()</code> as well, a banned client's <code>Retry-After</code> is the time left on the ban instead of the full ban duration.</p>
 
   <p>Every built-in store also has <code>peek(key)</code>, which reads a counter without counting (<code>null</code> when the key has no live window), and <code>supportsCost: true</code>, meaning <code>hit()</code> takes a 4th argument, <code>cost</code>: how much the request counts (default <code>1</code>; <code>0</code> reads, a negative cost refunds and never goes below 0). Features that need them throw a <code>ConfigError</code> at start-up with a custom store that lacks them. See <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules.</p>
 

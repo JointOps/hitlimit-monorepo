@@ -13,7 +13,7 @@ import Tabs from '../../../components/Tabs.astro';
   <p><code>@joint-ops/hitlimit/web</code> rate limits any code that receives a Web <code>Request</code> and returns a <code>Response</code>: Next.js route handlers and middleware, Remix loaders and actions, SvelteKit and Astro endpoints, Deno and Cloudflare Workers. It exports two functions:</p>
 
   <ul>
-    <li><code>createHitLimit(options)</code> returns <code>{"{"} check, limit, reset {"}"}</code>, for calling the limiter yourself.</li>
+    <li><code>createHitLimit(options)</code> returns <code>{"{"} check, limit, get, reset, refund {"}"}</code>, for calling the limiter yourself.</li>
     <li><code>withHitLimit(options, handler)</code> wraps a <code>(request, ...rest) =&gt; Response</code> handler.</li>
   </ul>
 
@@ -53,7 +53,7 @@ import Tabs from '../../../components/Tabs.astro';
   <ul>
     <li><code>check(request, context?)</code> returns <code>null</code> when the request may continue, or the ready 429 <code>Response</code> (JSON body plus <code>RateLimit-*</code>, <code>X-RateLimit-*</code> and <code>Retry-After</code> headers).</li>
     <li><code>limit(request, context?)</code> returns <code>{"{"} response, headers, info {"}"}</code>. <code>response</code> is the 429 or <code>null</code>; <code>headers</code> are the rate limit headers to put on your own response when the request is allowed; <code>info</code> holds <code>limit</code>, <code>remaining</code>, <code>resetIn</code>, <code>resetAt</code> and <code>key</code>. <code>headers</code> is empty and <code>info</code> is <code>null</code> when the request was skipped or the store failed.</li>
-    <li><code>reset(key)</code> clears the count for a key.</li>
+    <li><code>get(keyOrRequest, context?)</code> reads a client's state without counting; <code>reset(keyOrRequest, context?)</code> clears it (see <a href="#get-reset">below</a>).</li>
   </ul>
 
   <h3 id="nextjs-route-handler">Next.js route handler</h3>
@@ -170,11 +170,11 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
 
   <h2 id="sync">Synchronous Results</h2>
 
-  <p>With no <code>tiers</code>, <code>ban</code> or <code>group</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), <code>check()</code> and <code>limit()</code> return their result directly instead of a promise. <code>withHitLimit</code> returns a plain <code>Response</code> when the limiter and your handler are both synchronous. <code>await</code> works on either, so awaiting is always safe.</p>
+  <p>With no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>, <code>queue</code>, cost function, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), <code>check()</code> and <code>limit()</code> return their result directly instead of a promise. <code>withHitLimit</code> returns a plain <code>Response</code> when the limiter and your handler are both synchronous. <code>await</code> works on either, so awaiting is always safe.</p>
 
   <h2 id="stores">Stores on Serverless and Edge Runtimes</h2>
 
-  <p><strong>For production on an edge runtime, use the <a href="/docs/stores/upstash">Upstash store</a>.</strong> It talks to Upstash Redis with <code>fetch</code> only, has no dependencies, and shares counts across every instance and region. On Cloudflare Workers, the <a href="/docs/stores/cloudflare">Durable Objects store</a> does the same without an external database.</p>
+  <p><strong>For production on an edge runtime, use the <a href="/docs/stores/upstash">Upstash store</a>.</strong> It talks to Upstash Redis with <code>fetch</code> only, has no dependencies, and shares counts across every instance and region. On Cloudflare Workers, the <a href="/docs/stores/cloudflare">Durable Objects store</a> does the same without an external database. Both stores are tested only locally (the Upstash store against a Redis REST emulator on Node.js, Bun and workerd via Miniflare; the Durable Objects store in Miniflare), not against the hosted Upstash service or a deployed Worker.</p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Cloudflare Worker with Upstash</span></div>

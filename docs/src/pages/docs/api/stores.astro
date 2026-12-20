@@ -69,7 +69,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 {"}"}</code></pre>
   </div>
 
-  <p>Only <code>hit</code> and <code>reset</code> are required. The <code>ban</code> option needs either <code>hitWithBan</code> (one round-trip), or <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>; without them, bans are not applied. With <code>banExpiresAt</code> as well (every built-in store has it), a request that arrives while its key is banned reports the time left as <code>Retry-After</code> on every path; a store with only <code>isBanned</code> reports the full ban duration. Set <code>isSync: true</code> only if <code>hit()</code> always returns synchronously, which lets the middleware skip <code>await</code>.</p>
+  <p>Only <code>hit</code> and <code>reset</code> are required. The <code>ban</code> option needs either <code>hitWithBan</code> (one round-trip), or <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>; without them, bans are not applied (and <code>ban</code> together with <code>cost</code>, <code>limits</code>, <code>queue</code> or a non-default <code>algorithm</code> throws a <code>ConfigError</code> at start-up, since those paths need <code>isBanned</code>, <code>recordViolation</code> and <code>ban</code>). With <code>banExpiresAt</code> as well (every built-in store has it), a request that arrives while its key is banned reports the time left as <code>Retry-After</code> on every path; a store with only <code>isBanned</code> reports the full ban duration. Set <code>isSync: true</code> only if <code>hit()</code> always returns synchronously. The Node.js adapters do not need it (they only await a result that is a promise); the flag is read by the fallback wrapper and by Bun's Elysia plugin.</p>
 
   <p>Every built-in store has <code>peek</code> and <code>supportsCost: true</code>. Features that count a request as more or less than 1, or read a counter without counting, need them: used with a custom store that lacks them, those features throw a <code>ConfigError</code> at start-up that names what to add.</p>
 
@@ -163,10 +163,10 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 {"}"})</code></pre>
   </div>
 
-  <p>Also accepts <code>redisOptions</code> (ioredis options for the connection the store creates) and <code>client</code> (an existing ioredis client, which the store does not close). The Valkey, DragonflyDB and KiviDB stores below take the same options. See <a href="/docs/stores/redis#connection-options">Redis store: connection options</a>.</p>
+  <p>Also accepts <code>redisOptions</code> (ioredis options for the connection the store creates), <code>timeout</code> (ms per command or connection attempt, default <code>2000</code>, <code>0</code> disables), <code>cluster</code> (see below) and <code>client</code> (an existing ioredis client, which the store does not close). The Valkey, DragonflyDB and KiviDB stores below take the same options. See <a href="/docs/stores/redis#connection-options">Redis store: connection options</a>.</p>
 
   <h4 id="redis-cluster">Redis Cluster</h4>
-  <p>Pass the nodes as <code>cluster</code> (or an ioredis <code>Cluster</code> as <code>client</code>). Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so all features work without <code>CROSSSLOT</code> errors. Tested with Redis 7 and Valkey 8 clusters. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+  <p>Pass the nodes as <code>cluster</code> (or an ioredis <code>Cluster</code> as <code>client</code>). Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so all features work without <code>CROSSSLOT</code> errors. The repository's cluster tests run against a three-master Redis 7 cluster; Valkey cluster mode takes the same option but has no test setup in the repository. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
@@ -261,7 +261,7 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   </div>
 
   <h3>upstashStore()</h3>
-  <p>Upstash Redis over its REST API, for edge and serverless runtimes (Cloudflare Workers, Deno, Vercel Edge) as well as Node.js 18+. Uses <code>fetch</code> only, no dependencies, and runs the Redis store's Lua scripts. <code>url</code> and <code>token</code> default to <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code>. See <a href="/docs/stores/upstash">Upstash store</a>.</p>
+  <p>Upstash Redis over its REST API, for edge and serverless runtimes (Cloudflare Workers, Deno, Vercel Edge) as well as Node.js 18+. Its tests run on Node.js, Bun and workerd, not on Deno, Vercel Edge or Upstash's hosted service. Uses <code>fetch</code> only, no dependencies, and runs the Redis store's Lua scripts. <code>url</code> and <code>token</code> default to <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code>. See <a href="/docs/stores/upstash">Upstash store</a>.</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/upstash'</span>

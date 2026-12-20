@@ -35,7 +35,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">banExpiresAt</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span> | <span class="kw">null</span>&gt; | <span class="str">number</span> | <span class="kw">null</span>
   <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
-  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt;
+  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt; | HitWithBanResult
 {"}"}
 
 <span class="kw">interface</span> StoreResult {"{"}
@@ -58,7 +58,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 {"}"}</code></pre>
   </div>
 
-  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with your store. Add <code>banExpiresAt(key)</code> too (the ms timestamp the ban ends, or <code>null</code>): hitlimit then calls it instead of <code>isBanned()</code>, so a request that arrives while the key is banned gets the time left as its <code>Retry-After</code>. Without it, hitlimit reports the full ban duration, the latest the ban can end. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with your store on the default fixed window, and <code>ban</code> together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code> throws a <code>ConfigError</code> at start-up unless the store has <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code>. Add <code>banExpiresAt(key)</code> too (the ms timestamp the ban ends, or <code>null</code>): hitlimit then calls it instead of <code>isBanned()</code>, so a request that arrives while the key is banned gets the time left as its <code>Retry-After</code>. Without it, hitlimit reports the full ban duration, the latest the ban can end. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
 
   <h2 id="cost-and-peek">Cost and peek</h2>
 
@@ -154,7 +154,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="sliding-window">Sliding window: hitSliding</h2>
 
-  <p><code>algorithm: 'sliding-window'</code> works on any store with <code>peek</code> and <code>supportsCost</code>: hitlimit counts each clock-aligned window under its own key and reads the previous one. A store can do it in one call instead with <code>hitSliding(key, windowMs, limit, cost, window?)</code>, which hitlimit uses whenever it is there (the start-up check still asks for <code>peek</code> and <code>supportsCost</code>, which <code>limits</code>, <code>limiter.get()</code> and refunds of fixed windows use):</p>
+  <p><code>algorithm: 'sliding-window'</code> works on any store with <code>peek</code> and <code>supportsCost</code>: hitlimit counts each clock-aligned window under its own key and reads the previous one. A store can do it in one call instead with <code>hitSliding(key, windowMs, limit, cost, window?)</code>, which hitlimit uses whenever it is there. A store with <code>hitSliding</code> needs neither <code>peek</code> nor <code>supportsCost</code> for the sliding window itself (nor for <code>limiter.get()</code>); other options still check for them at start-up (<code>limits</code> needs both, <code>cost</code>, <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> and <code>queue</code> need <code>supportsCost</code>):</p>
 
   <ul>
     <li>Keep per key the index of the current window (<code>w = Math.floor(now / windowMs)</code>), its count and the previous window's count. When time moves one window on, the current count becomes the previous one; after a longer gap, or when <code>windowMs</code> changes, both are 0.</li>

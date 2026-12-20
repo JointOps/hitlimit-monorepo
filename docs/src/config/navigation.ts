@@ -97,6 +97,7 @@ export const nodeNavigation: NavSection[] = [
     title: 'Guides',
     icon: 'book',
     items: [
+      { label: 'Migrating from 1.x to 2.0', href: '/docs/guides/migrating-to-2' },
       { label: 'Production Deployment', href: '/docs/guides/production' },
       { label: 'Behind a Proxy', href: '/docs/guides/proxies' },
       { label: 'Scaling', href: '/docs/guides/scaling' },
@@ -200,6 +201,7 @@ export const bunNavigation: NavSection[] = [
     title: 'Guides',
     icon: 'book',
     items: [
+      { label: 'Migrating from 1.x to 2.0', href: '/docs/guides/migrating-to-2' },
       { label: 'Production Deployment', href: '/docs/guides/production' },
       { label: 'Behind a Proxy', href: '/docs/guides/proxies' },
       { label: 'Scaling', href: '/docs/guides/scaling' },

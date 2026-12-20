@@ -21,12 +21,12 @@ import {
 const libraries = [
   {
     name: 'hitlimit',
-    version: '1.5.0',
+    version: '2.0',
     license: 'MIT',
     deps: '1 (its own types package)',
     frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v1 and v2 (Nuxt), Node.js http, Web Request/Response, Bun.serve, Elysia',
     window: "window: '15m' string or ms",
-    stores: 'Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL (built in)',
+    stores: 'Memory, SQLite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects (built in; Durable Objects on Node.js package only)',
   },
   {
     name: 'express-rate-limit',
@@ -54,6 +54,24 @@ const libraries = [
     frameworks: 'NestJS',
     window: 'ttl (ms), with seconds() / minutes() / hours() helpers',
     stores: 'Memory built in; community Redis and MongoDB storage packages',
+  },
+  {
+    name: '@fastify/rate-limit',
+    version: '10.3.0',
+    license: 'MIT',
+    deps: '3 (@lukeed/ms, fastify-plugin, toad-cache)',
+    frameworks: 'Fastify',
+    window: "timeWindow (ms or a string like '1 minute')",
+    stores: 'In-memory LRU and Redis (built in); custom store interface',
+  },
+  {
+    name: '@upstash/ratelimit',
+    version: '2.2.4',
+    license: 'MIT',
+    deps: '1 (@upstash/core-analytics), plus @upstash/redis as a peer',
+    frameworks: 'Any: you call limit() yourself',
+    window: "'10 s' or '10s' strings (ms, s, m, h, d, w)",
+    stores: 'Upstash Redis over its REST API, single or multi-region',
   },
   {
     name: 'hono-rate-limiter',
@@ -114,14 +132,14 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
 <DocsLayout
   title="Rate Limiter Comparison: hitlimit vs express-rate-limit"
-  description="hitlimit compared with express-rate-limit, rate-limiter-flexible, @nestjs/throttler, hono-rate-limiter and elysia-rate-limit, gaps included."
-  keywords="express-rate-limit alternative, rate-limiter-flexible alternative, nestjs throttler alternative, hono-rate-limiter, elysia-rate-limit, node.js rate limiter comparison"
+  description="hitlimit compared with express-rate-limit, rate-limiter-flexible, @nestjs/throttler, @fastify/rate-limit, @upstash/ratelimit, hono-rate-limiter and elysia-rate-limit, gaps included."
+  keywords="express-rate-limit alternative, rate-limiter-flexible alternative, nestjs throttler alternative, fastify rate limit alternative, upstash ratelimit alternative, hono-rate-limiter, elysia-rate-limit, node.js rate limiter comparison"
 >
   <h1>hitlimit Compared with Other Rate Limiters</h1>
 
   <p>
-    How hitlimit differs from express-rate-limit, rate-limiter-flexible, @nestjs/throttler, hono-rate-limiter and
-    elysia-rate-limit. The facts about each library come from its own <code>package.json</code>, README and type
+    How hitlimit 2.0 differs from express-rate-limit, rate-limiter-flexible, @nestjs/throttler, @fastify/rate-limit,
+    @upstash/ratelimit, hono-rate-limiter and elysia-rate-limit. The facts about each library come from its own <code>package.json</code>, README and type
     declarations at the version listed; anything we could not confirm there is left out. These libraries have larger
     communities than hitlimit, which is young. Each section starts with what the other library does that hitlimit
     does not.
@@ -152,9 +170,10 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </table>
 
   <p>
-    All of these count requests per key over a time window. rate-limiter-flexible documents a fixed window; hitlimit
-    uses a fixed window by default and also offers a sliding window and a token bucket with one option
-    (<a href="/docs/configuration/algorithm">Algorithms</a>).
+    All of these count requests per key over a time window. rate-limiter-flexible documents a fixed window, and
+    express-rate-limit's memory store counts in fixed windows. @upstash/ratelimit offers a fixed window, a sliding window
+    and a token bucket. hitlimit uses a fixed window by default and also offers a sliding window and a token bucket with
+    one option, on every built-in store (<a href="/docs/configuration/algorithm">Algorithms</a>).
   </p>
 
   <h2 id="express-rate-limit">hitlimit vs express-rate-limit</h2>
@@ -164,10 +183,15 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     <li>A <code>limit</code> that can be a function, and <code>handler</code>, <code>statusCode</code>, <code>requestPropertyName</code>, <code>identifier</code> and <code>validate</code> options.</li>
     <li>A much larger user base and community, and a choice of external store packages.</li>
   </ul>
+  <p>
+    (Both have <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, the IETF draft-6, draft-7 and draft-8 headers alongside
+    <code>X-RateLimit-*</code>, and a way to clear a client's count.)
+  </p>
   <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
   <ul>
     <li>The same options on nine other frameworks and on Bun.</li>
-    <li>Eleven stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects).</li>
+    <li>Eleven stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects), and Redis Cluster support in the Redis store.</li>
+    <li>Sliding window and token bucket algorithms, weighted requests (<a href="/docs/configuration/cost"><code>cost</code></a>), several limits on one route (<a href="/docs/configuration/limits"><code>limits</code></a>), <a href="/docs/configuration/queue">queueing</a> and a <a href="/docs/configuration/fallback">fallback store</a>.</li>
     <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
     <li><code>'15m'</code>-style windows.</li>
   </ul>
@@ -191,7 +215,9 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that rate-limiter-flexible does not:</strong></p>
   <ul>
     <li>Ready-made middleware for each framework, including the 429 response and the rate limit headers; with rate-limiter-flexible you call <code>consume()</code> and write those yourself.</li>
-    <li>Valkey, DragonflyDB, KiviDB and SQLite stores (<code>bun:sqlite</code> on Bun), and a dedicated Bun package.</li>
+    <li>Valkey, DragonflyDB, KiviDB, SQLite (<code>bun:sqlite</code> on Bun), Upstash and Cloudflare Durable Objects stores, and a dedicated Bun package.</li>
+    <li>Sliding window and token bucket algorithms.</li>
+    <li>Counting only failed or only successful responses as an option (<a href="/docs/configuration/skip-responses"><code>skipSuccessfulRequests</code></a>); with rate-limiter-flexible you give points back yourself with <code>reward</code>.</li>
     <li>Named tiers and <code>'15m'</code>-style windows.</li>
   </ul>
 
@@ -206,11 +232,52 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that @nestjs/throttler does not:</strong></p>
   <ul>
     <li>Built-in Redis, Postgres, MongoDB, MySQL and other stores; for @nestjs/throttler, Redis and MongoDB storage come from community packages.</li>
-    <li>Named tiers, bans after repeated violations, groups, and the IETF-style <code>RateLimit-*</code> headers alongside <code>X-RateLimit-*</code>.</li>
-    <li>Sliding window and token bucket algorithms, and weighted requests (<code>cost</code>).</li>
+    <li>Named tiers, groups, and the IETF-style <code>RateLimit-*</code> headers alongside <code>X-RateLimit-*</code>.</li>
+    <li>A choice of algorithm, including a token bucket, and weighted requests (<code>cost</code>). (@nestjs/throttler's built-in memory storage drops each hit one <code>ttl</code> after it was counted, so it already limits over a rolling period.)</li>
+    <li>Counting only failed or only successful responses (<a href="/docs/configuration/skip-responses"><code>skipSuccessfulRequests</code></a>), queueing, and a fallback store.</li>
     <li>The same limiter configuration outside NestJS.</li>
   </ul>
   <p>Setup: <a href="/docs/adapters/nestjs">NestJS adapter</a> (<code>HitLimitModule</code>, <code>HitLimitGuard</code>, <code>@HitLimit()</code>).</p>
+
+  <h2 id="fastify-rate-limit">hitlimit vs @fastify/rate-limit</h2>
+
+  <p><strong>What @fastify/rate-limit has that hitlimit does not:</strong></p>
+  <ul>
+    <li>Per-route settings through Fastify's route <code>config.rateLimit</code>, <code>max</code> and <code>timeWindow</code> that can be functions, and <code>createRateLimit()</code> for custom checks.</li>
+    <li><code>allowList</code>, <code>continueExceeding</code>, <code>exponentialBackoff</code>, and <code>onExceeding</code> / <code>onExceeded</code> / <code>onBanReach</code> hooks.</li>
+    <li>It is the Fastify project's own plugin.</li>
+  </ul>
+  <p>
+    (Both can ban: @fastify/rate-limit's <code>ban</code> answers 403 after a number of 429s, hitlimit's <code>ban</code> blocks a client for a set
+    duration after a number of violations. Both have a <code>groupId</code> / <code>group</code> option and can send the IETF draft headers.)
+  </p>
+  <p><strong>What hitlimit has that @fastify/rate-limit does not:</strong></p>
+  <ul>
+    <li>Built-in stores beyond memory and Redis: SQLite, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects.</li>
+    <li>Sliding window and token bucket algorithms, weighted requests, several limits on one route, queueing, a fallback store, and counting only failed or successful responses.</li>
+    <li>Named tiers, and the same configuration on other frameworks and on Bun.</li>
+  </ul>
+  <p>Setup and migration: <a href="/docs/adapters/fastify">Fastify adapter</a>.</p>
+
+  <h2 id="upstash-ratelimit">hitlimit vs @upstash/ratelimit</h2>
+
+  <p><strong>What @upstash/ratelimit has that hitlimit does not:</strong></p>
+  <ul>
+    <li>Multi-region rate limiting across several Upstash databases (<code>MultiRegionRatelimit</code>).</li>
+    <li>An in-process cache of blocked identifiers (<code>ephemeralCache</code>), analytics and deny lists (<code>enableProtection</code>) tied to the Upstash console, and a <code>timeout</code> after which requests are let through.</li>
+    <li>It is maintained by Upstash and built for their service.</li>
+  </ul>
+  <p>
+    (Both offer fixed window, sliding window and token bucket, weighted requests (its <code>rate</code>, hitlimit's <code>cost</code>), waiting instead of
+    rejecting (its <code>blockUntilReady</code>, hitlimit's <a href="/docs/configuration/queue"><code>queue</code></a>), and reading or clearing a client's
+    count. Both run on edge runtimes.)
+  </p>
+  <p><strong>What hitlimit has that @upstash/ratelimit does not:</strong></p>
+  <ul>
+    <li>Framework middleware that writes the 429 and the rate limit headers; with @upstash/ratelimit you call <code>limit()</code> and do that yourself.</li>
+    <li>Stores other than Upstash: memory, SQLite, self-hosted Redis or Redis Cluster, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Cloudflare Durable Objects. hitlimit's own <a href="/docs/stores/upstash">Upstash store</a> also talks to Upstash over REST.</li>
+    <li>Tiers, bans after repeated violations, groups, several limits on one route and a fallback store.</li>
+  </ul>
 
   <h2 id="hono-rate-limiter">hitlimit vs hono-rate-limiter</h2>
 
@@ -222,7 +289,8 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </ul>
   <p><strong>What hitlimit has that hono-rate-limiter does not:</strong></p>
   <ul>
-    <li>SQLite, Postgres, MongoDB, MySQL, Valkey, DragonflyDB and KiviDB stores, tiers, bans and groups.</li>
+    <li>SQLite, Postgres, MongoDB, MySQL, Valkey, DragonflyDB, KiviDB, Upstash and Cloudflare Durable Objects stores, tiers, bans and groups.</li>
+    <li>Sliding window and token bucket algorithms, weighted requests, queueing and a fallback store.</li>
   </ul>
   <p>
     hitlimit's Hono adapter keys on the connection address by default and reads <code>X-Forwarded-For</code> only with
@@ -238,8 +306,8 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </ul>
   <p><strong>What hitlimit has that elysia-rate-limit does not:</strong></p>
   <ul>
-    <li>Built-in shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite and others) for limits across instances.</li>
-    <li>Tiers, bans and groups.</li>
+    <li>Built-in shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, Upstash and others) for limits across instances.</li>
+    <li>Tiers, bans and groups, and sliding window and token bucket algorithms.</li>
   </ul>
   <p>Setup: <a href="/docs/bun/elysia">Elysia plugin</a>.</p>
 

@@ -63,7 +63,7 @@ npm view @joint-ops/hitlimit-bun license dependencies peerDependenciesMeta
 # Clone, start the databases, run every test
 git clone ${REPO}.git && cd hitlimit-monorepo
 pnpm install
-pnpm docker:up        # Redis, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL
+pnpm docker:up        # Redis, an Upstash-compatible REST proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL
 pnpm test             # Node.js suite (vitest) and Bun suite (bun test)
 
 # Count the test cases yourself
@@ -138,7 +138,7 @@ const faq = [
       </tr>
       <tr>
         <td>Tests</td>
-        <td>About 900 test cases: about 500 for Node.js, about 410 for Bun</td>
+        <td>About 1,770 test cases: about 960 for Node.js, about 810 for Bun</td>
         <td><a href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a>, <a href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
       </tr>
       <tr>
@@ -191,22 +191,24 @@ const faq = [
   <h2 id="tests">3. Tests</h2>
 
   <p>
-    The Node.js package has about 500 test cases (vitest, 37 files under <code>packages/hitlimit/test</code>) and the
-    Bun package about 410 (<code>bun test</code>, 33 files under <code>packages/hitlimit-bun/test</code>). They cover
-    each adapter, the core limiter, headers, error handling, concurrency, tiers, loggers and every store.
+    The Node.js package has about 960 test cases (vitest, 71 files under <code>packages/hitlimit/test</code>) and the
+    Bun package about 810 (<code>bun test</code>, 61 files under <code>packages/hitlimit-bun/test</code>). They cover
+    each adapter, the core limiter, headers, error handling, concurrency, tiers, the algorithms, queueing, the fallback
+    store, loggers and every store.
   </p>
   <p>
-    The store tests run against real servers, not mocks. <code>docker-compose.yml</code> starts Redis, Postgres,
-    Valkey, DragonflyDB, KiviDB, MongoDB and MySQL (<code>pnpm docker:up</code>). One thing to know before you read a
+    The store tests run against real servers, not mocks. <code>docker-compose.yml</code> starts Redis, an
+    Upstash-compatible REST proxy in front of it, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL
+    (<code>pnpm docker:up</code>), and a three-master Redis Cluster under the <code>cluster</code> profile. The Cloudflare
+    Durable Objects store runs in workerd through Miniflare. One thing to know before you read a
     green run as proof: when a database is not reachable, its tests return early and pass. Start the databases first
     if you want the store tests to mean something.
   </p>
   <p>
     CI (<a href={blob('.github/workflows/ci.yml')} target="_blank" rel="noopener noreferrer"><code>.github/workflows/ci.yml</code></a>)
-    runs the Node.js suite on Node.js 18, 20 and 22 with Redis, Postgres, MongoDB and MySQL service containers, and
-    the Bun suite on Bun latest and canary with Redis, MongoDB and MySQL. The Valkey, DragonflyDB and KiviDB tests
-    run only where those servers are available, such as a local <code>pnpm docker:up</code>. Check the repository's
-    Actions tab for the current status.
+    runs the Node.js suite on Node.js 18, 20 and 22, and the Bun suite on Bun latest and canary, each with Redis, the
+    Upstash-compatible proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL service containers and the
+    Redis Cluster. Check the repository's Actions tab for the current status.
   </p>
 
   <h2 id="benchmarks">4. Benchmarks you can re-run</h2>
@@ -272,10 +274,12 @@ const faq = [
   <h2 id="small-api">7. Small API, easy to remove</h2>
 
   <p>
-    Each adapter is one function. Options: <code>limit</code>, <code>window</code>, <code>key</code>,
+    Each adapter is one function. The core options are <code>limit</code>, <code>window</code>, <code>key</code>,
     <code>skip</code>, <code>tiers</code>, <code>tier</code>, <code>ban</code>, <code>group</code>,
     <code>response</code>, <code>headers</code>, <code>store</code>, <code>onStoreError</code> and
-    <code>logger</code> (<a href="/docs/configuration/options">all options and defaults</a>). For a basic Express
+    <code>logger</code>; 2.0 adds opt-in <code>algorithm</code>, <code>cost</code>, <code>limits</code>,
+    <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>queue</code>, <code>fallback</code> and
+    <code>trustProxy</code> (<a href="/docs/configuration/options">all options and defaults</a>). For a basic Express
     limiter, moving between express-rate-limit and hitlimit is a two-line change in either direction:
   </p>
   <div class="code-block"><pre><code>{swapToHitlimit}</code></pre></div>
@@ -309,11 +313,12 @@ const faq = [
       <code>trustProxy</code> or a <code>key</code>. Requests that resolve to <code>'unknown'</code> share one counter.
       (<a href="/docs/adapters/web">Web adapter</a>, <a href="/docs/guides/proxies">Behind a Proxy</a>)
     </li>
-    <li><strong>Edge runtimes are not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers, and the network store drivers have not been tested on those platforms.</li>
+    <li><strong>Edge runtimes are mostly not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers. The Upstash and Cloudflare Durable Objects stores are tested in workerd through Miniflare, not on Cloudflare or against Upstash's hosted service; the other network store drivers have not been tested on edge platforms.</li>
     <li><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
     <li><strong>The memory store is per process.</strong> Counts reset on restart and are not shared between instances. (<a href="/docs/stores/memory">Memory Store</a>)</li>
     <li><strong>Koa</strong> is tested on Koa 3; the peer range allows Koa 2 and up.</li>
     <li><strong>Benchmark coverage is incomplete.</strong> See the list of stores not measured in the current run, above.</li>
+    <li><strong>Upgrading from 1.x resets Redis counters.</strong> The Redis-family key names changed in 2.0, so counts and bans start over and 1.x and 2.0 instances count separately during a rolling deploy. (<a href="/docs/guides/migrating-to-2">Migrating from 1.x to 2.0</a>)</li>
   </ul>
 
   <h2 id="when-not">When not to choose hitlimit</h2>

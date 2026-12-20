@@ -14,7 +14,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     The Upstash store keeps counts in <strong>Upstash Redis</strong> and talks to it over Upstash's REST API with
     <code>fetch</code>. It has no dependencies and imports no Node.js modules, so it runs where TCP Redis clients
     such as <code>ioredis</code> cannot: Cloudflare Workers, Deno, Vercel Edge Functions and Next.js middleware,
-    as well as Node.js 18+ and Bun.
+    as well as Node.js 18+ and Bun. (Its tests cover Node.js, Bun and the Workers runtime; see <a href="#testing-status">Testing Status</a> for what has not been tested.)
   </p>
 
   <p>
@@ -150,8 +150,8 @@ upstashStore({ url: 'http://localhost:8079', token: 'local-token' })`}</code></p
     <li><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+, Bun</li>
     <li><strong>Scalability:</strong> Shared across every instance and region that uses the same database</li>
     <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check</li>
-    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code>), like the other built-in stores</li>
-    <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:sliding</code>) and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code>), like the other built-in stores</li>
+    <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
     <li><strong>Latency:</strong> Every check is an HTTPS request to your Upstash region; put the database near where your code runs</li>
   </ul>
 

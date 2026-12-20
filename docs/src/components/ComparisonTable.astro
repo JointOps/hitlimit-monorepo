@@ -2,24 +2,27 @@
 const features = [
   { name: 'Framework adapters', hitlimit: '11 (8 on Node.js, 3 on Bun)', expressRL: '1', rateFlexible: 'DIY', nestThrottler: '1', highlight: true },
   { name: 'Human time windows', hitlimit: "'15m'", expressRL: '900000', rateFlexible: '900', nestThrottler: 'minutes(15)', highlight: true },
-  { name: 'Tiered limits (SaaS)', hitlimit: 'Built-in', expressRL: 'Manual', rateFlexible: 'Manual', nestThrottler: 'Per-route', highlight: true },
+  { name: 'Tiered limits (SaaS)', hitlimit: 'Built-in', expressRL: 'limit(req)', rateFlexible: 'Manual', nestThrottler: 'limit(ctx)', highlight: true },
   { name: 'Bun native support', hitlimit: 'bun:sqlite', expressRL: false, rateFlexible: false, nestThrottler: false, highlight: true },
+  { name: 'Algorithms', hitlimit: 'Fixed, sliding, token bucket', expressRL: 'Fixed window', rateFlexible: 'Fixed window', nestThrottler: 'Per-hit expiry*', plain: true },
   { name: 'Auto-ban on abuse', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: true },
-  { name: 'Built-in storage backends', hitlimit: '9', expressRL: 'External', rateFlexible: '10', nestThrottler: 'External' },
+  { name: 'Built-in storage backends', hitlimit: '11 (10 on Bun)', expressRL: 'External', rateFlexible: '10', nestThrottler: 'External' },
   { name: 'Standard headers', hitlimit: 'Both', expressRL: 'Both', rateFlexible: 'Manual', nestThrottler: 'Legacy' },
   { name: 'MongoDB / MySQL / Postgres', hitlimit: true, expressRL: 'External', rateFlexible: true, nestThrottler: 'External' },
   { name: 'Weighted requests', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: false },
   { name: 'Queue instead of 429', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: false },
   { name: 'Fallback while the store is down', hitlimit: true, expressRL: false, rateFlexible: true, nestThrottler: false },
-  { name: 'Skip successful / failed responses', hitlimit: false, expressRL: true, rateFlexible: 'DIY', nestThrottler: false, gap: true },
+  { name: 'Skip successful / failed responses', hitlimit: true, expressRL: true, rateFlexible: 'DIY', nestThrottler: false },
+  { name: 'Memcached / DynamoDB / Prisma stores', hitlimit: 'Custom store', expressRL: 'Custom store', rateFlexible: true, nestThrottler: 'Custom store', gap: true },
 ] as const;
 
 type Feature = (typeof features)[number];
 
-function renderValue(val: boolean | string) {
+function renderValue(val: boolean | string, plain = false) {
+  if (plain && typeof val === 'string') return { text: val, color: 'plain' } as const;
   if (val === true) return { icon: 'check', color: 'green' } as const;
   if (val === false) return { icon: 'x', color: 'red' } as const;
-  if (val === 'Manual' || val === 'DIY' || val === 'External' || val === 'Per-route' || val === 'Legacy') return { text: val, color: 'yellow' } as const;
+  if (val === 'Manual' || val === 'DIY' || val === 'External' || val === 'Per-route' || val === 'Legacy' || val === 'limit(req)' || val === 'limit(ctx)' || val === 'Custom store') return { text: val, color: 'yellow' } as const;
   return { text: val, color: 'green' } as const;
 }
 
@@ -58,10 +61,11 @@ function renderCell(val: ReturnType<typeof renderValue>) {
             {features.map((feature) => {
               const isGap = 'gap' in feature && feature.gap;
               const isHighlight = 'highlight' in feature && feature.highlight;
+              const isPlain = 'plain' in feature && feature.plain;
               const hitlimitVal = renderValue(feature.hitlimit);
-              const expressVal = renderValue(feature.expressRL);
-              const flexVal = renderValue(feature.rateFlexible);
-              const nestVal = renderValue(feature.nestThrottler);
+              const expressVal = renderValue(feature.expressRL, isPlain);
+              const flexVal = renderValue(feature.rateFlexible, isPlain);
+              const nestVal = renderValue(feature.nestThrottler, isPlain);
 
               return (
                 <tr class={`border-b border-[var(--color-border)] last:border-0 ${isHighlight ? 'bg-[var(--color-accent)]/5' : ''} ${isGap ? 'bg-yellow-500/[0.03]' : ''} hover:bg-[var(--color-bg-elevated)] transition-colors`}>
@@ -82,7 +86,7 @@ function renderCell(val: ReturnType<typeof renderValue>) {
                           <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" stroke-linejoin="round"/>
                         </svg>
                       ) : (
-                        <span class={`text-sm font-mono font-medium ${'color' in val && val.color === 'yellow' ? 'text-yellow-400' : 'text-green-400'}`}>{val.text}</span>
+                        <span class={`text-sm font-mono font-medium ${'color' in val && val.color === 'yellow' ? 'text-yellow-400' : 'color' in val && val.color === 'plain' ? 'text-[var(--color-text-secondary)]' : 'text-green-400'}`}>{val.text}</span>
                       )}
                     </td>
                   ))}
@@ -113,8 +117,10 @@ function renderCell(val: ReturnType<typeof renderValue>) {
     </div>
 
     <p class="mt-6 text-center text-sm text-[var(--color-text-secondary)] px-2">
-      Versions checked: express-rate-limit 7.5.1, rate-limiter-flexible 5.0.5, @nestjs/throttler 6.5.0.
-      <a href="/docs/comparison" class="text-[var(--color-accent)] hover:underline">Full comparison, including hono-rate-limiter and elysia-rate-limit</a>.
+      hitlimit 2.0. Versions checked: express-rate-limit 7.5.1, rate-limiter-flexible 5.0.5, @nestjs/throttler 6.5.0.
+      hitlimit's Redis store also connects to Redis Cluster.
+      *@nestjs/throttler's built-in memory storage drops each hit one <code>ttl</code> after it was counted; storage packages may differ.
+      <a href="/docs/comparison" class="text-[var(--color-accent)] hover:underline">Full comparison, including @fastify/rate-limit, @upstash/ratelimit, hono-rate-limiter and elysia-rate-limit</a>.
     </p>
   </div>
 </section>

@@ -99,7 +99,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <h2 id="cluster">Redis Cluster</h2>
 
-  <p>Pass the cluster's nodes as <code>cluster</code>. Everything works on a cluster: <code>hit</code>, <code>cost</code>, <code>peek</code>, bans, the token bucket and <code>reset</code>. Every key the store writes for one client carries the same hash tag, so the scripts that touch several keys never hit a <code>CROSSSLOT</code> error.</p>
+  <p>Pass the cluster's nodes as <code>cluster</code>. Everything works on a cluster: <code>hit</code>, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code>. Every key the store writes for one client carries the same hash tag, so the scripts that touch several keys never hit a <code>CROSSSLOT</code> error.</p>
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> store = <span class="fn">redisStore</span>({ cluster: { nodes: [{ host: <span class="str">&#39;10.0.0.1&#39;</span>, port: <span class="num">6379</span> }, { host: <span class="str">&#39;10.0.0.2&#39;</span>, port: <span class="num">6379</span> }] } })'
@@ -131,17 +131,18 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 {"}"})</code></pre>
   </div>
 
-  <p>Tested against a three-master Redis 7 cluster and a three-master Valkey 8 cluster (<code>valkeyStore</code> takes the same <code>cluster</code> option). DragonflyDB's and KiviDB's cluster modes have not been tested.</p>
+  <p>Tested against a three-master Redis 7 cluster (the <code>redis-cluster</code> service in the repository's <code>docker-compose.yml</code>). <code>valkeyStore</code> takes the same <code>cluster</code> option, but the repository has no Valkey cluster setup, so treat Valkey cluster mode as less tested. DragonflyDB's and KiviDB's cluster modes have not been tested.</p>
 
   <h2 id="key-layout">Key layout</h2>
 
-  <p>For a rate-limit key such as an IP address, the store writes up to four Redis keys, all with the key in a hash tag:</p>
+  <p>For a rate-limit key such as an IP address, the store writes up to five Redis keys, all with the key in a hash tag:</p>
 
   <div class="code-block">
     <pre><code>hitlimit:{"{"}203.0.113.7{"}"}:hits         <span class="cm">// the window counter</span>
 hitlimit:{"{"}203.0.113.7{"}"}:ban          <span class="cm">// an active ban</span>
 hitlimit:{"{"}203.0.113.7{"}"}:violations   <span class="cm">// violations counted towards a ban</span>
-hitlimit:{"{"}203.0.113.7{"}"}:bucket       <span class="cm">// token bucket state</span></code></pre>
+hitlimit:{"{"}203.0.113.7{"}"}:bucket       <span class="cm">// token bucket state</span>
+hitlimit:{"{"}203.0.113.7{"}"}:sliding      <span class="cm">// sliding window state</span></code></pre>
   </div>
 
   <p>A key that is empty or contains <code>{"{"}</code> or <code>{"}"}</code> gets a brace-free tag and is kept whole after a <code>~</code>, e.g. <code>hitlimit:{"{"}ab{"}"}~a{"{"}b{"}"}:hits</code> for the key <code>a{"{"}b{"}"}</code>, so its keys still share a slot and never collide with another key's. <code>redisKeyBase(prefix, key)</code>, exported from the store module, returns the part before <code>:hits</code>. Because the store adds its own hash tag, <code>keyPrefix</code> must not contain braces.</p>

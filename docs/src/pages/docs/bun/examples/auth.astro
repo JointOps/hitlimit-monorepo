@@ -197,9 +197,9 @@ async function handleLogin(req: Request, server: Server) {
     <li>
       <strong>Always fail closed for auth:</strong> Every limiter uses <code>onStoreError: () =&gt; 'deny'</code>.
       If your Redis store is unavailable, it is safer to reject requests than to allow unlimited login attempts.
-      Note that the rejection is not immediate: each command first waits in ioredis's offline queue and retry loop,
-      and only when it fails does <code>onStoreError</code> run. To fail sooner, set ioredis options such as
-      <code>commandTimeout</code> or <code>maxRetriesPerRequest</code> through the store's <code>redisOptions</code>. The deny response is
+      Note that the rejection is not immediate: each command waits up to the store's <code>timeout</code> (default 2000 ms),
+      and only when it fails does <code>onStoreError</code> run. To fail sooner, set a lower <code>timeout</code> on the store
+      (a <code>client</code> you pass in keeps its own ioredis settings). The deny response is
       the fixed body <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>. A key function that throws
       (for example on a body that isn't JSON) is handled the same way.
     </li>

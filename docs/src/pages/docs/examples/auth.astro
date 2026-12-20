@@ -188,10 +188,9 @@ router.<span class="fn">post</span>(<span class="str">'/token/refresh'</span>, l
       If your rate limit store is down, it's safer to reject logins than to allow unlimited attempts.
     </p>
     <p>
-      With the Redis store, an outage does not produce an immediate rejection: each command first waits in ioredis's
-      offline queue and retry loop, and only when it fails does <code>onStoreError</code> run and the 429 go out.
-      To fail sooner, set ioredis options such as <code>commandTimeout</code> or <code>maxRetriesPerRequest</code> through the
-      store's <code>redisOptions</code>. The deny response is the fixed body
+      With the Redis store, an outage does not produce an immediate rejection: each command waits up to the store's
+      <code>timeout</code> (default 2000 ms), and only when it fails does <code>onStoreError</code> run and the 429 go out.
+      To fail sooner, set a lower <code>timeout</code> on the store (a <code>client</code> you pass in keeps its own ioredis settings). The deny response is the fixed body
       <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, not your custom <code>response</code>.
     </p>
   </div>
