@@ -134,12 +134,15 @@ export function describeTokenBucket(t: TestApi, c: BucketCase): void {
       if (!available) return
       const key = freshKey()
       const refillPerMs = 1 / 20 // one token every 20 ms, full from empty in 200 ms
+      // The store emptied the bucket some time between these two readings, so the refill is
+      // bounded from the first: a slow response to the emptying call must not fail the test.
+      const sentAt = Date.now()
       expect((await take(key, 10, refillPerMs, 10)).allowed).toBe(true)
       const emptiedAt = Date.now()
       expect((await take(key, 10, refillPerMs, 10)).allowed).toBe(false)
       await sleep(110)
       const read = await take(key, 10, refillPerMs, 0)
-      const waited = Date.now() - emptiedAt
+      const waited = Date.now() - sentAt
       expect(read.allowed).toBe(true)
       // Fractional tokens are kept: about 5.5 here, never rounded to a whole token.
       expect(read.tokens).toBeGreaterThanOrEqual(5)
