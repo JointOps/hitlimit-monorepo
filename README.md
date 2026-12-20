@@ -230,12 +230,12 @@ Picking a rate limiter for code you are writing? The short version:
 |---------|-----------|-----------------|
 | **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response`, Bun.serve, Elysia | 11 on Node.js, 10 on Bun |
 | express-rate-limit | Express | memory; others as separate packages |
-| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Memcached, MongoDB, MySQL, PostgreSQL, DynamoDB, Prisma, Node cluster, PM2 |
+| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 | elysia-rate-limit | Elysia | in-memory LRU; custom context interface |
 
-Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's Memcached, DynamoDB and cluster/PM2 stores, for example). Versions checked, feature by feature, and what hitlimit lacks: [comparison](https://hitlimit.jointops.dev/docs/comparison).
+Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's Memcached, DynamoDB and cluster/PM2 stores, for example). Versions tested, feature by feature, and what hitlimit lacks: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
 ## Community and contributing
 

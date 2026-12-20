@@ -568,33 +568,34 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 ## Comparison with Alternatives
 
 Facts about other libraries are from their package.json, README and type
-declarations at the versions named. Full page:
+declarations at the versions named, which are the versions the benchmarks install;
+later releases may differ. Dependency counts are `dependencies` in package.json, not peers. Full page:
 https://hitlimit.jointops.dev/docs/comparison
 
-### vs express-rate-limit (7.5.1, MIT, 0 dependencies, Express only)
-- express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/identifier/validate options, a much larger community
-- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 11 built-in stores, named tiers, bans, groups, '15m' windows
+### vs express-rate-limit (tested 8.7.6, MIT, 2 dependencies: debug and ip-address, Express only)
+- express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/requestPropertyName/identifier/validate options, ipv6Subnet (IPv6 clients grouped by subnet in the default key), a much larger community
+- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 11 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
-### vs rate-limiter-flexible (5.0.5, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, Prisma, Node cluster and PM2 backends (10 in its README), BurstyRateLimiter, RateLimiterUnion, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
-- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, Valkey/DragonflyDB/KiviDB/SQLite stores, a dedicated Bun package, tiers, '15m' windows
-- rate-limiter-flexible documents fixed windows; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
+### vs rate-limiter-flexible (tested 11.8.0, ISC, 0 dependencies, framework-agnostic)
+- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, Prisma, Drizzle, etcd, Node cluster and PM2 backends, BurstyRateLimiter, RateLimiterUnion, allow/deny-list and timeout wrappers, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
+- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB and MySQL)
+- rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
-### vs @nestjs/throttler (6.5.0, MIT, NestJS only)
-- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, blockDuration, seconds()/minutes() helpers
-- hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, bans, groups, RateLimit-* headers alongside X-RateLimit-*, sliding window and token bucket, cost, use outside NestJS
+### vs @nestjs/throttler (tested 6.8.0, MIT, 0 dependencies, NestJS only)
+- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, ipv6SubnetPrefix, limit/ttl/blockDuration as functions, seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
+- hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, groups, RateLimit-* headers alongside X-RateLimit-*, a choice of algorithm including token bucket, cost, skipSuccessfulRequests/skipFailedRequests, queue, fallback, use outside NestJS
 
-### vs hono-rate-limiter (0.5.3, MIT, Hono only)
+### vs hono-rate-limiter (tested 0.5.5, MIT, 0 dependencies, Hono only)
 - hono-rate-limiter has, hitlimit does not: webSocketLimiter, Cloudflare rate limit binding option, unstorage-backed store, limit function
-- hitlimit has: SQLite/Postgres/MongoDB/MySQL/Valkey/DragonflyDB/KiviDB stores, tiers, bans, groups
+- hitlimit has: dedicated SQLite/Postgres/MongoDB/MySQL/Cloudflare Durable Objects stores (hono-rate-limiter ships memory, Redis and unstorage stores), tiers, bans, groups, sliding window and token bucket, cost, queue, fallback
 
-### vs elysia-rate-limit (4.5.0, MIT, 2 dependencies, Elysia only)
-- elysia-rate-limit has, hitlimit does not: scoping ('global' | 'scoped'), a max function (both can refund failed requests: its countFailedRequest: false default, hitlimit's skipFailedRequests)
-- hitlimit has: shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, ...), tiers, bans, groups
+### vs elysia-rate-limit (tested 4.6.3, the line for Elysia 1.x; MIT, 2 dependencies, Elysia only)
+- elysia-rate-limit has, hitlimit does not: scoping ('global' | 'scoped'), max and duration as functions (both can refund failed requests: its countFailedRequest: false default, hitlimit's skipFailedRequests)
+- hitlimit has: shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, ...), tiers, bans, groups, sliding window and token bucket
 
 ## Evaluating hitlimit
 

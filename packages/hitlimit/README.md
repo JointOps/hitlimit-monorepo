@@ -317,7 +317,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 |---------|-----------|-----------------|
 | **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 11 above |
 | express-rate-limit | Express | memory; others as separate packages |
-| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Memcached, MongoDB, MySQL, PostgreSQL, DynamoDB, Prisma, Node cluster, PM2 |
+| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 

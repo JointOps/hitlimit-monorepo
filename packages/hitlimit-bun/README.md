@@ -284,7 +284,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 | **hitlimit-bun** | Bun.serve, Elysia, Hono | the 10 above |
 | elysia-rate-limit | Elysia | in-memory LRU (5,000 entries by default); custom context interface |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
-| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Memcached, MongoDB, MySQL, PostgreSQL, DynamoDB, Prisma, Node cluster, PM2 |
+| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 
 Fair to say: those libraries have larger communities, and some cover things hitlimit does not. Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
