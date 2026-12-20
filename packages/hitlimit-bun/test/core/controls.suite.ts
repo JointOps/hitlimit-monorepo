@@ -216,4 +216,71 @@ export function describeControls(t: ControlsTestApi): void {
       })
     }
   })
+
+  describe('IPv6 address strings with the default key', () => {
+    type IpReq = { ip: string }
+    const group = (ip: string, bits: number) => ip.startsWith('2001:db8:abcd:12') ? `2001:db8:abcd:1200::/${bits}` : ip
+    const makeDefault = (options: HitLimitOptions<IpReq>) => {
+      // What an adapter passes: a default key that already groups IPv6 addresses
+      const config = resolveConfig<IpReq>({ limit: 5, window: '1m', ...options }, memoryStore(), (req) => options.ipv6Subnet === false ? req.ip : group(req.ip, 56))
+      return { config, ...limiterControls(config) }
+    }
+
+    it('get and reset take the raw address and find the network it is counted under', async () => {
+      const l = makeDefault({})
+      await checkLimit(l.config, { ip: '2001:db8:abcd:12ff::1' })
+      await checkLimit(l.config, { ip: '2001:db8:abcd:1201::9' })
+
+      const info = await l.get('2001:db8:abcd:12aa::7')
+      expect(info!.key).toBe('2001:db8:abcd:1200::/56')
+      expect(info!.remaining).toBe(3)
+      // The stored key itself still works
+      expect((await l.get('2001:db8:abcd:1200::/56'))!.remaining).toBe(3)
+
+      await l.reset('2001:db8:abcd:12ff::1')
+      expect(await l.get('2001:db8:abcd:1200::/56')).toBeNull()
+    })
+
+    it('IPv4 addresses and keys that are not addresses are used as they are', async () => {
+      const l = makeDefault({})
+      await checkLimit(l.config, { ip: '203.0.113.7' })
+      expect((await l.get('203.0.113.7'))!.key).toBe('203.0.113.7')
+      await checkLimit(l.config, { ip: '::ffff:203.0.113.7' })
+      expect((await l.get('::ffff:203.0.113.7'))!.key).toBe('::ffff:203.0.113.7')
+      expect(await l.get('user:42')).toBeNull()
+    })
+
+    it('ipv6Subnet: false and a custom key leave the string alone', async () => {
+      const off = makeDefault({ ipv6Subnet: false })
+      await checkLimit(off.config, { ip: '2001:db8:abcd:12ff::1' })
+      expect((await off.get('2001:db8:abcd:12ff::1'))!.key).toBe('2001:db8:abcd:12ff::1')
+      expect(await off.get('2001:db8:abcd:12aa::7')).toBeNull()
+
+      const custom = makeDefault({ key: (req) => req.ip })
+      await checkLimit(custom.config, { ip: '2001:db8:abcd:12ff::1' })
+      expect((await custom.get('2001:db8:abcd:12ff::1'))!.key).toBe('2001:db8:abcd:12ff::1')
+      expect(await custom.get('2001:db8:abcd:12aa::7')).toBeNull()
+    })
+  })
+
+  describe('ban on a custom store', () => {
+    const bare = (): HitLimitStore => {
+      const inner = memoryStore()
+      return { hit: (key, windowMs, limit) => inner.hit(key, windowMs, limit) as StoreResult, reset: (key) => inner.reset(key) }
+    }
+
+    it('a store that cannot ban is refused at start-up instead of never banning', () => {
+      expect(() => make({ limit: 1, window: '1m', ban: { threshold: 1, duration: '1m' } }, bare())).toThrow(ConfigError)
+      expect(() => make({ limit: 1, window: '1m', ban: { threshold: 1, duration: '1m' } }, bare()))
+        .toThrow('ban needs a store with isBanned(), recordViolation() and ban()')
+      // Without ban the same store is fine
+      expect(() => make({ limit: 1, window: '1m' }, bare())).not.toThrow()
+    })
+
+    it('hitWithBan alone is enough for the plain fixed window', () => {
+      const store: HitLimitStore = { ...bare(), hitWithBan: () => ({ count: 1, resetAt: START + 60_000, banned: false, violations: 0 }) }
+      expect(() => make({ limit: 1, window: '1m', ban: { threshold: 1, duration: '1m' } }, store)).not.toThrow()
+      expect(() => make({ limit: 1, window: '1m', algorithm: 'sliding-window', ban: { threshold: 1, duration: '1m' } }, store)).toThrow(ConfigError)
+    })
+  })
 }

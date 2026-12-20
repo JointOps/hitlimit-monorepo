@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import { resolveConfig } from '../../src/core/config'
+import { memoryStore } from '../../src/stores/memory'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const mockStore: HitLimitStore = {
@@ -107,7 +108,7 @@ describe('resolveConfig', () => {
   })
 
   it('resolves ban config', () => {
-    const config = resolveConfig({ ban: { threshold: 5, duration: '1h' } }, mockStore, defaultKey)
+    const config = resolveConfig({ ban: { threshold: 5, duration: '1h' } }, memoryStore(), defaultKey)
 
     expect(config.ban).toEqual({ threshold: 5, durationMs: 3600000 })
   })

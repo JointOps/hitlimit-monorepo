@@ -461,6 +461,8 @@ export interface ResolvedConfig<TRequest = any> {
   limit: number
   windowMs: number
   key: KeyGenerator<TRequest>
+  /** Set when the default key is in use and groups IPv6 addresses: the prefix length. `get` and `reset` group an address string the same way. */
+  ipv6Prefix?: number
   tiers?: Record<string, TierConfig>
   tier?: TierResolver<TRequest>
   response: ResponseConfig | ResponseFormatter

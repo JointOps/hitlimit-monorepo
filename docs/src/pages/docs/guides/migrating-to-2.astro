@@ -252,7 +252,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 <span class="cm">// Group by /64 instead of /56</span>
 <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> {"}"})
 
-<span class="cm">// Clear a client by address: turn the address into its key first</span>
+<span class="cm">// Clear a client by address: with the default key, the address or its network both work</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>)              <span class="cm">// resets '2001:db8:abcd:1200::/56'</span>
 <span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="fn">ipv6Subnet</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>))  <span class="cm">// resets '2001:db8:abcd:1200::/56'</span></code></pre>
   </div>
   <p>See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a>.</p>

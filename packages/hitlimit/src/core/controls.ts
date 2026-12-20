@@ -2,6 +2,7 @@ import type { HitLimitInfo, ResolvedConfig, StoreResult } from '@joint-ops/hitli
 import { parseWindow } from './utils.js'
 import { requireCapabilities } from './capabilities.js'
 import { banEnd, resetKey, ruleKey } from './strategy.js'
+import { ipv6Subnet } from './client-ip.js'
 
 // limiter.get(keyOrRequest) and limiter.reset(keyOrRequest): read a client's state without
 // counting, and clear it.
@@ -9,7 +10,9 @@ import { banEnd, resetKey, ruleKey } from './strategy.js'
 // Which key: a request goes through the configured `key` (and `tier`, `group`) exactly as
 // the middleware does. A string is what your `key` function returns for the client
 // (`'user:42'`, an IP address); a static `group` adds the same `group:<id>:` prefix the
-// middleware stores under. With a `group` function the group cannot be known from a string,
+// middleware stores under. With the default key, an IPv6 address is grouped into its network
+// the way the middleware groups it (`ipv6Subnet`), so `get('2001:db8::1')` finds the client.
+// With a `group` function the group cannot be known from a string,
 // so the string is used as the full stored key (`group:<id>:<key>`), or pass the request.
 
 /** `get` and `reset` on every limiter the adapters return. */
@@ -50,12 +53,17 @@ interface Target {
  * group prefix (NestJS per-route counters).
  */
 export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyPrefix = ''): LimiterControls<TRequest> {
+  // With the default key an IPv6 address is counted under its network: group a raw address
+  // the same way. An already grouped key, IPv4 and anything else come back unchanged.
+  const own = (text: string): string => config.ipv6Prefix !== undefined && text.indexOf(':') !== -1
+    ? ipv6Subnet(text, config.ipv6Prefix)
+    : text
   const target = async (keyOrRequest: string | TRequest): Promise<Target> => {
     let key: string
     let groupId: string | undefined
     let tierName: string | undefined
     if (typeof keyOrRequest === 'string') {
-      key = keyPrefix + keyOrRequest
+      key = keyPrefix + own(keyOrRequest)
       if (typeof config.group === 'string') {
         groupId = config.group
         key = `group:${groupId}:${key}`
@@ -93,7 +101,8 @@ export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyP
     reset(keyOrRequest) {
       if (typeof keyOrRequest === 'string') {
         // Synchronous for a string key, so a memory or SQLite reset is done on return
-        const key = typeof config.group === 'string' ? `group:${config.group}:${keyPrefix}${keyOrRequest}` : keyPrefix + keyOrRequest
+        const text = own(keyOrRequest)
+        const key = typeof config.group === 'string' ? `group:${config.group}:${keyPrefix}${text}` : keyPrefix + text
         return resetKey(config, key)
       }
       return target(keyOrRequest).then(t => resetKey(config, t.key))

@@ -362,8 +362,8 @@ for (const [name, adapter] of Object.entries(adapters)) {
         const info = await client.get(NETWORK)
         expect(info).toMatchObject({ key: NETWORK, remaining: 0, limit: 2 })
         expect(await client.get(ipv6Subnet(B))).toMatchObject({ key: NETWORK })
-        // A string is a key, taken as it is: nothing is counted under the full address
-        expect(await client.get(A)).toBe(null)
+        // A full address is grouped the way the default key groups it
+        expect(await client.get(A)).toMatchObject({ key: NETWORK, remaining: 0 })
         await client.reset(NETWORK)
         expect(await client.get(NETWORK)).toBe(null)
         expect(await client.send(B)).toBe(200)

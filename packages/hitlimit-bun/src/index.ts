@@ -12,7 +12,7 @@ import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
-export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
+export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE, HitLimitError, StoreError, ConfigError } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }

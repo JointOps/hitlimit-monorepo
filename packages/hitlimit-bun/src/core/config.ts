@@ -100,7 +100,7 @@ export function resolveConfig<TRequest>(
   // Wrong values fail here, at start-up, with a message that says what to write
   checkStandardHeaders(options.headers?.standard)
   parseTrustProxy(options.trustProxy)
-  parseIpv6Subnet(options.ipv6Subnet)
+  const ipv6Prefix = parseIpv6Subnet(options.ipv6Subnet)
 
   const primary = options.store ?? defaultStore
   // fallback: count on a second store while the first fails (core/fallback.ts)
@@ -186,11 +186,13 @@ export function resolveConfig<TRequest>(
   // A queued request is re-checked while it waits; a blocked check gives back what it counted
   if (queue !== null && algorithm !== 'token-bucket') need({ cost: true }, 'queue')
 
-  // Bans with any of these features count violations with the store's own ban methods
-  if (options.ban && (usesCost || limits || algorithm !== 'fixed-window' || queue !== null) &&
-      !(typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function')) {
-    const feature = usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${algorithm}'`
-    throw new ConfigError(`ban with ${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
+  // Bans count violations with the store's own ban methods. The plain fixed window can
+  // also use a store's hitWithBan. Without either, a ban would never start
+  const hasBanMethods = typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function'
+  const plainWindow = !(usesCost || limits || algorithm !== 'fixed-window' || queue !== null)
+  if (options.ban && !hasBanMethods && !(plainWindow && typeof store.hitWithBan === 'function')) {
+    const feature = plainWindow ? '' : ` with ${usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${algorithm}'`}`
+    throw new ConfigError(`ban${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
   }
 
   // A static cost is applied on the adapters' fast path, whose 429 body is built from a
@@ -211,6 +213,7 @@ export function resolveConfig<TRequest>(
     limit,
     windowMs,
     key: options.key ?? defaultKey,
+    ipv6Prefix: options.key === undefined && ipv6Prefix !== 128 ? ipv6Prefix : undefined,
     tiers,
     tier: options.tier,
     response,

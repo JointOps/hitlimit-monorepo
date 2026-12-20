@@ -429,9 +429,9 @@ export function describeIpv6Subnet(t: Ipv6SubnetTestApi): void {
       expect(byRequest?.remaining).toBe(1)
       expect(byRequest?.key).toBe(NETWORK)
       expect(await controls.get(OTHER)).toBe(null)
-      // A string is a key, taken as it is: the full address is not what was counted
-      expect(await controls.get(A.ip)).toBe(null)
-      // ...so group it with the helper
+      // A full address is grouped the way the default key groups it
+      expect((await controls.get(A.ip))?.key).toBe(NETWORK)
+      // ...and so is the output of the helper
       expect((await controls.get(ipv6Subnet(A.ip)))?.remaining).toBe(1)
     })
 

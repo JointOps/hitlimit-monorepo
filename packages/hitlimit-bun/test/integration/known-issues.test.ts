@@ -14,6 +14,9 @@ describe('shared limiter across servers (full path)', () => {
     const store: any = {
       hit: (k: string, w: number, l: number) => { keys.push(k); return inner.hit(k, w, l) },
       reset: (k: string) => inner.reset(k),
+      isBanned: (k: string) => inner.isBanned!(k),
+      recordViolation: (k: string, d: number) => inner.recordViolation!(k, d),
+      ban: (k: string, d: number) => inner.ban!(k, d),
       shutdown: () => inner.shutdown?.()
     }
     return { store, keys }
