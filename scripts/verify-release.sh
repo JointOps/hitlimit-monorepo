@@ -54,7 +54,8 @@ echo "  hitlimit:         $HITLIMIT_VERSION"
 echo "  hitlimit-bun:     $HITLIMIT_BUN_VERSION"
 
 if [ "$VERSION" != "$TYPES_VERSION" ] || [ "$VERSION" != "$HITLIMIT_VERSION" ] || [ "$VERSION" != "$HITLIMIT_BUN_VERSION" ]; then
-    echo -e "${YELLOW}Package versions don't match VERSION file${NC}"
+    echo -e "${RED}Package versions don't match VERSION file${NC}"
+    ERRORS=$((ERRORS + 1))
     echo "  Run: ./scripts/bump-version.sh"
 else
     echo -e "  ${GREEN}✓${NC} All versions match"

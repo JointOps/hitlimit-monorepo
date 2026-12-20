@@ -173,14 +173,14 @@ bun test test/stores/memory.test.ts
 ```
 packages/hitlimit/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql
-├── adapters/       # express, fastify, hono, node, nest
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash, cloudflare
+├── adapters/       # express, fastify, hono, node, nest, koa, h3, web
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 
 packages/hitlimit-bun/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash
 ├── adapters/       # bun-serve, elysia, hono
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
@@ -189,8 +189,8 @@ packages/hitlimit-bun/test/
 ### Notes on store tests
 
 - **Memory and SQLite** tests need no services
-- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB and KiviDB** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
-- **CI** provides Redis, Postgres (Node job only), MongoDB and MySQL. Valkey, DragonflyDB and KiviDB are not exercised in CI
+- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB, KiviDB and Upstash** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
+- **CI** provides all of them, in the Node.js and the Bun jobs (see `.github/workflows/ci.yml`)
 - **KiviDB** tests connect to `KIVIDB_URL` (default `redis://localhost:6383`, the `kividb` docker-compose service). The service uses the Lua-enabled image (`kividb/kividb:v1.3.0-lua`); the default KiviDB image has no Lua and rejects `EVAL`
 
 ## Benchmarks
@@ -226,7 +226,7 @@ All benchmark numbers across the docs site and READMEs are driven by a single JS
 cd benchmarks
 pnpm bench:update-docs     # Auto-generates docs/src/data/benchmarks.json + updates READMEs
 cd ../docs
-pnpm build                 # Verify all 51 pages build with the new numbers
+pnpm build                 # Verify the docs build with the new numbers
 ```
 
 See [`docs/README.md`](docs/README.md#benchmark-data-system) for full details on how the benchmark data system works.

@@ -429,17 +429,17 @@ Examples:
 
 ```bash
 # All Redis benchmarks
-ls results/v1.5.0/*redis*
+ls results/v2.0.0/*redis*
 
 # All Express benchmarks
-ls results/v1.5.0/node-express-*
+ls results/v2.0.0/node-express-*
 
 # All hitlimit benchmarks
-ls results/v1.5.0/*hitlimit*
+ls results/v2.0.0/*hitlimit*
 
 # Compare hitlimit vs express-rate-limit on Express
-cat results/v1.5.0/node-express-hitlimit-memory.json
-cat results/v1.5.0/node-express-express-rate-limit-memory.json
+cat results/v2.0.0/node-express-hitlimit-memory.json
+cat results/v2.0.0/node-express-express-rate-limit-memory.json
 ```
 
 ### Reading a Result File
@@ -458,7 +458,7 @@ Each JSON file is self-contained — everything you need to understand and repro
     "memoryGB": 16,
     "docker": false
   },
-  "versions": { "hitlimit": "1.5.0", "ioredis": "5.9.2" },
+  "versions": { "hitlimit": "2.0.0", "ioredis": "5.9.2" },
   "config": {
     "warmupIterations": 5000,
     "iterations": 50000,

@@ -28,7 +28,7 @@ Limitations" below and in full at https://hitlimit.jointops.dev/docs/why-hitlimi
 | License | MIT |
 | Runtime dependencies | 1: @joint-ops/hitlimit-types (the project's own types, no dependencies of its own) |
 | Peer dependencies | All optional: frameworks (fastify, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), loggers (pino, winston) |
-| Algorithm | Fixed window |
+| Algorithm | Fixed window (default), sliding window, token bucket |
 | Changelog | https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md |
 | GitHub | https://github.com/JointOps/hitlimit-monorepo |
 | Documentation | https://hitlimit.jointops.dev |
@@ -400,7 +400,7 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - Named prepared statements for query plan caching (Node.js)
 - With ban enabled, ban check, hit, violation count and ban run as one SQL statement (one round trip)
 - Distributed across multiple instances
-- Requires: pg peer dependency
+- Requires: pg peer dependency on Node.js; on Bun the store uses Bun's built-in SQL (pg only for the deprecated pool option)
 - Best for: teams already using Postgres
 
 ### MongoDB Store
@@ -601,7 +601,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - License: MIT (LICENSE; "license" in each package.json)
 - Dependencies: one, @joint-ops/hitlimit-types; 14 optional peers in @joint-ops/hitlimit, 6 in @joint-ops/hitlimit-bun
 - Tests: about 500 vitest cases (packages/hitlimit/test) and about 410 bun:test cases (packages/hitlimit-bun/test). Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
-- CI (.github/workflows/ci.yml): Node.js 18/20/22 with Redis, Postgres, MongoDB, MySQL; Bun latest/canary with Redis, MongoDB, MySQL
+- CI (.github/workflows/ci.yml): Node.js 18/20/22 and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB and MySQL
 - Benchmarks: generated from benchmarks/results/ by benchmarks/scripts/generate-benchmark-data.ts; re-run with `pnpm install && pnpm benchmark:cli quick` (memory, SQLite) or `pnpm benchmark:cli all` (needs Docker); ties and losses are published with run-to-run spread
 - TypeScript: written in TypeScript, declarations shipped (dist/index.d.ts)
 - Store failure: fails open by default; set onStoreError: () => 'deny' to fail closed

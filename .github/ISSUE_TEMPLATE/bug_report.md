@@ -14,8 +14,8 @@ A clear description of what the bug is.
 
 - **hitlimit version**:
 - **Runtime**: Node.js X.X.X / Bun X.X.X
-- **Framework**: Express / NestJS / Elysia / None
-- **Store**: Memory / SQLite / Redis
+- **Framework**: Express / Fastify / Hono / NestJS / Koa / h3 or Nuxt / Web (Next.js, Workers, ...) / Bun.serve / Elysia / None
+- **Store**: Memory / SQLite / Redis / Valkey / DragonflyDB / KiviDB / Postgres / MongoDB / MySQL / Upstash / Cloudflare Durable Objects
 - **OS**:
 
 ## To Reproduce
@@ -38,7 +38,7 @@ What actually happened.
 
 ```javascript
 // Minimal reproduction code
-import { hitlimit } from 'hitlimit'
+import { hitlimit } from '@joint-ops/hitlimit'
 
 app.use(hitlimit({
   // your config

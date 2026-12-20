@@ -67,8 +67,8 @@ fi
 echo ""
 echo -e "${YELLOW}About to release:${NC}"
 echo "   - @joint-ops/hitlimit-types@$VERSION"
-echo "   - hitlimit@$VERSION"
-echo "   - hitlimit-bun@$VERSION"
+echo "   - @joint-ops/hitlimit@$VERSION"
+echo "   - @joint-ops/hitlimit-bun@$VERSION"
 echo ""
 read -p "Continue? (y/N) " -n 1 -r
 echo ""
@@ -94,10 +94,17 @@ cd ../..
 echo "Publishing hitlimit..."
 # npm cannot resolve the relative image paths of the README: point them at the release tag
 node scripts/readme-for-npm.mjs packages/hitlimit "$VERSION"
+# npm does not understand workspace:*; publish with the real version, then put it back
+node -e "
+const fs = require('fs');
+const pkg = require('./packages/hitlimit/package.json');
+pkg.dependencies['@joint-ops/hitlimit-types'] = '$VERSION';
+fs.writeFileSync('./packages/hitlimit/package.json', JSON.stringify(pkg, null, 2) + '\n');
+"
 cd packages/hitlimit
 npm publish --access public
 cd ../..
-git checkout -- packages/hitlimit/README.md
+git checkout -- packages/hitlimit/README.md packages/hitlimit/package.json
 
 echo "Publishing hitlimit-bun..."
 # Temporarily update @joint-ops/hitlimit-types dependency to version number for npm
@@ -141,10 +148,10 @@ echo -e "${GREEN}============================================================${N
 echo ""
 echo "Published:"
 echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit-types"
-echo "  - https://www.npmjs.com/package/hitlimit"
-echo "  - https://www.npmjs.com/package/hitlimit-bun"
+echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit"
+echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit-bun"
 echo ""
 echo "Next steps:"
-echo "  1. Create GitHub release: https://github.com/hitlimit/hitlimit/releases/new?tag=v$VERSION"
+echo "  1. Create GitHub release: https://github.com/JointOps/hitlimit-monorepo/releases/new?tag=v$VERSION"
 echo "  2. Announce on social media"
 echo ""
