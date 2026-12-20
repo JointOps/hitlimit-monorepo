@@ -11,7 +11,8 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import { checkStandardHeaders } from './headers.js'
 import { parseTrustProxy } from './client-ip.js'
-import { requireCapabilities } from './capabilities.js'
+import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
+import { fallbackStore, resolveFallbackOption } from './fallback.js'
 
 const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
 
@@ -99,7 +100,17 @@ export function resolveConfig<TRequest>(
   checkStandardHeaders(options.headers?.standard)
   parseTrustProxy(options.trustProxy)
 
-  const store = options.store ?? defaultStore
+  const primary = options.store ?? defaultStore
+  // fallback: count on a second store while the first fails (core/fallback.ts)
+  const fallback = resolveFallbackOption(options, primary, (value) => windowOf(value, 'fallbackRetry'))
+  const fallbackState = fallback === null ? null : fallbackStore(primary, fallback.store, fallback.retryMs, options.logger)
+  const store: HitLimitStore = fallbackState ?? primary
+  // Both stores must be able to do what the options need; the wrapper offers what both have
+  const need = (needs: StoreCapabilities, feature: string) => {
+    requireCapabilities(primary, needs, feature)
+    if (fallback !== null) requireCapabilities(fallback.store, needs, `${feature} (on the fallback store)`)
+  }
+  const queue = resolveQueue(options.queue)
   const algorithm = options.algorithm ?? 'fixed-window'
   if (!ALGORITHMS.includes(algorithm)) {
     throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket' (got ${show(algorithm)})`)
@@ -144,21 +155,23 @@ export function resolveConfig<TRequest>(
   checkCost(options.cost, applicable)
   const usesCost = options.cost !== undefined && options.cost !== 1
 
-  if (usesCost) requireCapabilities(store, { cost: true }, 'cost')
-  if (limits) requireCapabilities(store, { peek: true, cost: true }, 'limits')
-  if (algorithm === 'sliding-window') requireCapabilities(store, { peek: true, cost: true }, "algorithm: 'sliding-window'")
-  if (algorithm === 'token-bucket') requireCapabilities(store, { bucket: true }, "algorithm: 'token-bucket'")
+  if (usesCost) need({ cost: true }, 'cost')
+  if (limits) need({ peek: true, cost: true }, 'limits')
+  if (algorithm === 'sliding-window') need({ peek: true, cost: true }, "algorithm: 'sliding-window'")
+  if (algorithm === 'token-bucket') need({ bucket: true }, "algorithm: 'token-bucket'")
 
   const refundWhen = resolveRefundWhen(options)
   if (refundWhen !== null && algorithm !== 'token-bucket') {
     // Token buckets give tokens back through hitBucket, already required above
-    requireCapabilities(store, { cost: true }, options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests')
+    need({ cost: true }, options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests')
   }
+  // A queued request is re-checked while it waits; a blocked check gives back what it counted
+  if (queue !== null && algorithm !== 'token-bucket') need({ cost: true }, 'queue')
 
   // Bans with any of these features count violations with the store's own ban methods
-  if (options.ban && (usesCost || limits || algorithm !== 'fixed-window') &&
+  if (options.ban && (usesCost || limits || algorithm !== 'fixed-window' || queue !== null) &&
       !(typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function')) {
-    const feature = usesCost ? 'cost' : limits ? 'limits' : `algorithm: '${algorithm}'`
+    const feature = usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${algorithm}'`
     throw new ConfigError(`ban with ${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
   }
 
@@ -169,6 +182,11 @@ export function resolveConfig<TRequest>(
     const format = response as ResponseFormatter
     const cost = options.cost
     response = (info) => format(info.cost === undefined ? { ...info, cost } : info)
+  }
+  // fallback: a formatter also sees `info.fallback` on the adapters' fast path
+  if (typeof response === 'function' && fallbackState !== null) {
+    const format = response as ResponseFormatter
+    response = (info) => format(fallbackState.usingFallback && info.fallback === undefined ? { ...info, fallback: true } : info)
   }
 
   return {
@@ -194,8 +212,24 @@ export function resolveConfig<TRequest>(
     cost: options.cost ?? 1,
     algorithm,
     limits,
-    refundWhen
+    refundWhen,
+    queue,
+    fallback: fallbackState
   }
+}
+
+/** The `queue` option: null when off, else the wait budget and the queue length per key. */
+function resolveQueue(option: HitLimitOptions<any>['queue']): { maxWaitMs: number; maxQueue: number } | null {
+  if (option === undefined || option === false) return null
+  if (option !== true && (option === null || typeof option !== 'object')) {
+    throw new ConfigError(`queue must be true or { maxWait, maxQueue } (got ${show(option)})`)
+  }
+  const { maxWait = '5s', maxQueue = 100 } = option === true ? {} : option
+  const maxWaitMs = windowOf(maxWait, 'queue.maxWait')
+  if (!isCount(maxQueue)) {
+    throw new ConfigError(`queue.maxQueue must be a whole number of at least 1: how many requests may wait per key (got ${show(maxQueue)})`)
+  }
+  return { maxWaitMs, maxQueue }
 }
 
 const defaultIsFailure = (status: number) => status >= 400

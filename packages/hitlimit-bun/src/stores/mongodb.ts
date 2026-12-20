@@ -1,4 +1,4 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 
 export interface MongoStoreOptions {
   /** MongoDB Db instance (from MongoClient.db()) */
@@ -7,6 +7,25 @@ export interface MongoStoreOptions {
   collectionPrefix?: string
   /** Skip TTL index creation (if you manage indexes yourself). Default: false */
   skipIndexCreation?: boolean
+}
+
+/** The counts as of `now` for a state document read at `now` (it may be from an older window). */
+function slidingState(doc: any, windowMs: number, now: number, limit: number, cost: number, allowed?: boolean): SlidingResult {
+  const w = Math.floor(now / windowMs)
+  const elapsedMs = now - w * windowMs
+  let current = 0
+  let previous = 0
+  if (doc != null && doc.win != null && Number(doc.ms) === windowMs) {
+    const win = Number(doc.win)
+    if (win === w) {
+      current = Number(doc.curr)
+      previous = Number(doc.prev)
+    } else if (win === w - 1) {
+      previous = Number(doc.curr)
+    }
+  }
+  if (allowed === undefined) allowed = cost < 0 || Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) <= limit
+  return { allowed, current, previous, window: w, elapsedMs }
 }
 
 class MongoStore implements HitLimitStore {
@@ -41,12 +60,14 @@ class MongoStore implements HitLimitStore {
     await this.col('bans').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
     await this.col('violations').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
     await this.col('buckets').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+    await this.col('sliding').createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
 
     // Unique key indexes — for upsert operations
     await this.col('hits').createIndex({ key: 1 }, { unique: true })
     await this.col('bans').createIndex({ key: 1 }, { unique: true })
     await this.col('violations').createIndex({ key: 1 }, { unique: true })
     await this.col('buckets').createIndex({ key: 1 }, { unique: true })
+    await this.col('sliding').createIndex({ key: 1 }, { unique: true })
   }
 
   /**
@@ -170,6 +191,102 @@ class MongoStore implements HitLimitStore {
     return { allowed: false, tokens, retryAfterMs }
   }
 
+  /**
+   * Sliding window in one atomic pipeline update on the server's clock ($$NOW). A state
+   * document is { key, win, ms, curr, prev, ts, expireAt, allowed }: the current window's
+   * index, length and count, the previous window's count and when it was written; `allowed`
+   * is kept only so the returned document carries the decision. The TTL index removes it
+   * once both windows are over.
+   */
+  async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    if (!this.ready) await this.indexesReady
+    const projection = { _id: 0, win: 1, ms: 1, curr: 1, prev: 1, ts: 1, allowed: 1 }
+
+    if (cost === 0) {
+      // A read: nothing written and nothing created. The server's clock comes back as `ts`;
+      // an unknown key has nothing to place in time, so this process's clock does.
+      const [doc] = await this.col('sliding').aggregate([
+        { $match: { key } },
+        { $project: { _id: 0, win: 1, ms: 1, curr: 1, prev: 1, ts: { $toLong: '$$NOW' } } }
+      ]).toArray()
+      return slidingState(doc, windowMs, doc === undefined ? Date.now() : Number(doc.ts), limit, 0)
+    }
+
+    if (cost < 0) {
+      // A refund goes to the window the request was counted in, if it is still one of the two
+      const now = { $toLong: '$$NOW' }
+      const target = window ?? { $floor: { $divide: [now, windowMs] } }
+      const doc = await this.col('sliding').findOneAndUpdate(
+        { key, ms: windowMs },
+        [
+          {
+            $set: {
+              ts: now,
+              curr: { $cond: [{ $eq: ['$win', target] }, { $max: [0, { $add: ['$curr', cost] }] }, '$curr'] },
+              prev: { $cond: [{ $eq: [{ $subtract: ['$win', 1] }, target] }, { $max: [0, { $add: ['$prev', cost] }] }, '$prev'] }
+            }
+          }
+        ],
+        { returnDocument: 'after', projection }
+      )
+      return slidingState(doc, windowMs, doc == null ? Date.now() : Number(doc.ts), limit, cost, true)
+    }
+
+    const now = { $toLong: '$$NOW' }
+    const w = { $floor: { $divide: ['$ts', windowMs] } }
+    const update = [
+      { $set: { ts: now } },
+      { $set: { _w: w } },
+      {
+        $set: {
+          _same: { $and: [{ $eq: ['$ms', windowMs] }, { $eq: ['$win', '$_w'] }] },
+          _next: { $and: [{ $eq: ['$ms', windowMs] }, { $eq: ['$win', { $subtract: ['$_w', 1] }] }] }
+        }
+      },
+      {
+        $set: {
+          _c: { $cond: ['$_same', '$curr', 0] },
+          _p: { $cond: ['$_same', '$prev', { $cond: ['$_next', '$curr', 0] }] }
+        }
+      },
+      {
+        $set: {
+          allowed: {
+            $lte: [
+              { $floor: { $add: [{ $multiply: [{ $toDouble: '$_p' }, { $subtract: [1, { $divide: [{ $toDouble: { $subtract: ['$ts', { $multiply: ['$_w', windowMs] }] } }, windowMs] }] }] }, { $toDouble: { $add: ['$_c', cost] } }] } },
+              limit
+            ]
+          }
+        }
+      },
+      {
+        $set: {
+          curr: { $cond: ['$allowed', { $add: ['$_c', cost] }, '$_c'] },
+          prev: '$_p',
+          win: '$_w',
+          ms: windowMs,
+          expireAt: { $toDate: { $multiply: [{ $add: ['$_w', 2] }, windowMs] } }
+        }
+      },
+      { $unset: ['_w', '_same', '_next', '_c', '_p'] }
+    ]
+    let doc: any
+    try {
+      doc = await this.col('sliding').findOneAndUpdate({ key }, update, { upsert: true, returnDocument: 'after', projection })
+    } catch (err: any) {
+      // Two first requests for a new key raced to insert it: the other one won, so update it.
+      if (err?.code !== 11000) throw err
+      doc = await this.col('sliding').findOneAndUpdate({ key }, update, { upsert: true, returnDocument: 'after', projection })
+    }
+    return slidingState(doc, windowMs, Number(doc.ts), limit, cost, !!doc.allowed)
+  }
+
+  async banExpiresAt(key: string): Promise<number | null> {
+    if (!this.ready) await this.indexesReady
+    const ban = await this.col('bans').findOne({ key, expiresAt: { $gt: Date.now() } }, { projection: { _id: 0, expiresAt: 1 } })
+    return ban === null ? null : Number(ban.expiresAt)
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (!this.ready) await this.indexesReady
     const now = Date.now()
@@ -247,7 +364,8 @@ class MongoStore implements HitLimitStore {
       this.col('hits').deleteOne({ key }),
       this.col('bans').deleteOne({ key }),
       this.col('violations').deleteOne({ key }),
-      this.col('buckets').deleteOne({ key })
+      this.col('buckets').deleteOne({ key }),
+      this.col('sliding').deleteOne({ key })
     ])
   }
 

@@ -7,6 +7,7 @@ import { limiterControls } from './core/controls.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from './stores/memory.js'
 
@@ -168,6 +169,9 @@ const errorDecision = (action: 'allow' | 'deny'): WebHitLimitDecision => ({
 
 const skippedDecision = (): WebHitLimitDecision => ({ response: null, headers: {}, info: null })
 
+// Options passed to createHitLimit() by withHitLimit(), which handles the request and so can queue it
+const handlesRequest = new WeakSet<object>()
+
 const isThenable = <T>(value: T | Promise<T>): value is Promise<T> =>
   typeof (value as Promise<T> | null)?.then === 'function'
 
@@ -236,6 +240,10 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     onStoreError: undefined
   }
   const config = resolveConfig(coreOptions, store, (e: Event) => getDefaultKey(e.request))
+  if (!handlesRequest.has(options)) {
+    rejectQueue(config, 'createHitLimit().check() / .limit()', 'Wrap the handler with withHitLimit(options, handler) instead, which waits before calling it.')
+  }
+  const queued = !!config.queue
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -355,9 +363,10 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
       if (skipFn && await skipFn(request, context)) return skippedDecision()
 
       try {
-        const result = await checkLimit(config, { request, context })
-        if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
-        else refunds.keep(request, result)
+        // queue (withHitLimit): a request that would be blocked waits; an aborted one leaves the queue
+        const result = await checkLimit(config, { request, context }, queued ? signalHook(request.signal) : undefined)
+        if (result.allowed) refunds.keep(request, result)
+        else if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return {
           response: result.allowed ? null : jsonResponse(result.body, result.headers),
           headers: result.headers,
@@ -437,6 +446,7 @@ export function withHitLimit<TRequest extends Request = Request, TArgs extends u
   options: WebHitLimitOptions<TArgs[0], TRequest>,
   handler: (request: TRequest, ...rest: TArgs) => Response | Promise<Response>
 ): (request: TRequest, ...rest: TArgs) => Response | Promise<Response> {
+  handlesRequest.add(options)
   const limiter = createHitLimit<TArgs[0], TRequest>(options)
   const limitFn = limiter.limit as (request: TRequest, context: TArgs[0]) => WebHitLimitDecision | Promise<WebHitLimitDecision>
   const refunds = !!(options.skipSuccessfulRequests || options.skipFailedRequests)

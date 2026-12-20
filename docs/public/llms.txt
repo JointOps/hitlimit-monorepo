@@ -25,7 +25,8 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws')
 - Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
 - Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`
-- Not supported: Redis Cluster
+- Resilience: `fallback: true` keeps limiting in memory while the store is down (circuit breaker, `fallbackRetry`); `queue: true` makes requests over the limit wait for a slot instead of getting a 429
+- Redis Cluster: supported by the Redis store (`cluster` option or an ioredis `Cluster`), tested on Redis 7 and Valkey 8 clusters
 - Young project with a small community; see Evaluating hitlimit for what to check
 
 ## Evaluating
@@ -67,6 +68,8 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
 - [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
 - [Count Only Failed or Successful Requests](https://hitlimit.jointops.dev/docs/configuration/skip-responses.md): skipSuccessfulRequests / skipFailedRequests / isFailure; counted on the way in, refunded by response status; refund(req, status) for check()
+- [Request Queueing](https://hitlimit.jointops.dev/docs/configuration/queue.md): queue: true or { maxWait, maxQueue }; requests over the limit wait in arrival order instead of a 429; not on check()-style APIs
+- [Fallback Store](https://hitlimit.jointops.dev/docs/configuration/fallback.md): fallback: true keeps limiting in memory while Redis or another store is down; circuit breaker with fallbackRetry; per-process counts during an outage
 - [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
 - [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
 - [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy
@@ -76,7 +79,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Stores Overview](https://hitlimit.jointops.dev/docs/stores/overview.md): Choosing a store, migrating between stores
 - [Memory Store](https://hitlimit.jointops.dev/docs/stores/memory.md): Default; per process; counts reset on restart
 - [SQLite Store](https://hitlimit.jointops.dev/docs/stores/sqlite.md): better-sqlite3 on Node.js, bun:sqlite on Bun; single server, persistent
-- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis.md): ioredis, atomic Lua scripts; single node (no Redis Cluster)
+- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis.md): ioredis, atomic Lua scripts; single node or Redis Cluster (tested on Redis 7 and Valkey 8 clusters)
 - [Valkey Store](https://hitlimit.jointops.dev/docs/stores/valkey.md): Same ioredis client and Lua scripts as the Redis store
 - [DragonflyDB Store](https://hitlimit.jointops.dev/docs/stores/dragonfly.md): Same ioredis client and Lua scripts as the Redis store
 - [KiviDB Store](https://hitlimit.jointops.dev/docs/stores/kividb.md): Same client and scripts; needs a Lua-enabled KiviDB build

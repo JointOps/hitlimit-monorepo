@@ -1,0 +1,361 @@
+// Shared tests for the `fallback` option (core/fallback.ts), run through the core
+// (resolveConfig + checkLimit, and the adapters' simple-path counter) with a fake clock.
+// The test framework is passed in so the Node (vitest) and Bun (bun:test) packages run
+// this exact file.
+import type { HitLimitLogger, HitLimitOptions, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+import { resolveConfig } from '../../src/core/config.js'
+import { checkLimit } from '../../src/core/limiter.js'
+import { simpleCounter } from '../../src/core/strategy.js'
+import { limiterControls } from '../../src/core/controls.js'
+import { fallbackStore } from '../../src/core/fallback.js'
+import { memoryStore } from '../../src/stores/memory.js'
+
+export interface FallbackTestApi {
+  describe: (name: string, fn: () => void) => void
+  it: (name: string, fn: () => Promise<void> | void) => void
+  expect: any
+  beforeEach: (fn: () => void) => void
+  afterEach: (fn: () => void) => void
+  /** Freeze Date.now() at `ms` (only Date; timers stay real). */
+  setNow: (ms: number) => void
+  /** Back to the real clock. */
+  realTime: () => void
+}
+
+const START = Date.UTC(2026, 0, 1, 0, 0, 0)
+
+type Mode = 'sync' | 'async'
+
+/**
+ * A memory store that can be taken down. Down, every method throws (sync) or rejects (async).
+ * `calls` counts calls per method, `failures` the calls that failed.
+ */
+function flakyStore(mode: Mode = 'sync', base: HitLimitStore = memoryStore()) {
+  const calls: Record<string, number> = {}
+  let down = false
+  let failures = 0
+  const store: Record<string, unknown> = { supportsCost: base.supportsCost }
+  if (mode === 'sync') store.isSync = true
+  for (const name of ['hit', 'peek', 'hitBucket', 'hitSliding', 'hitWithBan', 'isBanned', 'banExpiresAt', 'ban', 'recordViolation', 'reset'] as const) {
+    const method = (base as unknown as Record<string, ((...a: unknown[]) => unknown) | undefined>)[name]
+    if (typeof method !== 'function') continue
+    store[name] = (...args: unknown[]) => {
+      calls[name] = (calls[name] ?? 0) + 1
+      if (down) {
+        failures++
+        const error = new Error('store down')
+        if (mode === 'sync') throw error
+        return Promise.reject(error)
+      }
+      const value = method.apply(base, args)
+      return mode === 'sync' ? value : Promise.resolve(value)
+    }
+  }
+  return {
+    store: store as unknown as HitLimitStore,
+    base,
+    calls,
+    get failures() { return failures },
+    down() { down = true },
+    up() { down = false }
+  }
+}
+
+function recordingLogger() {
+  const events: Array<[string, string, any]> = []
+  const logger: HitLimitLogger = {
+    debug() {},
+    info(message, meta) { events.push(['info', message, meta]) },
+    warn(message, meta) { events.push(['warn', message, meta]) },
+    error() {}
+  }
+  return { logger, events }
+}
+
+const isThenable = (value: unknown) => !!value && typeof (value as Promise<unknown>).then === 'function'
+
+export function describeFallback(t: FallbackTestApi): void {
+  const { describe, it, expect, beforeEach, afterEach } = t
+  let now = START
+  const at = (ms: number) => { now = START + ms; t.setNow(now) }
+  const advance = (ms: number) => { now += ms; t.setNow(now) }
+
+  beforeEach(() => at(0))
+  afterEach(() => t.realTime())
+
+  const make = (options: HitLimitOptions<unknown>, store: HitLimitStore) =>
+    resolveConfig<unknown>({ key: () => 'k', fallback: true, ...options, store }, memoryStore(), () => 'k')
+
+  const allowedCount = async (config: ReturnType<typeof make>, n: number) => {
+    const out: boolean[] = []
+    for (let i = 0; i < n; i++) out.push((await checkLimit(config, {})).allowed)
+    return out
+  }
+
+  const configError = (fn: () => unknown, text: string | RegExp) => {
+    expect(fn).toThrow(ConfigError)
+    expect(fn).toThrow(text)
+  }
+
+  describe('start-up checks', () => {
+    it('only valid values are accepted', () => {
+      const primary = memoryStore()
+      configError(() => make({ fallback: 'redis' as any }, primary), "fallback must be true, 'memory' or a store such as memoryStore() (got 'redis')")
+      configError(() => make({ fallback: {} as any }, primary), 'fallback must be true')
+      configError(() => make({ fallback: undefined, fallbackRetry: '1s' }, primary), 'fallbackRetry only applies with fallback')
+      configError(() => make({ fallbackRetry: 'soon' }, primary), "fallbackRetry: 'soon' is not a window")
+      configError(() => make({ fallback: primary }, primary), 'fallback is the same store as store')
+    })
+
+    it('false or unset: no wrapper, the default path is untouched', () => {
+      const primary = memoryStore()
+      for (const fallback of [undefined, false] as const) {
+        const config = make({ fallback }, primary)
+        expect(config.store).toBe(primary)
+        expect(config.fallback).toBeNull()
+        expect(simpleCounter(config)).toBe(primary)
+      }
+    })
+
+    it('has no effect without a store option (the default memory store does not fail)', () => {
+      const defaultStore = memoryStore()
+      const config = resolveConfig<unknown>({ fallback: true }, defaultStore, () => 'k')
+      expect(config.store).toBe(defaultStore)
+    })
+
+    it("'memory' and true make an in-process fallback; a store can be passed", async () => {
+      for (const fallback of [true, 'memory'] as const) {
+        const flaky = flakyStore()
+        const config = make({ limit: 2, fallback }, flaky.store)
+        flaky.down()
+        expect(await allowedCount(config, 3)).toEqual([true, true, false])
+      }
+      const own = memoryStore()
+      const flaky = flakyStore()
+      const config = make({ limit: 2, fallback: own }, flaky.store)
+      flaky.down()
+      await checkLimit(config, {})
+      expect((own.peek!('k') as StoreResult).count).toBe(1)
+    })
+
+    it('capability checks run against both stores', () => {
+      const legacy: HitLimitStore = { hit: () => ({ count: 1, resetAt: Date.now() + 1000 }), reset() {} }
+      configError(() => make({ fallback: legacy, algorithm: 'sliding-window' }, memoryStore()),
+        "algorithm: 'sliding-window' (on the fallback store) needs a store that supports")
+      configError(() => make({ fallback: legacy, algorithm: 'token-bucket' }, memoryStore()), /on the fallback store.*token buckets/)
+      configError(() => make({ fallback: true, cost: 2 }, legacy), /^cost needs a store/)
+    })
+
+    it('the wrapper offers a method only when both stores have it', () => {
+      const legacy: HitLimitStore = { hit: () => ({ count: 1, resetAt: 0 }), reset() {} }
+      const wrapped = fallbackStore(memoryStore(), legacy, 1000)
+      expect(wrapped.peek).toBeUndefined()
+      expect(wrapped.hitBucket).toBeUndefined()
+      expect(wrapped.hitWithBan).toBeUndefined()
+      expect(wrapped.supportsCost).toBeUndefined()
+      expect(wrapped.isSync).toBeUndefined()
+      const both = fallbackStore(memoryStore(), memoryStore(), 1000)
+      expect(typeof both.peek).toBe('function')
+      expect(typeof both.hitBucket).toBe('function')
+      expect(typeof both.hitWithBan).toBe('function')
+      expect(typeof both.isBanned).toBe('function')
+      expect(both.supportsCost).toBe(true)
+      expect(both.isSync).toBe(true)
+      for (const name of ['hitSliding', 'banExpiresAt'] as const) {
+        expect(typeof both[name]).toBe(typeof (memoryStore() as HitLimitStore)[name])
+      }
+    })
+  })
+
+  for (const mode of ['sync', 'async'] as const) {
+    describe(`primary fails (${mode})`, () => {
+      it('the request is counted on the fallback and blocked at the limit', async () => {
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 3 }, flaky.store)
+        flaky.down()
+        expect(await allowedCount(config, 4)).toEqual([true, true, true, false])
+        const result = await checkLimit(config, {})
+        expect(result.info.fallback).toBe(true)
+        expect(result.info.remaining).toBe(0)
+      })
+
+      it('the circuit stays open for fallbackRetry: the primary is not called', async () => {
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 100, fallbackRetry: '2s' }, flaky.store)
+        flaky.down()
+        await allowedCount(config, 10)
+        expect(flaky.calls.hit).toBe(1)
+        advance(1999)
+        await allowedCount(config, 5)
+        expect(flaky.calls.hit).toBe(1)
+      })
+
+      it('after fallbackRetry one request probes the primary; success moves back to it', async () => {
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 100, fallbackRetry: '1s' }, flaky.store)
+        await allowedCount(config, 2) // 2 on the primary
+        flaky.down()
+        await allowedCount(config, 3) // 3 on the fallback (the first one tried the primary)
+        advance(1000)
+        // Still down: the probe fails, the circuit opens again for another second
+        expect((await checkLimit(config, {})).info.fallback).toBe(true)
+        expect(flaky.calls.hit).toBe(4)
+        await allowedCount(config, 3)
+        expect(flaky.calls.hit).toBe(4)
+        flaky.up()
+        advance(1000)
+        const probe = await checkLimit(config, {})
+        expect(probe.info.fallback).toBeUndefined()
+        expect(probe.info.remaining).toBe(97) // the primary's own count: 2 + this one
+        await allowedCount(config, 2)
+        expect(flaky.calls.hit).toBe(7)
+        expect((flaky.base.peek!('k') as StoreResult).count).toBe(5)
+      })
+
+      it('the logger hears once per switch, not per request', async () => {
+        const { logger, events } = recordingLogger()
+        const flaky = flakyStore(mode)
+        const config = make({ limit: 100, logger }, flaky.store)
+        flaky.down()
+        await allowedCount(config, 5)
+        advance(1000)
+        await allowedCount(config, 5) // failed probe: no new warning
+        expect(events.filter(e => e[1].includes('fallback'))).toHaveLength(1)
+        expect(events[0][0]).toBe('warn')
+        expect(events[0][1]).toBe('hitlimit: store failed, counting on the fallback store')
+        expect(events[0][2].error.message).toBe('store down')
+        expect(events[0][2].retryInMs).toBe(1000)
+        flaky.up()
+        advance(1000)
+        await allowedCount(config, 5)
+        expect(events.filter(e => e[0] === 'info' && e[1] === 'hitlimit: store recovered, counting on it again')).toHaveLength(1)
+        flaky.down()
+        await allowedCount(config, 2)
+        expect(events.filter(e => e[0] === 'warn' && e[1].includes('fallback'))).toHaveLength(2)
+        // no 'store error' events: onStoreError was never consulted
+        expect(events.filter(e => e[1] === 'hitlimit: store error')).toHaveLength(0)
+      })
+
+      it('onStoreError is consulted only when the fallback fails too', async () => {
+        const flaky = flakyStore(mode)
+        const fallback = flakyStore(mode)
+        const config = make({ limit: 100, fallback: fallback.store }, flaky.store)
+        flaky.down()
+        expect((await checkLimit(config, {})).allowed).toBe(true)
+        fallback.down()
+        await expect(checkLimit(config, {})).rejects.toThrow('store down')
+      })
+    })
+  }
+
+  describe('synchronous stores', () => {
+    it('a sync primary and a sync fallback stay synchronous, also when the primary throws', () => {
+      const flaky = flakyStore('sync')
+      const config = make({ limit: 2 }, flaky.store)
+      const counter = simpleCounter(config)!
+      expect(counter).toBe(config.store)
+      expect(config.store.isSync).toBe(true)
+      const first = counter.hit('k', 60_000, 2)
+      expect(isThenable(first)).toBe(false)
+      flaky.down()
+      const second = counter.hit('k', 60_000, 2)
+      expect(isThenable(second)).toBe(false)
+      expect((second as StoreResult).count).toBe(1) // the fallback starts from zero
+    })
+
+    it('an async primary makes the wrapper async (isSync unset)', () => {
+      const config = make({}, flakyStore('async').store)
+      expect(config.store.isSync).toBeUndefined()
+    })
+  })
+
+  describe('half-open: a single probe', () => {
+    it('requests made while the probe is in flight use the fallback', async () => {
+      let release: () => void = () => {}
+      let probes = 0
+      let failing = true
+      const base = memoryStore()
+      const slow: HitLimitStore = {
+        supportsCost: true,
+        hit(key, windowMs, limit, cost) {
+          if (failing) return Promise.reject(new Error('down'))
+          probes++
+          if (probes > 1) return base.hit(key, windowMs, limit, cost) as StoreResult
+          return new Promise(resolve => { release = () => resolve(base.hit(key, windowMs, limit, cost) as StoreResult) })
+        },
+        reset(key) { base.reset(key) }
+      }
+      const config = make({ limit: 100 }, slow)
+      await checkLimit(config, {}) // opens the circuit
+      failing = false
+      advance(1000)
+      const probe = checkLimit(config, {})
+      const during = await Promise.all([checkLimit(config, {}), checkLimit(config, {})])
+      expect(probes).toBe(1)
+      expect(during.every(r => r.info.fallback === true)).toBe(true)
+      release()
+      expect((await probe).info.fallback).toBeUndefined()
+      await checkLimit(config, {})
+      expect(probes).toBe(2)
+    })
+  })
+
+  describe('every algorithm works on the fallback', () => {
+    const cases: Array<[string, HitLimitOptions<unknown>, boolean[]]> = [
+      ['fixed window', { limit: 2 }, [true, true, false]],
+      ['sliding window', { limit: 2, algorithm: 'sliding-window' }, [true, true, false]],
+      ['token bucket', { limit: 2, algorithm: 'token-bucket' }, [true, true, false]],
+      ['limits', { limits: [{ limit: 2, window: '1s' }, { limit: 5, window: '1m' }] }, [true, true, false]],
+      ['cost', { limit: 10, cost: 4 }, [true, true, false]],
+      ['ban', { limit: 1, ban: { threshold: 1, duration: '1m' } }, [true, false, false]]
+    ]
+    for (const [name, options, expected] of cases) {
+      it(name, async () => {
+        const flaky = flakyStore('async')
+        const config = make(options, flaky.store)
+        flaky.down()
+        expect(await allowedCount(config, expected.length)).toEqual(expected)
+        // and the simple path, where the config takes it
+        const counter = simpleCounter(config)
+        if (counter !== null && !config.ban) {
+          const r = await counter.hit('other', config.windowMs, config.limit)
+          expect(r.count).toBeGreaterThan(0)
+        }
+      })
+    }
+  })
+
+  describe('controls during an outage', () => {
+    it('get() reads the store in use; reset() clears it and the fallback', async () => {
+      const flaky = flakyStore('sync')
+      const config = make({ limit: 5 }, flaky.store)
+      const controls = limiterControls(config)
+      await allowedCount(config, 2)
+      expect((await controls.get('k'))!.remaining).toBe(3)
+      flaky.down()
+      await allowedCount(config, 1)
+      expect((await controls.get('k'))!.remaining).toBe(4) // the fallback's count
+      await controls.reset('k')
+      expect(await controls.get('k')).toBeNull()
+      flaky.up()
+      advance(1000)
+      await controls.reset('k') // probes the primary, which recovers and is cleared
+      expect(flaky.base.peek!('k')).toBeNull()
+    })
+  })
+
+  describe('response formatter', () => {
+    it('sees info.fallback on the simple path while the fallback is in use', async () => {
+      const seen: unknown[] = []
+      const flaky = flakyStore('sync')
+      const config = make({ limit: 1, response: (info) => { seen.push(info.fallback); return {} } }, flaky.store)
+      const format = config.response as (info: any) => unknown
+      format({ limit: 1, remaining: 0, resetIn: 1, resetAt: 0, key: 'k' })
+      flaky.down()
+      simpleCounter(config)!.hit('k', 60_000, 1)
+      format({ limit: 1, remaining: 0, resetIn: 1, resetAt: 0, key: 'k' })
+      expect(seen).toEqual([undefined, true])
+    })
+  })
+}

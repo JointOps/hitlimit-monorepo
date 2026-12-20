@@ -1,10 +1,56 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 
 export interface PostgresStoreOptions {
   pool: any  // pg.Pool — typed as any to avoid requiring pg at compile time
   tablePrefix?: string
   cleanupInterval?: number
   skipTableCreation?: boolean
+}
+
+// Sliding window statements (server clock). The state row holds the current window's index
+// (win), length (ms) and count (curr), the previous window's count (prev), and when it was
+// last written (ts). `allowed` is stored only so RETURNING can report the decision.
+// Postgres evaluates every SET expression against the old row, so the rolled-over counts
+// are spelled out in each.
+function slidingQueries(t: string): { write: string; read: string; refund: string; names: { write: string; read: string; refund: string }; reset: string; cleanup: string; ddl: string } {
+  const now = 'floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint'
+  const same = '(s.ms = EXCLUDED.ms AND s.win = EXCLUDED.win)'
+  const next = '(s.ms = EXCLUDED.ms AND s.win = EXCLUDED.win - 1)'
+  const curr = `(CASE WHEN ${same} THEN s.curr ELSE 0 END)`
+  const prev = `(CASE WHEN ${same} THEN s.prev WHEN ${next} THEN s.curr ELSE 0 END)`
+  const elapsed = '(EXCLUDED.ts - EXCLUDED.win * EXCLUDED.ms)'
+  const ok = `(floor(${prev}::float8 * (1 - ${elapsed}::float8 / EXCLUDED.ms::float8) + (${curr} + $4::int)::float8) <= $3::int)`
+  return {
+    names: { write: `hl_sliding_${t}`, read: `hl_slidingread_${t}`, refund: `hl_slidingrefund_${t}` },
+    ddl: `CREATE TABLE IF NOT EXISTS ${t}_sliding (key TEXT PRIMARY KEY, win BIGINT NOT NULL, ms BIGINT NOT NULL, curr INTEGER NOT NULL, prev INTEGER NOT NULL, ts BIGINT NOT NULL, expires_at BIGINT NOT NULL, allowed BOOLEAN NOT NULL DEFAULT TRUE)`,
+    // cost > 0: roll over, decide and count in one upsert
+    write: `WITH c AS (SELECT ${now} AS now) INSERT INTO ${t}_sliding AS s (key, win, ms, curr, prev, ts, expires_at, allowed) SELECT $1::text, c.now / $2::bigint, $2::bigint, CASE WHEN $4::int <= $3::int THEN $4::int ELSE 0 END, 0, c.now, (c.now / $2::bigint + 2) * $2::bigint, $4::int <= $3::int FROM c ON CONFLICT (key) DO UPDATE SET curr = CASE WHEN ${ok} THEN ${curr} + $4::int ELSE ${curr} END, prev = ${prev}, win = EXCLUDED.win, ms = EXCLUDED.ms, ts = EXCLUDED.ts, expires_at = EXCLUDED.expires_at, allowed = ${ok} RETURNING win, curr, prev, ts, allowed`,
+    // cost 0: read, with the server's clock even for an unknown key
+    read: `SELECT c.now, s.win, s.ms, s.curr, s.prev FROM (SELECT ${now} AS now) c LEFT JOIN ${t}_sliding s ON s.key = $1::text`,
+    // cost < 0: refund the window the request was counted in ($4, default the current one)
+    refund: `WITH c AS (SELECT ${now} AS now) UPDATE ${t}_sliding AS s SET curr = CASE WHEN s.win = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.curr + $3::int) ELSE s.curr END, prev = CASE WHEN s.win - 1 = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.prev + $3::int) ELSE s.prev END FROM c WHERE s.key = $1::text AND s.ms = $2::bigint RETURNING s.win, s.curr, s.prev, c.now`,
+    reset: `DELETE FROM ${t}_sliding WHERE key = $1`,
+    cleanup: `DELETE FROM ${t}_sliding WHERE expires_at <= (extract(epoch FROM clock_timestamp()) * 1000)`
+  }
+}
+
+/** The counts as of `now` for a state row read at `now` (win and the counts may be from an older window). */
+function slidingState(row: any, windowMs: number, now: number, limit: number, cost: number, allowed?: boolean): SlidingResult {
+  const w = Math.floor(now / windowMs)
+  const elapsedMs = now - w * windowMs
+  let current = 0
+  let previous = 0
+  if (row != null && row.win != null && (row.ms == null || Number(row.ms) === windowMs)) {
+    const win = Number(row.win)
+    if (win === w) {
+      current = Number(row.curr)
+      previous = Number(row.prev)
+    } else if (win === w - 1) {
+      previous = Number(row.curr)
+    }
+  }
+  if (allowed === undefined) allowed = cost < 0 || Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) <= limit
+  return { allowed, current, previous, window: w, elapsedMs }
 }
 
 function decodeHitWithBan(row: any, banExpiresAt: number): HitWithBanResult {
@@ -43,6 +89,8 @@ class PostgresStore implements HitLimitStore {
   private readonly resetBucketsQ: string
   private readonly cleanupBucketsQ: string
   private readonly isBannedQ: { name: string; text: string }
+  private readonly banExpiresQ: { name: string; text: string }
+  private readonly slidingQ: ReturnType<typeof slidingQueries>
   private readonly banQ: { name: string; text: string }
   private readonly recordViolationQ: { name: string; text: string }
   private readonly resetHitsQ: string
@@ -114,6 +162,8 @@ class PostgresStore implements HitLimitStore {
     }
 
     this.banQ = this.banSetQ
+    this.banExpiresQ = { name: `hl_banexp_${t}`, text: `SELECT expires_at FROM ${t}_bans WHERE key = $1 AND expires_at > $2` }
+    this.slidingQ = slidingQueries(t)
 
     this.recordViolationQ = this.violationQ
 
@@ -179,6 +229,7 @@ class PostgresStore implements HitLimitStore {
         allowed BOOLEAN NOT NULL DEFAULT TRUE
       )
     `)
+    await this.pool.query(slidingQueries(t).ddl)
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
@@ -235,6 +286,31 @@ class PostgresStore implements HitLimitStore {
     return { allowed: false, tokens, retryAfterMs }
   }
 
+  private async rows(name: string, text: string, values: unknown[]): Promise<any[]> {
+    return (await this.pool.query({ name, text, values })).rows
+  }
+
+  async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    if (!this.ready) await this.tablesReady
+    const q = this.slidingQ
+    if (cost > 0) {
+      const row = (await this.rows(q.names.write, q.write, [key, windowMs, limit, cost]))[0]
+      return slidingState(row, windowMs, Number(row.ts), limit, cost, !!row.allowed)
+    }
+    if (cost === 0) {
+      const row = (await this.rows(q.names.read, q.read, [key]))[0]
+      return slidingState(row, windowMs, Number(row.now), limit, 0)
+    }
+    const row = (await this.rows(q.names.refund, q.refund, [key, windowMs, cost, window ?? null]))[0]
+    return slidingState(row, windowMs, row === undefined ? Date.now() : Number(row.now), limit, cost, true)
+  }
+
+  async banExpiresAt(key: string): Promise<number | null> {
+    if (!this.ready) await this.tablesReady
+    const row = (await this.rows(this.banExpiresQ.name, this.banExpiresQ.text, [key, Date.now()]))[0]
+    return row === undefined ? null : Number(row.expires_at)
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (!this.ready) await this.tablesReady
     const now = Date.now()
@@ -284,6 +360,7 @@ class PostgresStore implements HitLimitStore {
     await this.pool.query(this.resetBansQ, [key])
     await this.pool.query(this.resetViolationsQ, [key])
     await this.pool.query(this.resetBucketsQ, [key])
+    await this.pool.query(this.slidingQ.reset, [key])
   }
 
   private async cleanup(): Promise<void> {
@@ -293,6 +370,7 @@ class PostgresStore implements HitLimitStore {
       await this.pool.query(this.cleanupBansQ, [now])
       await this.pool.query(this.cleanupViolationsQ, [now])
       await this.pool.query(this.cleanupBucketsQ)
+      await this.pool.query(this.slidingQ.cleanup)
     } catch { /* Cleanup failures are non-fatal */ }
   }
 

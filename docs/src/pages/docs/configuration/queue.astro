@@ -1,0 +1,92 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Request Queueing: Wait Instead of 429 | hitlimit"
+  description="With queue: true, a request over the limit waits in the process until it fits instead of getting a 429, in arrival order, up to a maximum wait. Ideal for smoothing bursts to a downstream API."
+  keywords="rate limit queue, throttle requests, wait instead of 429, request queueing node, smooth bursts, token bucket queue, hitlimit queue"
+>
+  <h1>Request Queueing</h1>
+  <p>By default a request over the limit gets a 429 straight away. With <code>queue</code>, it waits until it fits and then continues, as if the limit had never been hit. Use it to smooth bursts: in front of a downstream API with its own limit, for a webhook receiver, or for internal clients that would only retry anyway.</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1s'</span>, algorithm: <span class="str">'token-bucket'</span>, queue: <span class="kw">true</span> {"}"})
+<span class="cm">// 10 requests at once go straight through; the 11th waits about 100 ms, the 12th about 200 ms, ...</span></code></pre>
+  </div>
+
+  <h2 id="values">Values</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Value</th><th>Meaning</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>true</code></td><td>Wait up to <code>'5s'</code>, at most 100 waiting requests per key.</td></tr>
+      <tr><td><code>{"{"} maxWait, maxQueue {"}"}</code></td><td><code>maxWait</code>: the longest a request may wait (a string like <code>'2s'</code>, or ms; default <code>'5s'</code>). <code>maxQueue</code>: how many requests may wait at once for one key (default <code>100</code>).</td></tr>
+      <tr><td>unset or <code>false</code></td><td>No queue (default): a request over the limit gets a 429.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="how">How it works</h2>
+
+  <ul>
+    <li><strong>Decided up front.</strong> A blocked request knows how long it would have to wait (until the window resets, a token is back, or the sliding estimate leaves room). If that is longer than <code>maxWait</code>, or <code>maxQueue</code> requests already wait for its key, it gets the normal 429 with the usual <code>Retry-After</code> straight away, so nobody waits only to be rejected.</li>
+    <li><strong>In arrival order.</strong> Waiters for a key are served first come, first served, and a request that arrives while others wait joins the end of the line instead of overtaking them. A request near the end of a long line can still use up its <code>maxWait</code>; it then gets a 429 telling it when to come back.</li>
+    <li><strong>Counted once.</strong> A waiting request is counted by the check that lets it through, never while it waits. It is not logged as blocked and not counted as a ban violation unless it is finally rejected.</li>
+    <li><strong>Disconnects.</strong> A client that goes away while waiting leaves the line and frees its place; its timer and listener are removed. It is never passed on to your handler.</li>
+    <li><strong>Bans.</strong> A banned request is never queued: it gets its 429 at once.</li>
+  </ul>
+
+  <h2 id="algorithm">Which algorithm?</h2>
+
+  <p>Every algorithm works. <code>'token-bucket'</code> and <code>'sliding-window'</code> give short, even waits (a token bucket lets one request through every <code>window / limit</code>). With the default <code>'fixed-window'</code>, waiters are let through together when the window resets, which can mean a wait of up to a whole <code>window</code>: keep <code>maxWait</code> in mind.</p>
+
+  <h2 id="adapters">Where it is available</h2>
+
+  <p>Every adapter that handles the request: the Express, Fastify, Hono, Koa, h3 and NestJS middleware, <code>withHitLimit</code> for Web-standard handlers, and on Bun, <code>hitlimit(options, handler)</code>, Elysia and Hono.</p>
+
+  <p>APIs that return a decision instead of handling the request (<code>createHitLimit().check()</code> from <code>/node</code>, <code>/web</code> and the Bun package) throw a <code>ConfigError</code> with <code>queue</code> set, naming the alternative: <code>withHitLimit(options, handler)</code> on the Web adapter, <code>hitlimit(options, handler)</code> on Bun.</p>
+
+  <h2 id="limits">Limits</h2>
+
+  <ul>
+    <li><strong>Per process.</strong> Each process keeps its own queue. The count itself lives in your store, so it stays exact across processes; only the waiting line is local.</li>
+    <li><strong>Waiting requests hold their connection open.</strong> <code>maxWait</code> and <code>maxQueue</code> bound how many sockets and how much memory waiting can take. Keep both small, and keep <code>maxWait</code> below your server's and your proxy's request timeouts.</li>
+  </ul>
+
+  <h2 id="combining">With other options</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Option</th><th>With <code>queue</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td><a href="/docs/configuration/algorithm">algorithm</a></td><td>All three</td></tr>
+      <tr><td><a href="/docs/configuration/cost">cost</a></td><td>Yes: waits until there is room for the request's cost</td></tr>
+      <tr><td><a href="/docs/configuration/limits">limits</a></td><td>Yes: waits until every rule has room</td></tr>
+      <tr><td><a href="/docs/configuration/skip-responses">skipSuccessfulRequests / skipFailedRequests</a></td><td>Yes: a queued request is refunded like any other once its response is known</td></tr>
+      <tr><td><a href="/docs/configuration/fallback">fallback</a></td><td>Yes</td></tr>
+      <tr><td>ban, tiers, group, skip, key, headers</td><td>Yes</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="checks">Start-up checks</h2>
+
+  <ul>
+    <li>A <code>queue</code> that is not <code>true</code>, <code>false</code> or an object, a <code>maxWait</code> that is not a window, and a <code>maxQueue</code> that is not a whole number of at least 1 each throw a <code>ConfigError</code>.</li>
+    <li>With the fixed or sliding window, the store must support the <code>cost</code> argument (a blocked check gives back what it counted). Every built-in store does; a custom store written for 1.x throws a <code>ConfigError</code> saying what to add.</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .headers-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .headers-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .headers-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .headers-table tr:last-child td { border-bottom: none; }
+  .headers-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+</style>

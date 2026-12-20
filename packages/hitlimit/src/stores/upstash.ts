@@ -1,4 +1,4 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 // Upstash Redis over its REST API: `fetch` only, no dependencies and no Node built-ins,
@@ -116,6 +116,66 @@ redis.call('PEXPIRE', key, math.ceil((capacity - tokens) / rate))
 return {1, string.format('%.17g', tokens)}
 `
 
+// Lua script: sliding window (weighted two-window counter), in one call. The state is a
+// hash { w, ms, c, p }: the current window's index and length, its count and the previous
+// window's count. The window index comes from the server's TIME, so every app server
+// agrees on where a window starts; elapsed time goes back to the app, which works out
+// Retry-After on its own clock. Expires once both windows are over.
+// Returns {allowed (1/0), current, previous, window, elapsed}.
+const SLIDING_SCRIPT = `
+local key = KEYS[1]
+local windowMs = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local cost = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local w = math.floor(now / windowMs)
+local elapsed = now - w * windowMs
+local state = redis.call('HMGET', key, 'w', 'ms', 'c', 'p')
+local sw = tonumber(state[1])
+local known = sw ~= nil and tonumber(state[2]) == windowMs
+local current = 0
+local previous = 0
+if known then
+  if sw == w then
+    current = tonumber(state[3])
+    previous = tonumber(state[4])
+  elseif sw == w - 1 then
+    previous = tonumber(state[3])
+  end
+end
+if cost < 0 then
+  if known then
+    local target = tonumber(ARGV[4]) or w
+    local c = tonumber(state[3])
+    local p = tonumber(state[4])
+    if target == sw then
+      c = math.max(0, c + cost)
+      redis.call('HSET', key, 'c', c)
+    elseif target == sw - 1 then
+      p = math.max(0, p + cost)
+      redis.call('HSET', key, 'p', p)
+    end
+    if sw == w then
+      current = c
+      previous = p
+    elseif sw == w - 1 then
+      previous = c
+    end
+  end
+  return {1, current, previous, w, elapsed}
+end
+if math.floor(previous * (1 - elapsed / windowMs) + (current + cost)) > limit then
+  return {0, current, previous, w, elapsed}
+end
+if cost > 0 then
+  current = current + cost
+  redis.call('HSET', key, 'w', string.format('%.0f', w), 'ms', windowMs, 'c', current, 'p', previous)
+  redis.call('PEXPIRE', key, (w + 2) * windowMs - now)
+end
+return {1, current, previous, w, elapsed}
+`
+
 // Lua script: atomic hit + ban check + violation tracking in 1 call
 const HIT_WITH_BAN_SCRIPT = `
 local hitKey = KEYS[1]
@@ -162,6 +222,7 @@ interface Script { lua: string; sha: string }
 // Key layout: the Redis store's (a test checks it), so both stores can share a database.
 // Every key for one rate-limit key carries the same hash tag:
 //   <prefix>{<key>}:hits   <prefix>{<key>}:ban   <prefix>{<key>}:violations   <prefix>{<key>}:bucket
+//   <prefix>{<key>}:sliding
 // and a key that is empty or contains a brace is stored as <prefix>{<tag>}~<key>:hits.
 const BRACES = /[{}]/g
 
@@ -178,6 +239,7 @@ export const UPSTASH_SCRIPTS = {
   hitCost: { lua: HIT_COST_SCRIPT, sha: 'a40e7dfc7b0c3420b0abb58814d2b5acf31ae27d' },
   peek: { lua: PEEK_SCRIPT, sha: 'ef3980019f6bc569a0cc311f701c13bceef02a43' },
   bucket: { lua: BUCKET_SCRIPT, sha: '24ac567dc150a874f151d3e394878438deef0508' },
+  sliding: { lua: SLIDING_SCRIPT, sha: '4e5896cdbcfe1a1d748b7af4351fbd4bb8dff2b9' },
   hitWithBan: { lua: HIT_WITH_BAN_SCRIPT, sha: 'b680d33a96ff1488e7b85744373e78ea90873456' }
 } satisfies Record<string, Script>
 
@@ -314,6 +376,13 @@ export class UpstashStore implements HitLimitStore {
     return { allowed: false, tokens, retryAfterMs }
   }
 
+  async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    const r = await this.script<[number, number, number, number, number]>(
+      UPSTASH_SCRIPTS.sliding, [upstashKeyBase(this.prefix, key) + ':sliding'], [windowMs, limit, cost, window ?? '']
+    )
+    return { allowed: r[0] === 1, current: r[1], previous: r[2], window: r[3], elapsedMs: r[4] }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     const base = upstashKeyBase(this.prefix, key)
     const result = await this.script<[number, number, number, number]>(
@@ -339,6 +408,11 @@ export class UpstashStore implements HitLimitStore {
     return (await this.command<number>(['EXISTS', upstashKeyBase(this.prefix, key) + ':ban'])) === 1
   }
 
+  async banExpiresAt(key: string): Promise<number | null> {
+    const ttl = await this.command<number>(['PTTL', upstashKeyBase(this.prefix, key) + ':ban'])
+    return ttl > 0 ? Date.now() + ttl : null
+  }
+
   async ban(key: string, durationMs: number): Promise<void> {
     await this.command(['SET', upstashKeyBase(this.prefix, key) + ':ban', '1', 'PX', durationMs])
   }
@@ -354,7 +428,7 @@ export class UpstashStore implements HitLimitStore {
 
   async reset(key: string): Promise<void> {
     const base = upstashKeyBase(this.prefix, key)
-    await this.command(['DEL', base + ':hits', base + ':ban', base + ':violations', base + ':bucket'])
+    await this.command(['DEL', base + ':hits', base + ':ban', base + ':violations', base + ':bucket', base + ':sliding'])
   }
 
   shutdown(): void {

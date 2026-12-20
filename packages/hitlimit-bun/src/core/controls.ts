@@ -1,7 +1,7 @@
 import type { HitLimitInfo, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import { requireCapabilities } from './capabilities.js'
-import { resetKey, ruleKey } from './strategy.js'
+import { banEnd, resetKey, ruleKey } from './strategy.js'
 
 // limiter.get(keyOrRequest) and limiter.reset(keyOrRequest): read a client's state without
 // counting, and clear it.
@@ -108,6 +108,14 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
     if (tokens >= limit) return null
     return { count: limit - Math.floor(tokens), resetAt: Date.now() + Math.ceil((limit - tokens) / refillPerMs) }
   }
+  if (algorithm === 'sliding-window' && typeof store.hitSliding === 'function') {
+    // The store's own sliding state, read without counting (cost 0)
+    const r = await store.hitSliding(key, windowMs, limit, 0)
+    if (r.current === 0 && r.previous === 0) return null
+    const estimate = Math.floor(r.previous * (1 - r.elapsedMs / windowMs) + r.current)
+    if (estimate <= 0 && r.current === 0) return null
+    return { count: estimate, resetAt: Date.now() - r.elapsedMs + windowMs }
+  }
   if (algorithm === 'sliding-window') {
     const now = Date.now()
     const w = Math.floor(now / windowMs)
@@ -125,7 +133,8 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
 
 async function readInfo(config: ResolvedConfig<any>, t: Target): Promise<HitLimitInfo | null> {
   const store = config.store
-  const banned = !!config.ban && typeof store.isBanned === 'function' && await store.isBanned(t.key)
+  const banEnds = config.ban ? await banEnd(store, t.key, config.ban.durationMs) : null
+  const banned = banEnds !== null
 
   let state: (StoreResult & { limit: number; policy?: string }) | null = null
   if (config.limits) {
@@ -156,12 +165,13 @@ async function readInfo(config: ResolvedConfig<any>, t: Target): Promise<HitLimi
   if (t.tierName !== undefined) info.tier = t.tierName
   if (t.groupId !== undefined) info.group = t.groupId
   if (config.limits) info.policy = state !== null ? (state as { policy?: string }).policy : config.limits[0].name
-  if (banned) {
-    // isBanned() does not say when the ban ends: the full ban duration is the latest it can be
+  if (banEnds !== null) {
+    // Exact with a store that has banExpiresAt(); with only isBanned(), the full ban
+    // duration from now (the latest the ban can end)
     info.banned = true
     info.remaining = 0
-    resetAt = Math.max(resetAt, now + config.ban!.durationMs)
-    info.banExpiresAt = now + config.ban!.durationMs
+    resetAt = Math.max(resetAt, banEnds)
+    info.banExpiresAt = banEnds
     info.resetAt = resetAt
   }
   info.resetIn = Math.max(0, Math.ceil((resetAt - now) / 1000))

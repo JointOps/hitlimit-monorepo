@@ -14,6 +14,9 @@ export interface MySQLStoreOptions {
   skipTableCreation?: boolean
 }
 
+// No hitSliding: MySQL has no single statement that updates a row and returns the result
+// (the token bucket needs a transaction of four round trips), so the sliding window uses the
+// generic hit + peek path here, which costs no more.
 class MySQLStore implements HitLimitStore {
   readonly supportsCost = true
   private pool: any
@@ -296,6 +299,15 @@ class MySQLStore implements HitLimitStore {
       [key, Date.now()]
     )
     return rows.length > 0
+  }
+
+  async banExpiresAt(key: string): Promise<number | null> {
+    if (!this.ready) await this.tablesReady
+    const [rows] = await this.pool.execute(
+      `SELECT expires_at FROM ${this.prefix}_bans WHERE \`key\` = ? AND expires_at > ?`,
+      [key, Date.now()]
+    )
+    return rows.length > 0 ? Number(rows[0].expires_at) : null
   }
 
   async ban(key: string, durationMs: number): Promise<void> {

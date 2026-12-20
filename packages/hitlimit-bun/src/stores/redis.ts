@@ -1,4 +1,4 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import Redis, { Cluster } from 'ioredis'
 import type { ClusterNode, ClusterOptions, RedisOptions } from 'ioredis'
@@ -41,6 +41,7 @@ export interface RedisStoreOptions {
 // Key layout. Every Redis key for one rate-limit key carries the same hash tag, so on a
 // Redis Cluster they live in one slot and the scripts that touch several of them are legal:
 //   <prefix>{<key>}:hits   <prefix>{<key>}:ban   <prefix>{<key>}:violations   <prefix>{<key>}:bucket
+//   <prefix>{<key>}:sliding
 // A key that is empty or contains a brace would give an empty or different tag, so it gets
 // a brace-free tag and is kept whole after a '~' marker: <prefix>{<tag>}~<key>:hits. A plain
 // key is always followed by '}:', so the two forms never produce the same name.
@@ -48,7 +49,7 @@ const BRACES = /[{}]/g
 
 /**
  * The name shared by every Redis key for one rate-limit key; the store appends
- * `:hits`, `:ban`, `:violations` or `:bucket`.
+ * `:hits`, `:ban`, `:violations`, `:bucket` or `:sliding`.
  */
 export function redisKeyBase(prefix: string, key: string): string {
   return key.length !== 0 && key.indexOf('{') === -1 && key.indexOf('}') === -1
@@ -150,6 +151,66 @@ end
 redis.call('HSET', key, 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.3f', now))
 redis.call('PEXPIRE', key, math.ceil((capacity - tokens) / rate))
 return {1, string.format('%.17g', tokens)}
+`
+
+// Lua script: sliding window (weighted two-window counter), in one call. The state is a
+// hash { w, ms, c, p }: the current window's index and length, its count and the previous
+// window's count. The window index comes from the server's TIME, so every app server
+// agrees on where a window starts; elapsed time goes back to the app, which works out
+// Retry-After on its own clock. Expires once both windows are over.
+// Returns {allowed (1/0), current, previous, window, elapsed}.
+export const SLIDING_SCRIPT = `
+local key = KEYS[1]
+local windowMs = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local cost = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local w = math.floor(now / windowMs)
+local elapsed = now - w * windowMs
+local state = redis.call('HMGET', key, 'w', 'ms', 'c', 'p')
+local sw = tonumber(state[1])
+local known = sw ~= nil and tonumber(state[2]) == windowMs
+local current = 0
+local previous = 0
+if known then
+  if sw == w then
+    current = tonumber(state[3])
+    previous = tonumber(state[4])
+  elseif sw == w - 1 then
+    previous = tonumber(state[3])
+  end
+end
+if cost < 0 then
+  if known then
+    local target = tonumber(ARGV[4]) or w
+    local c = tonumber(state[3])
+    local p = tonumber(state[4])
+    if target == sw then
+      c = math.max(0, c + cost)
+      redis.call('HSET', key, 'c', c)
+    elseif target == sw - 1 then
+      p = math.max(0, p + cost)
+      redis.call('HSET', key, 'p', p)
+    end
+    if sw == w then
+      current = c
+      previous = p
+    elseif sw == w - 1 then
+      previous = c
+    end
+  end
+  return {1, current, previous, w, elapsed}
+end
+if math.floor(previous * (1 - elapsed / windowMs) + (current + cost)) > limit then
+  return {0, current, previous, w, elapsed}
+end
+if cost > 0 then
+  current = current + cost
+  redis.call('HSET', key, 'w', string.format('%.0f', w), 'ms', windowMs, 'c', current, 'p', previous)
+  redis.call('PEXPIRE', key, (w + 2) * windowMs - now)
+end
+return {1, current, previous, w, elapsed}
 `
 
 // Lua script: atomic hit + ban check + violation tracking in 1 call
@@ -273,6 +334,10 @@ export class RedisStore implements HitLimitStore {
       numberOfKeys: 1,
       lua: BUCKET_SCRIPT
     })
+    this.redis.defineCommand('hitlimitSliding', {
+      numberOfKeys: 1,
+      lua: SLIDING_SCRIPT
+    })
     this.redis.defineCommand('hitlimitHitWithBan', {
       numberOfKeys: 3,
       lua: HIT_WITH_BAN_SCRIPT
@@ -327,6 +392,12 @@ export class RedisStore implements HitLimitStore {
     return { allowed: false, tokens, retryAfterMs }
   }
 
+  async hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const r = await (this.redis as any).hitlimitSliding(redisKeyBase(this.prefix, key) + ':sliding', windowMs, limit, cost, window ?? '')
+    return { allowed: r[0] === 1, current: r[1], previous: r[2], window: r[3], elapsedMs: r[4] }
+  }
+
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
     const base = redisKeyBase(this.prefix, key)
@@ -360,6 +431,12 @@ export class RedisStore implements HitLimitStore {
     return result === 1
   }
 
+  async banExpiresAt(key: string): Promise<number | null> {
+    if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
+    const ttl = await this.redis.pttl(redisKeyBase(this.prefix, key) + ':ban')
+    return ttl > 0 ? Date.now() + ttl : null
+  }
+
   async ban(key: string, durationMs: number): Promise<void> {
     if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
     await this.redis.set(redisKeyBase(this.prefix, key) + ':ban', '1', 'PX', durationMs)
@@ -377,9 +454,9 @@ export class RedisStore implements HitLimitStore {
 
   async reset(key: string): Promise<void> {
     if (this.readyTimeout !== 0 && this.redis.status !== 'ready') await this.clusterReady()
-    // One DEL: the four keys share a hash tag, so this is legal on a cluster too.
+    // One DEL: the keys share a hash tag, so this is legal on a cluster too.
     const base = redisKeyBase(this.prefix, key)
-    await this.redis.del(base + ':hits', base + ':ban', base + ':violations', base + ':bucket')
+    await this.redis.del(base + ':hits', base + ':ban', base + ':violations', base + ':bucket', base + ':sliding')
   }
 
   async shutdown(): Promise<void> {

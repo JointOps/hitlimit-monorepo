@@ -12,6 +12,7 @@ import {
 import { describeTokenBucket } from './bucket.suite.js'
 import { describeCostAndPeek } from './cost-peek.suite.js'
 import { describeStore } from './store.suite.js'
+import { describeBanExpiry, describeSliding } from './sliding.suite.js'
 
 const t = { describe, it, expect, beforeAll, afterAll }
 
@@ -80,6 +81,18 @@ describeStore(t, {
 })
 
 describeCostAndPeek(t, {
+  name: 'DurableObjectStore (Miniflare)',
+  setup: startMiniflare,
+  create: () => durableObjectStore(namespace!)
+})
+
+describeSliding(t, {
+  name: 'DurableObjectStore (Miniflare)',
+  setup: startMiniflare,
+  create: () => durableObjectStore(namespace!)
+})
+
+describeBanExpiry(t, {
   name: 'DurableObjectStore (Miniflare)',
   setup: startMiniflare,
   create: () => durableObjectStore(namespace!)

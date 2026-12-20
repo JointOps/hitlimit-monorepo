@@ -8,9 +8,10 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
@@ -181,6 +182,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddle
   }
 
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests — delegates to core checkLimit.
   // Express 4 ignores a rejected promise, so a rejection (an async skip or
@@ -194,7 +196,8 @@ export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddle
     }
 
     try {
-      const result = await checkLimit(config, req)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      const result = await checkLimit(config, req, queued ? closeHook(res) : undefined)
 
       for (const [key, value] of Object.entries(result.headers)) {
         res.setHeader(key, value)
@@ -202,7 +205,7 @@ export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddle
 
       if (!result.allowed) {
         res.status(429).json(result.body)
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
 

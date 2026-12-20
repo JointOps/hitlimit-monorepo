@@ -9,6 +9,7 @@ import { logBlocked, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { rejectQueue } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -44,6 +45,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
   const config = resolveConfig(options, store, defaultKey)
+  rejectQueue(config, 'createHitLimit().check()', "Use a middleware that handles the request (for example hitlimit() from '@joint-ops/hitlimit' with Express or Connect), or have the client retry after Retry-After.")
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 

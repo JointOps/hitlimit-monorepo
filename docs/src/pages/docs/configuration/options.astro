@@ -59,6 +59,9 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
       <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
       <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>undefined</td><td>Logs blocked requests, store errors and bans. See <a href="#logging">Logging</a></td></tr>
+      <tr><td><code>queue</code></td><td>boolean | {"{"} maxWait?: string | number; maxQueue?: number {"}"}</td><td>unset (off)</td><td>A request over the limit waits until it fits instead of getting a 429. <code>true</code> waits up to <code>'5s'</code>, at most 100 waiting per key. Not on <code>check()</code>-style APIs. See <a href="/docs/configuration/queue">Request Queueing</a></td></tr>
+      <tr><td><code>fallback</code></td><td>boolean | 'memory' | HitLimitStore</td><td>unset (off)</td><td>A store to count on while <code>store</code> is failing (<code>true</code>: in memory), instead of going to <code>onStoreError</code>. See <a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
+      <tr><td><code>fallbackRetry</code></td><td>string | number</td><td><code>'1s'</code></td><td>With <code>fallback</code>: how long the failing store is skipped before one request tries it again</td></tr>
     </tbody>
   </table>
 
@@ -100,7 +103,7 @@ function throughput(runtime: Runtime, store: string): string {
   <h2 id="logging">Logging</h2>
 
   <p>
-    Pass a <code>logger</code> and hitlimit reports three events. Allowed requests are never logged, and without a
+    Pass a <code>logger</code> and hitlimit reports these events. Allowed requests are never logged, and without a
     logger nothing extra runs. A logger that throws (or returns a rejected promise) never fails the request.
   </p>
 
@@ -112,6 +115,8 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>info</code></td><td><code>hitlimit: limit exceeded</code></td><td><code>{"{"} key, limit, resetIn {"}"}</code></td><td>A request is rejected with 429, including requests rejected because their key is banned. <code>resetIn</code> is in seconds</td></tr>
       <tr><td><code>warn</code></td><td><code>hitlimit: store error</code></td><td><code>{"{"} error, action {"}"}</code></td><td>The store, the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter threw. <code>action</code> is what <code>onStoreError</code> decided: <code>'allow'</code> or <code>'deny'</code></td></tr>
       <tr><td><code>warn</code></td><td><code>hitlimit: banned</code></td><td><code>{"{"} key, banExpiresAt {"}"}</code></td><td>A request pushes a key over <code>ban.threshold</code>. Logged once per ban; <code>banExpiresAt</code> is a millisecond timestamp</td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: store failed, counting on the fallback store</code></td><td><code>{"{"} error, retryInMs {"}"}</code></td><td>With <a href="/docs/configuration/fallback"><code>fallback</code></a>: once when counting moves to the fallback store</td></tr>
+      <tr><td><code>info</code></td><td><code>hitlimit: store recovered, counting on it again</code></td><td><code>{"{"}{"}"}</code></td><td>With <code>fallback</code>: once when the store answers again</td></tr>
     </tbody>
   </table>
 

@@ -25,7 +25,7 @@ const rows = (runtime: Runtime) =>
 
 <DocsLayout
   title="Scaling Rate Limits Across Servers | hitlimit"
-  description="Go from one instance to many with hitlimit: shared Redis or SQL stores, multi-tier limits, store migration and tuning. Redis Cluster is not supported."
+  description="Go from one instance to many with hitlimit: shared Redis or SQL stores, multi-tier limits, Redis Cluster, store migration and tuning."
   keywords="scale rate limiter, distributed rate limiting, redis cluster rate limit, horizontal scaling rate limit, multi-tier rate limiting, bun scaling rate limit, rate limit performance"
 >
   <h1>Scaling Guide</h1>
@@ -53,9 +53,16 @@ const rows = (runtime: Runtime) =>
   <h2 id="redis-cluster">Redis Cluster</h2>
 
   <p>
-    The Redis store opens a single-node ioredis connection from <code>url</code> (with any <code>redisOptions</code> you pass),
-    or uses an existing single-node ioredis client passed as <code>client</code>. Redis Cluster is not supported.
-    Point all instances at the same Redis (or Valkey / Dragonfly / KiviDB) server.
+    Point all instances at the same Redis (or Valkey / Dragonfly / KiviDB) server, or at one Redis Cluster: pass
+    <code>cluster: {"{"} nodes {"}"}</code> to <code>redisStore</code> (or an ioredis <code>Cluster</code> as <code>client</code>).
+    Every key the store writes for one client shares a hash tag, so its scripts stay on one slot. Clusters are tested on
+    Redis 7 and Valkey 8; DragonflyDB and KiviDB cluster modes and Sentinel are untested. See
+    <a href="/docs/stores/redis#cluster">Redis Cluster</a>.
+  </p>
+
+  <p>
+    A shared store is also a shared point of failure. Set <code>fallback: true</code> to keep limiting in memory while it
+    is unreachable (each instance counts on its own until it is back); see <a href="/docs/configuration/fallback">Fallback Store</a>.
   </p>
 
   <h2 id="multi-tier">Multi-Tier Rate Limiting</h2>

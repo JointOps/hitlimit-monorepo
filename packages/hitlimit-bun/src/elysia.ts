@@ -12,6 +12,7 @@ import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { signalHook, wasDropped } from './core/queue.js'
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
 
@@ -285,6 +286,7 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   // skipSuccessfulRequests / skipFailedRequests: refund after the response has been sent
   // (onAfterResponse; onResponse before Elysia 1.1). A request the client aborted is not refunded.
   const receipts = config.refundWhen ? receiptBook<Request>() : null
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   const plugin = base()
@@ -299,14 +301,15 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
       }
 
       try {
-        const result = await checkLimit(config, ctx)
+        // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+        const result = await checkLimit(config, ctx, queued ? signalHook(request.signal) : undefined)
 
         Object.entries(result.headers).forEach(([key, value]) => {
           set.headers[key] = value
         })
 
         if (!result.allowed) {
-          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+          if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
           set.status = 429
           const headers: Record<string, string> = { 'Content-Type': 'application/json' }
           for (const [k, v] of Object.entries(result.headers)) {

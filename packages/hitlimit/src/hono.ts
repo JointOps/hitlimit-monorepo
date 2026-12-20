@@ -9,6 +9,7 @@ import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { signalHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 /**
@@ -177,6 +178,7 @@ function middlewareFor(
   }
 
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return createMiddleware(async (c, next) => {
@@ -190,14 +192,15 @@ function middlewareFor(
 
     let receipt: Receipt | undefined
     try {
-      const result = await checkLimit(config, c)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      const result = await checkLimit(config, c, queued ? signalHook(c.req.raw.signal) : undefined)
 
       for (const [key, value] of Object.entries(result.headers)) {
         c.header(key, value)
       }
 
       if (!result.allowed) {
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return c.json(result.body, 429)
       }
       if (refunds) receipt = receiptOf(result)

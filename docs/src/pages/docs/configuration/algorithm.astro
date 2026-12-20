@@ -46,8 +46,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <ul>
     <li>A blocked request is not counted, so retrying while blocked never pushes the reset later.</li>
     <li><code>Retry-After</code> is the time until the estimate leaves room for this request. <code>RateLimit-Reset</code> on an allowed request is the end of the current clock window.</li>
-    <li>Each request reads two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window); on network stores both run at once. Counters live for two windows, so the memory store's <code>maxKeys</code> holds about half as many clients.</li>
-    <li>Works on any store with <code>peek</code> and <code>supportsCost</code>: every built-in store. A custom store written for 1.x throws a <code>ConfigError</code> at start-up saying what to add.</li>
+    <li>The store keeps, per key, the current and the previous window's counts and decides in one atomic step (<code>hitSliding</code>): memory, SQLite, the Redis family, Upstash, Cloudflare Durable Objects, Postgres and MongoDB. The Redis family, Upstash, Postgres and MongoDB place windows by the server's clock, so every app server agrees on where a window starts. MySQL builds it from two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window), read at once.</li>
+    <li>A custom store without <code>hitSliding</code> gets the same two-counter version, on <code>peek</code> and <code>supportsCost</code>; a custom store written for 1.x throws a <code>ConfigError</code> at start-up saying what to add.</li>
   </ul>
 
   <h2 id="token-bucket">Token bucket</h2>
@@ -95,7 +95,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     </tbody>
   </table>
 
-  <p>With <code>ban</code>, the sliding window and token bucket count violations with the store's <code>isBanned()</code>, <code>recordViolation()</code> and <code>ban()</code> instead of the single <code>hitWithBan()</code> call the fixed window uses, so a request that is already banned gets the full ban duration as its <code>Retry-After</code> rather than the time left.</p>
+  <p>With <code>ban</code>, the sliding window and token bucket check and record bans with the store's <code>banExpiresAt()</code>, <code>recordViolation()</code> and <code>ban()</code> instead of the single <code>hitWithBan()</code> call the fixed window uses. A request that arrives while its key is banned gets the time left as its <code>Retry-After</code> on every built-in store; a custom store with only <code>isBanned()</code> reports the full ban duration instead.</p>
 </DocsLayout>
 
 <style>

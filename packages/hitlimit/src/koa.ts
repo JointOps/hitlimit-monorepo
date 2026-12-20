@@ -8,6 +8,7 @@ import { receiptOf, settleOnFinish } from './core/refund.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -206,6 +207,7 @@ function middlewareFor(
   }
 
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return async (ctx: Context, next: Next): Promise<void> => {
@@ -218,7 +220,8 @@ function middlewareFor(
     }
 
     try {
-      const result = await checkLimit(config, ctx)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      const result = await checkLimit(config, ctx, queued ? closeHook(ctx.res) : undefined)
 
       for (const [key, value] of Object.entries(result.headers)) {
         ctx.set(key, value)
@@ -227,7 +230,7 @@ function middlewareFor(
       if (!result.allowed) {
         ctx.status = 429
         ctx.body = result.body
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
       // skipSuccessfulRequests / skipFailedRequests: refund when the response has been sent

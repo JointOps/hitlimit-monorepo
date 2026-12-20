@@ -70,6 +70,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   <h3 id="timeout">When the server is down</h3>
 
   <p>The connection the store creates gives every command <code>timeout</code> milliseconds (default <code>2000</code>). That covers a server that accepts connections but never answers as well as one that is not running at all: commands issued while ioredis is reconnecting wait in its offline queue, and the timeout applies there too. A command that times out goes to <code>onStoreError</code>, which by default lets the request through, so an outage delays requests by about <code>timeout</code> instead of leaving them hanging. <code>shutdown()</code> closes the connection even when Redis does not answer.</p>
+  <p>To keep limiting during an outage, set <code>fallback: true</code> on the limiter: requests are counted in memory while Redis fails and go back to Redis once it answers. See <a href="/docs/configuration/fallback">Fallback Store</a>.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL, timeout: <span class="num">500</span> {"}"})   <span class="cm">// fail faster</span>

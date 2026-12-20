@@ -5,6 +5,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 import { redisStore, redisKeyBase } from '../../src/stores/redis.js'
 import { describeStore } from './store.suite.js'
+import { describeBanExpiry, describeSliding } from './sliding.suite.js'
 import { describeCostAndPeek } from './cost-peek.suite.js'
 import { describeTokenBucket } from './bucket.suite.js'
 
@@ -26,6 +27,8 @@ const listening = () => new Promise<void>((resolve, reject) => {
 const clusterStore = (keyPrefix: string) => redisStore({ cluster: { nodes: NODES }, keyPrefix, timeout: 1500 })
 
 describeStore(t, { name: 'RedisStore (cluster)', setup: listening, create: () => clusterStore(`hitlimit:cl:${unique()}:`) })
+describeSliding(t, { name: 'RedisStore (cluster)', setup: listening, create: () => clusterStore(`hitlimit:cl:${unique()}:`) })
+describeBanExpiry(t, { name: 'RedisStore (cluster)', setup: listening, create: () => clusterStore(`hitlimit:cl:${unique()}:`) })
 
 describeCostAndPeek(t, {
   name: 'RedisStore (cluster)',

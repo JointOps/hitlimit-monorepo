@@ -33,7 +33,9 @@ function warn(logger: HitLimitLogger | undefined, message: string, meta: Record<
  * Gives back what `receipt` counted, for every algorithm:
  * - fixed window: `hit(key, window, limit, -cost)`, unless the counted window has ended
  *   (a new window must not be credited for a request it never counted);
- * - sliding window: the same slot that was counted, even if the window has moved on;
+ * - sliding window: the same window that was counted, even if the window has moved on
+ *   (with the store's `hitSliding`, the window index the store reported, so a store on its
+ *   own clock is refunded in the right window);
  * - token bucket: the tokens go back into the bucket (never above its size);
  * - `limits`: every rule.
  *
@@ -55,10 +57,10 @@ export function refund(config: ResolvedConfig<any>, receipt: Receipt): Promise<v
       if (config.limits) {
         config.limits.forEach((rule, i) => {
           if (fixed && now >= receipt.resetAt[i]) return
-          pending.push(counter.refund(ruleKey(receipt.key, rule), rule.windowMs, rule.limit, receipt.cost, receipt.at))
+          pending.push(counter.refund(ruleKey(receipt.key, rule), rule.windowMs, rule.limit, receipt.cost, receipt.at, receipt.windows?.[i]))
         })
       } else if (!fixed || now < receipt.resetAt[0]) {
-        pending.push(counter.refund(receipt.key, receipt.windowMs, receipt.limit, receipt.cost, receipt.at))
+        pending.push(counter.refund(receipt.key, receipt.windowMs, receipt.limit, receipt.cost, receipt.at, receipt.windows?.[0]))
       }
     }
     const waits = pending.filter(isThenable)

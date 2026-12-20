@@ -99,6 +99,56 @@ export interface HitLimitOptions<TRequest = any> {
    * An error thrown by the handler counts as status 500.
    */
   isFailure?: (status: number) => boolean
+  /**
+   * A store to count on while `store` is failing, so an outage of Redis (or any network
+   * store) keeps rate limiting instead of handing every request to `onStoreError`.
+   *
+   * - `true` or `'memory'`: an in-process memory store (default `maxKeys`).
+   * - a store: that store.
+   * - unset / `false`: no fallback (default).
+   *
+   * When a call to `store` throws, rejects or times out, the request is counted on the
+   * fallback instead. The primary store is then skipped for `fallbackRetry`, after which one
+   * request tries it again; if that works, counting moves back to it. `onStoreError` is only
+   * consulted when the fallback fails too. `logger.warn` is called once when switching to the
+   * fallback, `logger.info` once on recovery. Decisions made on the fallback have
+   * `info.fallback: true`.
+   *
+   * Counts on an in-process fallback are per process and start from zero, so during an
+   * outage each process allows up to `limit`; bans recorded on `store` are not known to it.
+   * Has no effect without `store` (the default memory store does not fail).
+   */
+  fallback?: boolean | 'memory' | HitLimitStore
+  /**
+   * With `fallback`: how long the failing store is left alone before one request tries it
+   * again. Default `'1s'`. A string like `'5s'` or milliseconds.
+   */
+  fallbackRetry?: string | number
+  /**
+   * Wait instead of rejecting: a request that would be blocked waits in this process until
+   * it fits, then continues, instead of getting a 429. Default: off.
+   *
+   * - `true`: wait up to `'5s'`, at most 100 waiting requests per key.
+   * - `{ maxWait, maxQueue }`: your own limits (`maxWait`: a string like `'2s'` or ms;
+   *   `maxQueue`: waiting requests per key).
+   *
+   * A request whose wait would exceed `maxWait`, or that finds `maxQueue` requests already
+   * waiting for its key, gets the normal 429 straight away. Waiters for a key are served in
+   * arrival order. A client that disconnects while waiting leaves the queue. Banned requests
+   * are never queued. Works with every algorithm; `'token-bucket'` and `'sliding-window'`
+   * give short, even waits. Waiting requests hold their connection open, so keep `maxWait`
+   * and `maxQueue` small. Only available on adapters that handle the request (middleware,
+   * `withHitLimit`, Bun's `hitlimit(options, handler)`), not on `check()`-style APIs.
+   */
+  queue?: boolean | QueueOptions
+}
+
+/** See {@link HitLimitOptions.queue}. */
+export interface QueueOptions {
+  /** Longest a request may wait. Default `'5s'`. */
+  maxWait?: string | number
+  /** Most requests waiting at once for one key. Default `100`. */
+  maxQueue?: number
 }
 
 /** See {@link HitLimitOptions.algorithm}. */
@@ -149,6 +199,8 @@ export interface HitLimitInfo {
   cost?: number
   /** With `limits`: the name of the rule these numbers describe (the one with the least left, or the one that blocked) */
   policy?: string
+  /** With the `fallback` option: `true` when this was decided while counting on the fallback store */
+  fallback?: true
 }
 
 export interface HitLimitResult {
@@ -219,10 +271,44 @@ export interface HitLimitStore {
    * with a store that has no `hitBucket`.
    */
   hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult
+  /**
+   * Sliding window, natively: count `cost` against `key` with the weighted two-window
+   * counter in one atomic step. Optional: without it, `algorithm: 'sliding-window'` is
+   * built from `hit` and `peek` (which then need `supportsCost`).
+   *
+   * The window index is `w = floor(now / windowMs)`. The store keeps, per key, the count
+   * of window `w` (`current`) and of window `w - 1` (`previous`); when time moves on, the
+   * current count becomes the previous one (or both drop to 0 after a gap of two windows
+   * or more, or when `windowMs` changes). The estimate is
+   * `floor(previous * (1 - elapsedMs / windowMs) + (current + cost))`, where `elapsedMs = now - w * windowMs`.
+   *
+   * - `cost > 0`: allowed when the estimate is `<= limit`; then `cost` is added to the
+   *   current window. A denied request counts nothing.
+   * - `cost === 0` reads: `allowed` says whether the estimate is `<= limit`. Never creates or changes anything.
+   * - `cost < 0` (a refund) subtracts `-cost`, never below 0, from window `window` (default:
+   *   the current one): the current count when that is still the current window, the previous
+   *   count when time has moved one window on since, and nothing otherwise. Always allowed.
+   *
+   * Returns the counts after the call, the window index and `elapsedMs`, so the caller can
+   * compute the estimate and the time to wait itself. Network stores may use the server's
+   * clock: `elapsedMs` is then measured on that clock, which keeps the answer correct when the
+   * app's clock differs. Sliding state is kept apart from the fixed-window counters, and
+   * `reset(key)` clears it.
+   */
+  hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult
   reset(key: string): Promise<void> | void
   shutdown?(): Promise<void> | void
   /** Check if a key is currently banned. Returns false if ban is not supported. */
   isBanned?(key: string): Promise<boolean> | boolean
+  /**
+   * When the ban on `key` ends (ms since the epoch, on this process's clock), or `null`
+   * when the key is not banned. Optional: with it, a request that arrives while the key is
+   * banned reports the time actually left as `Retry-After` (and `limiter.get()` reports the
+   * exact `banExpiresAt`); without it, hitlimit falls back to `isBanned()` and reports the
+   * full ban duration. Used instead of `isBanned()`, never in addition, so it should cost
+   * no more than `isBanned()` (one read).
+   */
+  banExpiresAt?(key: string): Promise<number | null> | number | null
   /** Ban a key for the given duration in milliseconds. */
   ban?(key: string, durationMs: number): Promise<void> | void
   /** Record a violation and return the current violation count within the window. */
@@ -254,6 +340,20 @@ export interface BucketResult {
   tokens: number
   /** 0 when allowed; otherwise whole ms until the bucket holds enough tokens for this cost. */
   retryAfterMs: number
+}
+
+/** Result of `HitLimitStore.hitSliding`. */
+export interface SlidingResult {
+  /** True when the request fit and its cost was counted (for `cost <= 0`: see `hitSliding`). */
+  allowed: boolean
+  /** The current window's count after the call (a denied request added nothing). */
+  current: number
+  /** The previous window's count. */
+  previous: number
+  /** Index of the current window, `floor(now / windowMs)`: the window a counted request went into. Pass it back to refund that request. */
+  window: number
+  /** Time since the current window started, in ms (`now - window * windowMs`). */
+  elapsedMs: number
 }
 
 export interface HitLimitLogger {
@@ -338,6 +438,10 @@ export interface ResolvedConfig<TRequest = any> {
    * when neither option is set.
    */
   refundWhen?: ((status: number) => boolean) | null
+  /** From `queue`: how long a request may wait and how many may wait per key. Missing or null: no queue. */
+  queue?: { maxWaitMs: number; maxQueue: number } | null
+  /** With `fallback`: the store wrapper's state (`store` is then that wrapper). Missing or null: no fallback. */
+  fallback?: { readonly usingFallback: boolean } | null
 }
 
 export type KeyGenerator<TRequest = any> = (req: TRequest) => string | Promise<string>

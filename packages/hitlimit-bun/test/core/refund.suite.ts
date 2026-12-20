@@ -2,7 +2,7 @@
 // core (resolveConfig + checkLimit + settle) on the memory store with a fake clock. The
 // test framework is passed in so the Node (vitest) and Bun (bun:test) packages run this
 // exact file.
-import type { HitLimitLogger, HitLimitOptions, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitLogger, HitLimitOptions, HitLimitStore, StoreResult, SlidingResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from '../../src/core/config.js'
 import { checkLimit } from '../../src/core/limiter.js'
@@ -181,15 +181,15 @@ export function describeRefunds(t: RefundTestApi): void {
       const windowMs = 60_000
       const { config, store } = make({ limit: 10, window: windowMs, algorithm: 'sliding-window', skipFailedRequests: true })
       at(59_000)
-      const slot0 = Math.floor(now / windowMs)
       const late = await checkLimit(config, {})
       await checkLimit(config, {})
       at(61_000)
-      const slot1 = Math.floor(now / windowMs)
       await checkLimit(config, {})
       await settleResult(config, late, 500)
-      expect((store.peek!(`k:${slot0}`) as StoreResult).count).toBe(1)
-      expect((store.peek!(`k:${slot1}`) as StoreResult).count).toBe(1)
+      // The memory store keeps the sliding window natively: the previous window holds what
+      // was counted at 0:59 (2, one refunded), the current one what was counted at 1:01
+      const state = store.hitSliding!('k', windowMs, 10, 0) as SlidingResult
+      expect([state.previous, state.current]).toEqual([1, 1])
     })
 
     it('sliding window: failures never fill the window', async () => {

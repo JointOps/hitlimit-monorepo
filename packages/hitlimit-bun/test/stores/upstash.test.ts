@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type Server, type Socket, type AddressInfo } from 'node:net'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { upstashStore, upstashKeyBase, UPSTASH_SCRIPTS } from '../../src/stores/upstash'
-import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT, redisKeyBase } from '../../src/stores/redis'
+import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, SLIDING_SCRIPT, HIT_WITH_BAN_SCRIPT, redisKeyBase } from '../../src/stores/redis'
 import { describeTokenBucket } from './bucket.suite'
 import { describeCostAndPeek } from './cost-peek.suite'
 import { describeStore } from './store.suite'
@@ -45,6 +45,7 @@ describe('upstashStore: scripts', () => {
     expect(UPSTASH_SCRIPTS.peek.lua).toBe(PEEK_SCRIPT)
     expect(UPSTASH_SCRIPTS.bucket.lua).toBe(BUCKET_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitWithBan.lua).toBe(HIT_WITH_BAN_SCRIPT)
+    expect(UPSTASH_SCRIPTS.sliding.lua).toBe(SLIDING_SCRIPT)
   })
 
   it('has the right SHA-1 for every script', () => {

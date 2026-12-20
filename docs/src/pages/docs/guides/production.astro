@@ -132,6 +132,12 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
     Use fail-closed (<code>'deny'</code>) for sensitive endpoints like authentication or payment processing.
   </p>
 
+  <p>
+    To keep limiting while the store is down instead of choosing between the two, set <code>fallback: true</code>: each instance counts in
+    memory until the store answers again, and <code>onStoreError</code> is only called if the fallback fails too.
+    See <a href="/docs/configuration/fallback">Fallback Store</a>.
+  </p>
+
   <p class="note">
     <strong>How it behaves:</strong> without <code>onStoreError</code> the limiter fails open (<code>'allow'</code>).
     The handler is called for any error thrown while checking the limit, including errors thrown by your own

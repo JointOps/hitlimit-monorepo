@@ -66,7 +66,7 @@ Bun.<span class="fn">serve</span>({"{"}
 {"}"}</code></pre>
   </div>
 
-  <p>Returns an object for manual rate limit control. <code>check()</code> returns a 429 <code>Response</code> if rate limited, or <code>null</code> if the request should proceed.</p>
+  <p>Returns an object for manual rate limit control. <code>check()</code> returns a 429 <code>Response</code> if rate limited, or <code>null</code> if the request should proceed. It cannot wait for room, so <code>queue</code> throws a <code>ConfigError</code> here; use <code>hitlimit(options, handler)</code> instead.</p>
   <p><code>reset(keyOrRequest)</code> clears everything stored for the key: its counter, both windows of <code>algorithm: 'sliding-window'</code>, its token bucket, every rule of <code>limits</code> and, on the built-in stores, its ban and violation count. <code>get(keyOrRequest)</code> reads the same state without counting (<code>null</code> when nothing is stored). A request goes through your <code>key</code>, <code>tier</code> and <code>group</code> like <code>check()</code>; with the default key pass the <code>server</code> too, so the client address can be read. A string is what your <code>key</code> returns (a static <code>group</code> prefix is added). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for the details, which are the same in both packages.</p>
   <p><code>refund(req, status?)</code> works with <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>: <code>check()</code> never sees your response, so report its status and the request is refunded if it should not count. Without a status it is refunded unconditionally; without either option it throws a <code>ConfigError</code>. See <a href="/docs/configuration/skip-responses#refund">refund() for check()</a>.</p>
 
@@ -133,6 +133,9 @@ Bun.<span class="fn">serve</span>({"{"}
       <tr><td><code>ban</code></td><td>BanConfig</td><td>-</td><td>Auto-ban clients after repeated violations (<code>threshold</code> + <code>duration</code>)</td></tr>
       <tr><td><code>group</code></td><td>string | (req) =&gt; string</td><td>-</td><td>Group identifier; namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code></td></tr>
       <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code></td><td>Handler called when the store, the key function or the <code>response</code> formatter throws, for sync stores (memory, SQLite) as well as async ones. <code>'deny'</code> sends a 429. Errors thrown by <code>skip</code> propagate</td></tr>
+      <tr><td><code>queue</code></td><td>boolean | {"{"} maxWait?, maxQueue? {"}"}</td><td>-</td><td>A request over the limit waits for room (up to <code>'5s'</code>, 100 per key by default) instead of a 429. Not with <code>createHitLimit()</code> (a <code>ConfigError</code>). See <a href="/docs/configuration/queue">Request Queueing</a></td></tr>
+      <tr><td><code>fallback</code></td><td>boolean | 'memory' | HitLimitStore</td><td>-</td><td>Where to count while <code>store</code> fails, instead of <code>onStoreError</code>. See <a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
+      <tr><td><code>fallbackRetry</code></td><td>string | number</td><td><code>'1s'</code></td><td>With <code>fallback</code>: how long the failing store is skipped before it is tried again</td></tr>
     </tbody>
   </table>
 

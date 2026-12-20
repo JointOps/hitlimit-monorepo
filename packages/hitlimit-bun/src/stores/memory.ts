@@ -1,9 +1,9 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 export interface MemoryStoreOptions {
   /**
-   * Most keys the store keeps at once (counted separately for hits, bans, violations and token buckets).
+   * Most keys the store keeps at once (counted separately for hits, bans, violations, token buckets and sliding windows).
    * When a new key arrives and the store is full, the oldest key is dropped to make room,
    * so a flood of distinct keys cannot grow memory without limit.
    * Default `100_000`. `Infinity` turns the cap off.
@@ -40,6 +40,14 @@ interface BucketEntry {
   fullAt: number
 }
 
+interface SlidingEntry {
+  /** Index of the current window, floor(now / windowMs) */
+  window: number
+  windowMs: number
+  current: number
+  previous: number
+}
+
 class MemoryStore implements HitLimitStore {
   isSync = true as const
   supportsCost = true as const
@@ -47,6 +55,7 @@ class MemoryStore implements HitLimitStore {
   private readonly bans: Map<string, BanEntry> = new Map()
   private readonly violations: Map<string, ViolationEntry> = new Map()
   private readonly buckets: Map<string, BucketEntry> = new Map()
+  private readonly slides: Map<string, SlidingEntry> = new Map()
   private readonly _result: StoreResult = { count: 0, resetAt: 0 }
   private sweepInterval: ReturnType<typeof setInterval> | undefined
   private readonly maxKeys: number
@@ -85,6 +94,10 @@ class MemoryStore implements HitLimitStore {
       }
       for (const [key, bucket] of this.buckets) {
         if (now >= bucket.fullAt) this.buckets.delete(key)
+      }
+      for (const [key, slide] of this.slides) {
+        // Both counted windows are over once two windows have passed
+        if (now >= (slide.window + 2) * slide.windowMs) this.slides.delete(key)
       }
     }, 10_000)
     if (typeof this.sweepInterval.unref === 'function') {
@@ -194,6 +207,70 @@ class MemoryStore implements HitLimitStore {
     return { allowed: true, tokens, retryAfterMs: 0 }
   }
 
+  hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): SlidingResult {
+    const now = Date.now()
+    const w = Math.floor(now / windowMs)
+    const elapsedMs = now - w * windowMs
+    let entry = this.slides.get(key)
+    let current = 0
+    let previous = 0
+    if (entry !== undefined && entry.windowMs === windowMs) {
+      if (entry.window === w) {
+        current = entry.current
+        previous = entry.previous
+      } else if (entry.window === w - 1) {
+        previous = entry.current
+      }
+    }
+
+    if (cost < 0) {
+      // A refund goes to the window the request was counted in, if it is still one of the two
+      if (entry !== undefined && entry.windowMs === windowMs) {
+        const target = window ?? w
+        if (target === entry.window) {
+          const count = entry.current + cost
+          entry.current = count > 0 ? count : 0
+        } else if (target === entry.window - 1) {
+          const count = entry.previous + cost
+          entry.previous = count > 0 ? count : 0
+        }
+        if (entry.window === w) {
+          current = entry.current
+          previous = entry.previous
+        } else if (entry.window === w - 1) {
+          previous = entry.current
+        }
+      }
+      return { allowed: true, current, previous, window: w, elapsedMs }
+    }
+
+    const allowed = Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) <= limit
+    if (!allowed || cost === 0) return { allowed, current, previous, window: w, elapsedMs }
+
+    current += cost
+    if (entry !== undefined) {
+      entry.window = w
+      entry.windowMs = windowMs
+      entry.current = current
+      entry.previous = previous
+    } else {
+      if (this.slides.size >= this.maxKeys) evictOldest(this.slides)
+      entry = { window: w, windowMs, current, previous }
+      this.slides.set(key, entry)
+    }
+    return { allowed, current, previous, window: w, elapsedMs }
+  }
+
+  banExpiresAt(key: string): number | null {
+    const ban = this.bans.get(key)
+    if (ban === undefined) return null
+    if (Date.now() >= ban.expiresAt) {
+      this.bans.delete(key)
+      return null
+    }
+    return ban.expiresAt
+  }
+
   isBanned(key: string): boolean {
     const ban = this.bans.get(key)
     if (!ban) return false
@@ -264,6 +341,7 @@ class MemoryStore implements HitLimitStore {
     this.bans.delete(key)
     this.violations.delete(key)
     this.buckets.delete(key)
+    this.slides.delete(key)
   }
 
   shutdown(): void {
@@ -272,6 +350,7 @@ class MemoryStore implements HitLimitStore {
     this.bans.clear()
     this.violations.clear()
     this.buckets.clear()
+    this.slides.clear()
   }
 }
 

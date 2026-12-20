@@ -241,7 +241,7 @@ hitlimit({
 | trustProxy | boolean \| number \| 'cloudflare' \| 'vercel' \| 'fly' \| 'aws' | unset (connection address) | Where the default key reads the client address behind a proxy: n = the n-th X-Forwarded-For entry from the right (true = 1); a platform = CF-Connecting-IP, X-Vercel-Forwarded-For, Fly-Client-IP, right-most X-Forwarded-For. Missing/malformed header falls back to the connection address, else 'unknown'. Ignored when key is set; invalid value throws ConfigError |
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
-| logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
+| logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; with fallback, warn on switching to the fallback store and info on recovery, once each; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
 | algorithm | 'fixed-window' \| 'sliding-window' \| 'token-bucket' | 'fixed-window' | How requests are counted; every built-in store; unknown value throws ConfigError listing the three |
 | burst | number | limit | token-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket, with tiers or with limits |
 | limits | Array<{ limit, window, name? }> | undefined | Several limits on one route, all must allow; instead of limit/window/tiers (ConfigError naming both if combined) |
@@ -249,6 +249,9 @@ hitlimit({
 | skipSuccessfulRequests | boolean | false | Count only failed responses (refund the rest once the response is sent) |
 | skipFailedRequests | boolean | false | Count only successful responses; both options together throw ConfigError |
 | isFailure | (status) => boolean | status >= 400 | What counts as a failed response for the two options above; alone throws ConfigError |
+| queue | boolean \| { maxWait?, maxQueue? } | unset (off) | A request over the limit waits in the process until it fits instead of a 429; true = { maxWait: '5s', maxQueue: 100 } per key. Not on check()-style APIs (ConfigError) |
+| fallback | boolean \| 'memory' \| Store | unset (off) | Store to count on while `store` fails; true / 'memory' = an in-process memory store. No effect without `store` |
+| fallbackRetry | string \| number | '1s' | With fallback: how long the failing store is skipped before one request tries it again; alone throws ConfigError |
 
 Default keys: Express and NestJS use `req.ip` (then the socket address); Node.js HTTP uses `req.socket.remoteAddress`; Fastify `request.ip`; Koa `ctx.ip`; h3 `getRequestIP(event)`; Bun.serve and Elysia `server.requestIP()`; Hono (Node.js and Bun) the server's connection address (2.0 change: 1.x read `X-Forwarded-For` / `X-Real-IP`), `'unknown'` plus one warning when there is none. The Web adapter has no connection address: without `trustProxy` or `key` it reads the first `X-Forwarded-For` entry, then `X-Real-IP`, then `'unknown'`, and warns once at start-up; `trustProxy: false` without `key` throws ConfigError. Setting `trustProxy` makes every adapter read the client address from the trusted header (see the Behind a Proxy guide).
 
@@ -262,11 +265,11 @@ hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50
 ```
 
 - Fixed window (default): counter per key from its first request; one store call per request
-- Sliding window: weighted two-window counter on hit + peek (keys key:N and key:N-1, N = floor(now / window), each kept 2 windows); estimate = floor(prev * (1 - elapsed / window) + current) <= limit. Blocked requests are refunded, so retries never push the reset later; Retry-After = time until the estimate leaves room. Allowed requests' reset = end of the current clock window
+- Sliding window: weighted two-window counter; estimate = floor(prev * (1 - elapsed / window) + current) <= limit. Stores with hitSliding count it in one atomic call (every built-in store except MySQL; Redis family, Upstash, Postgres and MongoDB on the server clock); otherwise it is built on hit + peek (keys key:N and key:N-1, N = floor(now / window), each kept 2 windows). Blocked requests are refunded, so retries never push the reset later; Retry-After = time until the estimate leaves room. Allowed requests' reset = end of the current clock window
 - Token bucket: store hitBucket; bucket of limit (or burst) tokens refilled at limit per window. Headers: limit = bucket size, remaining = whole tokens left, reset = until full, policy w = time of a full refill; Retry-After = until enough tokens, at least 1 s
 - cost: a request that does not fit is blocked and counts nothing (counted then refunded in the same check: concurrent requests never over-admit). cost 0 from a function: checked, never blocked or counted. info.cost holds the cost. A static cost keeps the synchronous fast path; the Web adapter calls cost(request, context)
 - limits: every rule is read first (peek); if one is full the request is blocked and counts against none; else counted in every rule (concurrently on async stores), refunding the others if a concurrent request filled one. Headers and info.policy describe the rule with the least left (or the one that blocked; with several, the longest wait). Rule keys: key:windowMs. Rule name defaults to the window as written ('1s'). Duplicate windows or names, empty list, bad limit/window throw ConfigError
-- Combinations: cost, limits, algorithm, tiers, ban, group all combine, except limits with tiers (ConfigError) and burst with tiers or limits (ConfigError). With ban plus cost / limits / sliding / bucket, violations use isBanned / recordViolation / ban (an already-banned request gets the full ban duration as Retry-After)
+- Combinations: cost, limits, algorithm, tiers, ban, group all combine, except limits with tiers (ConfigError) and burst with tiers or limits (ConfigError). With ban plus cost / limits / sliding / bucket, violations use banExpiresAt (or isBanned) / recordViolation / ban (an already-banned request gets the time left on the ban as Retry-After; the full ban duration only with a custom store that has isBanned but no banExpiresAt)
 - Store needs (checked at start-up, ConfigError naming the missing method): cost -> supportsCost; limits and sliding window -> peek + supportsCost; token bucket -> hitBucket. Every built-in store has all of them
 - reset(key) on createHitLimit() clears the key's sliding windows, bucket and every limits rule
 
@@ -283,6 +286,36 @@ hitlimit({ limit: 100, window: '1h', skipFailedRequests: true, isFailure: (statu
 - Both options -> ConfigError; isFailure alone -> ConfigError; store needs supportsCost (token bucket: hitBucket), checked at start-up. Without the options nothing runs after the response
 - Status source: Express/Node middleware/Koa/NestJS the Node response 'finish'; Fastify an onResponse hook (added only with the options); Hono c.res after next(); h3 v2 the returned Response / event.res.status, h3 v1 the Node response; Web withHitLimit and Bun.serve hitlimit() the handler's Response; Elysia onAfterResponse
 - createHitLimit() (Node http, Web, Bun): refund(req, status?) after check(); without status refunds unconditionally; throws ConfigError when neither option is set
+
+## Request Queueing
+
+```typescript
+hitlimit({ limit: 10, window: '1s', algorithm: 'token-bucket', queue: true })
+hitlimit({ limit: 100, window: '1m', queue: { maxWait: '2s', maxQueue: 20 } })
+```
+
+- A blocked request waits in the process until it fits, then continues; nothing is counted while it waits (counted once, by the check that lets it through)
+- Decided up front from the blocked check's wait (to the ms for token bucket and sliding window; the window end for fixed window): longer than maxWait, or maxQueue requests already waiting for the key -> the normal 429 with Retry-After at once
+- Per key, first come first served; a newcomer joins behind existing waiters. After waking, the first waiter checks again and waits again within what is left of maxWait; a waiter whose maxWait runs out gets a 429 with a fresh Retry-After
+- A client that disconnects while waiting leaves the queue (timer and listener removed), never reaches the handler, is not logged as blocked and is not a ban violation. Banned requests are never queued. Requests that wait and go through are not logged as blocked
+- Works with every algorithm, cost, limits, tiers, group, ban (violations only for requests finally rejected), skipSuccessfulRequests / skipFailedRequests (refund as usual) and fallback. Fixed and sliding window need store supportsCost (ConfigError at start-up)
+- Adapters: Express, Fastify, Hono, Koa, h3 (v1 and v2), NestJS, Web withHitLimit, Bun.serve hitlimit(options, handler), Elysia, Bun Hono. createHitLimit().check() / .limit() (Node http, Web, Bun) throw ConfigError with queue, naming withHitLimit / hitlimit(options, handler)
+- Per process; waiting requests hold their connection open, so keep maxWait and maxQueue small. queue unset: no change to the request path
+
+## Fallback Store
+
+```typescript
+hitlimit({ limit: 100, window: '1m', store: redisStore({ url }), fallback: true })
+```
+
+- A store call that throws, rejects or times out is answered by the fallback (true / 'memory': an in-process memory store per limiter, or the store you pass); onStoreError only when the fallback fails too
+- Circuit breaker: after a failure the primary is skipped for fallbackRetry (default '1s'); then one request probes it (requests during the probe use the fallback); success moves back to it
+- logger.warn('hitlimit: store failed, counting on the fallback store', { error, retryInMs }) once per switch; logger.info('hitlimit: store recovered, counting on it again', {}) once per recovery
+- info.fallback: true on decisions made while the fallback is in use (checkLimit results, response function)
+- Works for every algorithm, cost, limits, bans and adapter (a wrapping store; methods offered only when both stores have them, capability checks run on both). Sync primary + sync fallback stay synchronous
+- get() reads the store in use; reset() clears the store in use and always the fallback
+- Limits: counts are per process and start from zero (each process allows up to limit during an outage); counts are not copied between stores; bans on the primary are unknown to the fallback; a store that hangs without a timeout cannot be detected
+- ConfigError: invalid fallback value, fallbackRetry without fallback, fallback === store, a custom fallback missing a needed capability. No effect without a store option
 
 ## get() and reset()
 
@@ -449,6 +482,13 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 - tokens: left after the call, unrounded (floor it for display). retryAfterMs: 0 when allowed, else whole ms (>= 1) until the bucket holds cost tokens
 - Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:bucket with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
 
+### Store interface: hitSliding and banExpiresAt
+- hitSliding(key, windowMs, limit, cost, window?) => { allowed, current, previous, window, elapsedMs }, atomic, optional. window = floor(now / windowMs); current and previous are the counts of that window and the one before; elapsedMs = now - window * windowMs. Allowed when floor(previous * (1 - elapsedMs / windowMs) + current + cost) <= limit; then cost is added to current, a denied request counts nothing (current excludes cost)
+- cost 0 reads (never creates anything). cost < 0 refunds from the window passed as window (the one a counted request returned): from current if it is still the current window, from previous after one rollover, nothing if older; never below 0
+- A change of windowMs for a key starts it over. State is separate from hit() counters and cleared by reset(key)
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:sliding), Postgres (one upsert, clock_timestamp()), MongoDB (one pipeline update, $$NOW), Cloudflare Durable Objects; SQL and MongoDB use a new <prefix>_sliding table or collection created by the usual setup. MySQL and custom stores without it use the hit + peek counter (peek and supportsCost still required at start-up)
+- banExpiresAt(key) => ms timestamp when the ban ends, or null; optional, on every built-in store. Used instead of isBanned (one read), so Retry-After for a banned client is the time left; a custom store with only isBanned reports the full ban duration
+
 ## Framework Support Matrix
 
 | Framework | Node.js | Bun | Import Path |
@@ -539,7 +579,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
 ### vs rate-limiter-flexible (5.0.5, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, Prisma, Node cluster and PM2 backends (10 in its README), RateLimiterQueue, BurstyRateLimiter, RateLimiterUnion, insurance limiter, in-memory blocking
+- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, Prisma, Node cluster and PM2 backends (10 in its README), BurstyRateLimiter, RateLimiterUnion, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
 - hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, Valkey/DragonflyDB/KiviDB/SQLite stores, a dedicated Bun package, tiers, '15m' windows
 - rate-limiter-flexible documents fixed windows; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
@@ -574,12 +614,12 @@ https://hitlimit.jointops.dev/docs/comparison
 - Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
 - Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; TCP network store drivers (ioredis, pg, mysql2, mongodb) untested on edge runtimes; on edge runtimes use the Upstash store (tested in workerd) or, on Workers, the Durable Objects store
 - MongoDB over TLS (e.g. Atlas) can fail under Bun
-- Memory store is per process
+- Memory store is per process; so are the queue and the in-memory fallback (during a store outage each process allows up to limit)
 - Koa tested on Koa 3 (peer range koa >=2)
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need a leaky bucket, a queue, or Memcached/DynamoDB/Prisma stores
+- You need a leaky bucket, or Memcached/DynamoDB/Prisma stores
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
 
@@ -613,7 +653,7 @@ hitlimit({
   // onStoreError: (err, req) => 'deny' // fail-closed: 429 { hitlimit: true, message: 'Rate limit error' }
 })
 ```
-`onStoreError` is called when the store (sync stores such as memory and SQLite included), the `key` function or the `response` formatter throws, on every adapter. Errors thrown by `skip` propagate to the framework instead.
+`onStoreError` is called when the store (sync stores such as memory and SQLite included), the `key` function or the `response` formatter throws, on every adapter. Errors thrown by `skip` propagate to the framework instead. With `fallback`, a failing store is answered by the fallback store first and `onStoreError` only runs when that fails too.
 
 ## Auto-Ban
 ```typescript
@@ -626,7 +666,7 @@ hitlimit({
   }
 })
 ```
-While banned, requests are rejected without counting hits or violations. Retry-After, RateLimit-Reset and X-RateLimit-Ban-Expires report when the ban actually ends, on every built-in store and from the request that triggers the ban. A custom store with isBanned() but no hitWithBan() cannot report the end, so those headers show the full ban duration from the current request.
+While banned, requests are rejected without counting hits or violations. Retry-After, RateLimit-Reset and X-RateLimit-Ban-Expires report when the ban actually ends, on every built-in store and from the request that triggers the ban. A custom store with isBanned() but neither banExpiresAt() nor hitWithBan() cannot report the end, so those headers show the full ban duration from the current request.
 
 ## Source Code & Contributing
 - Monorepo: https://github.com/JointOps/hitlimit-monorepo

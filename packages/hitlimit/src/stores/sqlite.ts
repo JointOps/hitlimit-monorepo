@@ -1,4 +1,4 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import Database from 'better-sqlite3'
 
 export interface SqliteStoreOptions {
@@ -25,6 +25,10 @@ class SqliteStore implements HitLimitStore {
   private bucketGetStmt: Database.Statement
   private bucketSetStmt: Database.Statement
   private bucketDeleteStmt: Database.Statement
+  private slidingGetStmt: Database.Statement
+  private slidingSetStmt: Database.Statement
+  private slidingDeleteStmt: Database.Statement
+  private hitSlidingTx: { immediate: (key: string, windowMs: number, limit: number, cost: number, window: number | undefined) => SlidingResult }
   private hitBucketTx: { immediate: (key: string, capacity: number, refillPerMs: number, cost: number) => BucketResult }
   private hitWithBanTx: (key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number) => HitWithBanResult
   private cleanupTimer: ReturnType<typeof setInterval>
@@ -53,6 +57,19 @@ class SqliteStore implements HitLimitStore {
         key TEXT PRIMARY KEY,
         count INTEGER NOT NULL DEFAULT 1,
         reset_at INTEGER NOT NULL
+      )
+    `)
+
+    // Sliding windows: the current window's index, length and count, and the previous
+    // window's count. The row can go once both windows are over (expires_at).
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS hitlimit_sliding (
+        key TEXT PRIMARY KEY,
+        win INTEGER NOT NULL,
+        ms INTEGER NOT NULL,
+        curr INTEGER NOT NULL,
+        prev INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
       )
     `)
 
@@ -155,17 +172,27 @@ class SqliteStore implements HitLimitStore {
       return { allowed: true, tokens, retryAfterMs: 0 }
     }) as unknown as { immediate: (key: string, capacity: number, refillPerMs: number, cost: number) => BucketResult }
 
+    // Sliding window: read, decide and write in one IMMEDIATE transaction (as the bucket).
+    this.slidingGetStmt = this.db.prepare('SELECT win, ms, curr, prev FROM hitlimit_sliding WHERE key = ?')
+    this.slidingSetStmt = this.db.prepare('INSERT OR REPLACE INTO hitlimit_sliding (key, win, ms, curr, prev, expires_at) VALUES (?, ?, ?, ?, ?, ?)')
+    this.slidingDeleteStmt = this.db.prepare('DELETE FROM hitlimit_sliding WHERE key = ?')
+    this.hitSlidingTx = this.db.transaction((key: string, windowMs: number, limit: number, cost: number, window: number | undefined): SlidingResult =>
+      this.slide(key, windowMs, limit, cost, window)
+    ) as unknown as { immediate: (key: string, windowMs: number, limit: number, cost: number, window: number | undefined) => SlidingResult }
+
     // Prepared once; the timer used to re-prepare all three on every tick.
     const cleanupHits = this.db.prepare('DELETE FROM hitlimit WHERE reset_at <= ?')
     const cleanupBans = this.db.prepare('DELETE FROM hitlimit_bans WHERE expires_at <= ?')
     const cleanupViolations = this.db.prepare('DELETE FROM hitlimit_violations WHERE reset_at <= ?')
     const cleanupBuckets = this.db.prepare('DELETE FROM hitlimit_buckets WHERE expires_at <= ?')
+    const cleanupSliding = this.db.prepare('DELETE FROM hitlimit_sliding WHERE expires_at <= ?')
     this.cleanupTimer = setInterval(() => {
       const now = Date.now()
       cleanupHits.run(now)
       cleanupBans.run(now)
       cleanupViolations.run(now)
       cleanupBuckets.run(now)
+      cleanupSliding.run(now)
     }, 60000)
     if (typeof this.cleanupTimer.unref === 'function') {
       this.cleanupTimer.unref()
@@ -214,6 +241,52 @@ class SqliteStore implements HitLimitStore {
     return this.hitBucketTx.immediate(key, capacity, refillPerMs, cost)
   }
 
+  hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): SlidingResult {
+    // A read needs no transaction and writes nothing
+    if (cost === 0) return this.slide(key, windowMs, limit, 0, undefined)
+    return this.hitSlidingTx.immediate(key, windowMs, limit, cost, window)
+  }
+
+  /** The sliding window step; runs inside hitSlidingTx except for reads. */
+  private slide(key: string, windowMs: number, limit: number, cost: number, window: number | undefined): SlidingResult {
+    const now = Date.now()
+    const w = Math.floor(now / windowMs)
+    const elapsedMs = now - w * windowMs
+    const row = this.slidingGetStmt.get(key) as { win: number; ms: number; curr: number; prev: number } | null | undefined
+    const known = row != null && row.ms === windowMs
+    let current = known && row.win === w ? row.curr : 0
+    let previous = known ? (row.win === w ? row.prev : row.win === w - 1 ? row.curr : 0) : 0
+
+    if (cost < 0) {
+      if (known) {
+        // A refund goes to the window the request was counted in, if it is still one of the two
+        const target = window ?? w
+        let curr = row.curr
+        let prev = row.prev
+        if (target === row.win) curr = Math.max(0, curr + cost)
+        else if (target === row.win - 1) prev = Math.max(0, prev + cost)
+        if (curr !== row.curr || prev !== row.prev) {
+          this.slidingSetStmt.run(key, row.win, windowMs, curr, prev, (row.win + 2) * windowMs)
+        }
+        current = row.win === w ? curr : 0
+        previous = row.win === w ? prev : row.win === w - 1 ? curr : 0
+      }
+      return { allowed: true, current, previous, window: w, elapsedMs }
+    }
+
+    const allowed = Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) <= limit
+    if (allowed && cost > 0) {
+      current += cost
+      this.slidingSetStmt.run(key, w, windowMs, current, previous, (w + 2) * windowMs)
+    }
+    return { allowed, current, previous, window: w, elapsedMs }
+  }
+
+  banExpiresAt(key: string): number | null {
+    const row = this.banExpiresStmt.get(key, Date.now()) as { expires_at: number } | null | undefined
+    return row ? row.expires_at : null
+  }
+
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): HitWithBanResult {
     return this.hitWithBanTx(key, windowMs, limit, banThreshold, banDurationMs)
   }
@@ -239,6 +312,7 @@ class SqliteStore implements HitLimitStore {
     this.resetBanStmt.run(key)
     this.resetViolationStmt.run(key)
     this.bucketDeleteStmt.run(key)
+    this.slidingDeleteStmt.run(key)
   }
 
   shutdown(): void {

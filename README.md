@@ -198,7 +198,10 @@ hitlimit({
   },
 
   // Skip rate limiting
-  skip: (req) => req.path === '/health'
+  skip: (req) => req.path === '/health',
+
+  queue: true,      // wait for room instead of a 429 (maxWait '5s', maxQueue 100)
+  fallback: true    // with a store: count in memory while it is down
 })
 ```
 

@@ -27,8 +27,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="cm">// Optional — needed for the token bucket algorithm</span>
   <span class="fn">hitBucket</span>?(key: <span class="str">string</span>, capacity: <span class="str">number</span>, refillPerMs: <span class="str">number</span>, cost: <span class="str">number</span>): <span class="fn">Promise</span>&lt;BucketResult&gt; | BucketResult
 
+  <span class="cm">// Optional — the sliding window in one call (without it: built from hit + peek)</span>
+  <span class="fn">hitSliding</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost: <span class="str">number</span>, window?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;SlidingResult&gt; | SlidingResult
+
   <span class="cm">// Optional — needed for the `ban` option</span>
   <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
+  <span class="fn">banExpiresAt</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span> | <span class="kw">null</span>&gt; | <span class="str">number</span> | <span class="kw">null</span>
   <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
   <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt;
@@ -43,10 +47,18 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   allowed: <span class="str">boolean</span>
   tokens: <span class="str">number</span>        <span class="cm">// left after the call, unrounded</span>
   retryAfterMs: <span class="str">number</span>  <span class="cm">// 0 when allowed</span>
+{"}"}
+
+<span class="kw">interface</span> SlidingResult {"{"}
+  allowed: <span class="str">boolean</span>
+  current: <span class="str">number</span>    <span class="cm">// the current window's count after the call</span>
+  previous: <span class="str">number</span>   <span class="cm">// the previous window's count</span>
+  window: <span class="str">number</span>     <span class="cm">// floor(now / windowMs)</span>
+  elapsedMs: <span class="str">number</span>  <span class="cm">// now - window * windowMs</span>
 {"}"}</code></pre>
   </div>
 
-  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with your store. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> has no effect with your store. Add <code>banExpiresAt(key)</code> too (the ms timestamp the ban ends, or <code>null</code>): hitlimit then calls it instead of <code>isBanned()</code>, so a request that arrives while the key is banned gets the time left as its <code>Retry-After</code>. Without it, hitlimit reports the full ban duration, the latest the ban can end. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
 
   <h2 id="cost-and-peek">Cost and peek</h2>
 
@@ -139,6 +151,20 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens: left, retryAfterMs: <span class="num">0</span> {"}"}
 {"}"}</code></pre>
   </div>
+
+  <h2 id="sliding-window">Sliding window: hitSliding</h2>
+
+  <p><code>algorithm: 'sliding-window'</code> works on any store with <code>peek</code> and <code>supportsCost</code>: hitlimit counts each clock-aligned window under its own key and reads the previous one. A store can do it in one call instead with <code>hitSliding(key, windowMs, limit, cost, window?)</code>, which hitlimit uses whenever it is there (the start-up check still asks for <code>peek</code> and <code>supportsCost</code>, which <code>limits</code>, <code>limiter.get()</code> and refunds of fixed windows use):</p>
+
+  <ul>
+    <li>Keep per key the index of the current window (<code>w = Math.floor(now / windowMs)</code>), its count and the previous window's count. When time moves one window on, the current count becomes the previous one; after a longer gap, or when <code>windowMs</code> changes, both are 0.</li>
+    <li><code>cost &gt; 0</code>: allowed when <code>Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) &lt;= limit</code>, where <code>elapsedMs = now - w * windowMs</code>; then add <code>cost</code> to the current count. A denied request counts nothing.</li>
+    <li><code>cost === 0</code> reads: <code>allowed</code> says whether the estimate fits, and nothing is created or changed.</li>
+    <li><code>cost &lt; 0</code> is a refund for window <code>window</code> (the one an earlier call returned; default the current one): subtract from the current count if that is still the current window, from the previous count if time has moved one window on, otherwise do nothing. Never below 0.</li>
+    <li>Return the counts after the call with <code>window</code> and <code>elapsedMs</code>; hitlimit works out the headers and <code>Retry-After</code> from them. Keep the state apart from the fixed-window counters and let <code>reset(key)</code> clear it; it can expire two windows after the current one started.</li>
+  </ul>
+
+  <p>Read, decide and write in one atomic step, as for <code>hitBucket</code>. A store shared by several app servers should place windows by the database server's clock, so they all agree where a window starts.</p>
 
   <h2 id="basic-example">Basic Example</h2>
 

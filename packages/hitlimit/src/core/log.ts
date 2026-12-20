@@ -32,6 +32,16 @@ export function logBan(logger: HitLimitLogger | undefined, key: string, banExpir
   if (logger !== undefined) call(logger, 'warn', 'hitlimit: banned', { key, banExpiresAt })
 }
 
+/** `warn('hitlimit: store failed, counting on the fallback store', { error, retryInMs })`, once per outage */
+export function logFallback(logger: HitLimitLogger | undefined, error: unknown, retryInMs: number): void {
+  if (logger !== undefined) call(logger, 'warn', 'hitlimit: store failed, counting on the fallback store', { error, retryInMs })
+}
+
+/** `info('hitlimit: store recovered, counting on it again', {})`, once per recovery */
+export function logRecovered(logger: HitLimitLogger | undefined): void {
+  if (logger !== undefined) call(logger, 'info', 'hitlimit: store recovered, counting on it again', {})
+}
+
 // Set-up warnings printed with console.warn (no logger configured), once per process each
 const printed = new Set<string>()
 

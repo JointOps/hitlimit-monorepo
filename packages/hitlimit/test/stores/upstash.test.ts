@@ -8,10 +8,11 @@ import { Miniflare } from 'miniflare'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 import { upstashStore, upstashKeyBase, UPSTASH_SCRIPTS } from '../../src/stores/upstash.js'
-import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, HIT_WITH_BAN_SCRIPT, redisKeyBase } from '../../src/stores/redis.js'
+import { HIT_SCRIPT, HIT_COST_SCRIPT, PEEK_SCRIPT, BUCKET_SCRIPT, SLIDING_SCRIPT, HIT_WITH_BAN_SCRIPT, redisKeyBase } from '../../src/stores/redis.js'
 import { describeTokenBucket } from './bucket.suite.js'
 import { describeCostAndPeek } from './cost-peek.suite.js'
 import { describeStore } from './store.suite.js'
+import { describeBanExpiry, describeSliding } from './sliding.suite.js'
 
 // A real Upstash-compatible REST front (serverless-redis-http) in front of the redis
 // service: `docker compose --profile test up -d upstash-http`. Skipped when it is not running.
@@ -49,6 +50,7 @@ describe('upstashStore: scripts', () => {
     expect(UPSTASH_SCRIPTS.peek.lua).toBe(PEEK_SCRIPT)
     expect(UPSTASH_SCRIPTS.bucket.lua).toBe(BUCKET_SCRIPT)
     expect(UPSTASH_SCRIPTS.hitWithBan.lua).toBe(HIT_WITH_BAN_SCRIPT)
+    expect(UPSTASH_SCRIPTS.sliding.lua).toBe(SLIDING_SCRIPT)
   })
 
   it('has the right SHA-1 for every script', () => {
@@ -173,6 +175,20 @@ describeStore(t, {
   name: 'UpstashStore',
   setup: reachable,
   create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: `hitlimit:up:${unique()}:` })
+})
+
+describeSliding(t, {
+  name: 'UpstashStore',
+  setup: reachable,
+  create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: `hitlimit:up:${unique()}:` }),
+  tolerance: 100
+})
+
+describeBanExpiry(t, {
+  name: 'UpstashStore',
+  setup: reachable,
+  create: () => upstashStore({ url: UPSTASH_URL, token: UPSTASH_TOKEN, keyPrefix: `hitlimit:up:${unique()}:` }),
+  tolerance: 100
 })
 
 describe('upstashStore: key layout', () => {
@@ -302,6 +318,8 @@ export default {
       hit: (key, windowMs, limit, cost) => call('hit', key, windowMs, limit, ...(cost === undefined ? [] : [cost])),
       peek: key => call('peek', key),
       hitBucket: (key, capacity, refillPerMs, cost) => call('hitBucket', key, capacity, refillPerMs, cost),
+      hitSliding: (key, windowMs, limit, cost, window) => call('hitSliding', key, windowMs, limit, cost, ...(window === undefined ? [] : [window])),
+      banExpiresAt: key => call('banExpiresAt', key),
       hitWithBan: (key, w, l, t, d) => call('hitWithBan', key, w, l, t, d),
       isBanned: key => call('isBanned', key),
       ban: (key, d) => call('ban', key, d),
@@ -315,6 +333,8 @@ export default {
 
   describeStore(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore })
   describeCostAndPeek(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore, resetAtTolerance: 50 })
+  describeSliding(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore, tolerance: 150 })
+  describeBanExpiry(t, { name: 'UpstashStore in workerd', setup: startWorker, create: remoteStore, tolerance: 150 })
   describeTokenBucket(t, {
     name: 'UpstashStore in workerd',
     setup: startWorker,

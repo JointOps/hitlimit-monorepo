@@ -3,7 +3,8 @@ import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
-import { attachReceipt, checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import { attachReceipt, banEnd, checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import type { AbortHook } from './queue.js'
 
 // Fast result for optimized path - minimal object creation
 export interface FastResult {
@@ -91,15 +92,15 @@ export async function checkLimitFast<TRequest>(
   }
 
   // Fallback: separate calls for stores without hitWithBan
-  if (config.ban && config.store.isBanned) {
-    const banned = await config.store.isBanned(key)
-    if (banned) {
+  if (config.ban) {
+    const banEnds = await banEnd(config.store, key, config.ban.durationMs)
+    if (banEnds !== null) {
       return {
         allowed: false,
         limit,
         remaining: 0,
-        resetIn: Math.ceil(config.ban.durationMs / 1000),
-        resetAt: Date.now() + config.ban.durationMs
+        resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)),
+        resetAt: banEnds
       }
     }
   }
@@ -128,10 +129,28 @@ export async function checkLimitFast<TRequest>(
   }
 }
 
-// Full check with complete info object
-export async function checkLimit<TRequest>(
+/**
+ * Full check with complete info object. With `queue`, a request that would be blocked waits
+ * for its turn first; `abort` (see core/queue.ts) drops it when the client goes away.
+ */
+export function checkLimit<TRequest>(
   config: ResolvedConfig<TRequest>,
-  req: TRequest
+  req: TRequest,
+  abort?: AbortHook
+): Promise<HitLimitResult> {
+  const fallback = config.fallback
+  if (!fallback) return check(config, req, abort)
+  // fallback: mark decisions made while counting on the fallback store
+  return check(config, req, abort).then(result => {
+    if (fallback.usingFallback) result.info.fallback = true
+    return result
+  })
+}
+
+async function check<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  req: TRequest,
+  abort: AbortHook | undefined
 ): Promise<HitLimitResult> {
   const { key, groupId } = await resolveKey(config, req)
 
@@ -153,7 +172,7 @@ export async function checkLimit<TRequest>(
 
   // cost, limits, sliding window, token bucket
   if (!usesDefaultCounting(config)) {
-    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs)
+    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs, abort)
   }
 
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip
@@ -197,22 +216,21 @@ export async function checkLimit<TRequest>(
     return counted
   }
 
-  // Fallback: separate calls for stores without hitWithBan. isBanned() does not say
-  // when the ban ends, so the full ban duration is the best Retry-After available;
-  // built-in stores all implement hitWithBan and report the real remaining time.
-  if (config.ban && config.store.isBanned) {
-    const banned = await config.store.isBanned(key)
-    if (banned) {
-      const banResetIn = Math.ceil(config.ban.durationMs / 1000)
+  // Fallback: separate calls for stores without hitWithBan. A store with banExpiresAt()
+  // reports when the ban ends; with only isBanned() the full ban duration is the best
+  // Retry-After available (built-in stores implement both hitWithBan and banExpiresAt).
+  if (config.ban) {
+    const banEnds = await banEnd(config.store, key, config.ban.durationMs)
+    if (banEnds !== null) {
       const info: HitLimitInfo = {
         limit,
         remaining: 0,
-        resetIn: banResetIn,
-        resetAt: Date.now() + config.ban.durationMs,
+        resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)),
+        resetAt: banEnds,
         key,
         tier: tierName,
         banned: true,
-        banExpiresAt: Date.now() + config.ban.durationMs,
+        banExpiresAt: banEnds,
         group: groupId
       }
       return {

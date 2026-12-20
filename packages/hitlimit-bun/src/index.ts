@@ -9,8 +9,9 @@ import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { checkLimit }
@@ -239,6 +240,7 @@ function buildFetch(
   }
 
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   const fetch = async (req: Request, server: BunServer) => {
@@ -254,10 +256,11 @@ function buildFetch(
     // The handler runs outside the try so its own errors propagate and it is never re-run.
     let result: HitLimitResult
     try {
-      result = await checkLimit(config, req)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      result = await checkLimit(config, req, queued ? signalHook(req.signal) : undefined)
 
       if (!result.allowed) {
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return new Response(JSON.stringify(result.body), {
           status: 429,
           headers: { 'Content-Type': 'application/json', ...result.headers }
@@ -338,6 +341,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
   const store = options.store ?? memoryStore()
   const config = resolveConfig(options, store, options.key ?? defaultKey)
+  rejectQueue(config, 'createHitLimit().check()', 'Use hitlimit(options, handler), which waits before calling the handler.')
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 

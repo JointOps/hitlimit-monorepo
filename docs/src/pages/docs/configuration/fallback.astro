@@ -1,0 +1,100 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Fallback Store: Keep Rate Limiting When Redis Is Down | hitlimit"
+  description="One option keeps hitlimit limiting during a Redis or database outage: requests are counted in memory until the store is back, with a circuit breaker so a dead store does not slow every request."
+  keywords="redis down rate limit, rate limiter fallback, circuit breaker rate limit, redis outage, fail open rate limit, hitlimit fallback"
+>
+  <h1>Fallback Store</h1>
+  <p>When the store fails (Redis restarts, the network drops, a command times out), hitlimit asks <code>onStoreError</code>, which lets every request through by default. Set <code>fallback</code> and it keeps limiting instead: requests are counted on a second store, in memory by default, until the first one answers again.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
+  fallback: <span class="kw">true</span>   <span class="cm">// count in memory while Redis is unavailable</span>
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="values">Values</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Option</th><th>Value</th><th>Meaning</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>fallback</code></td><td><code>true</code> or <code>'memory'</code></td><td>An in-process memory store (default <code>maxKeys</code>), one per limiter.</td></tr>
+      <tr><td></td><td>a store</td><td>That store, for example <code>sqliteStore()</code> or a second Redis.</td></tr>
+      <tr><td></td><td>unset or <code>false</code></td><td>No fallback (default): store errors go to <code>onStoreError</code>.</td></tr>
+      <tr><td><code>fallbackRetry</code></td><td><code>'1s'</code> (default), a string or ms</td><td>How long the failing store is left alone before one request tries it again.</td></tr>
+    </tbody>
+  </table>
+
+  <p><code>fallback</code> has no effect without a <code>store</code> option: the default memory store does not fail.</p>
+
+  <h2 id="how">How it works</h2>
+
+  <ol>
+    <li>A store call that throws, rejects or times out (see the Redis store's <a href="/docs/stores/redis"><code>timeout</code></a>, default 2 seconds) is answered by the fallback store, so that request is counted there and gets a normal answer.</li>
+    <li>From then on the primary store is skipped for <code>fallbackRetry</code>, so a dead store does not make every request wait for its timeout.</li>
+    <li>After <code>fallbackRetry</code>, the next request tries the primary store again. Requests that arrive while that one is in flight keep using the fallback. If it works, counting moves back to the primary store; if not, the fallback is used for another <code>fallbackRetry</code>.</li>
+  </ol>
+
+  <p>This works the same for every algorithm, <code>cost</code>, <code>limits</code>, bans and every adapter: the fallback is a store that wraps the two, so nothing else changes. With a synchronous primary and fallback (memory, SQLite) the check stays synchronous, also when the primary throws.</p>
+
+  <h2 id="signals">What you see</h2>
+
+  <ul>
+    <li><code>logger.warn('hitlimit: store failed, counting on the fallback store', {"{"} error, retryInMs {"}"})</code> once when counting moves to the fallback, and <code>logger.info('hitlimit: store recovered, counting on it again', {"{"}{"}"})</code> once when it moves back. Not once per request.</li>
+    <li><code>onStoreError</code> (and its <code>'hitlimit: store error'</code> log) is only used when the fallback fails too.</li>
+    <li>Decisions made while the fallback is in use have <code>info.fallback: true</code>: in <code>checkLimit()</code> results and in a <a href="/docs/configuration/custom-response">response function</a>.</li>
+  </ul>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"}
+  store: <span class="fn">redisStore</span>({"{"} url {"}"}),
+  fallback: <span class="kw">true</span>,
+  fallbackRetry: <span class="str">'5s'</span>,
+  logger: console,
+  response: (info) =&gt; ({"{"} error: <span class="str">'Too many requests'</span>, degraded: info.fallback === <span class="kw">true</span> {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="limits">Limits during an outage</h2>
+
+  <ul>
+    <li><strong>Counts are per process.</strong> An in-memory fallback starts from zero and is not shared, so during an outage each process (or container, or serverless instance) allows up to <code>limit</code>. With four app servers, a client can get up to four times the limit until Redis is back.</li>
+    <li><strong>Counts do not move between stores.</strong> Requests counted on the fallback are not added to the primary store when it recovers, and the primary store's counts are not copied to the fallback when it fails.</li>
+    <li><strong>Bans recorded on the primary store are not known to the fallback</strong>, so a banned client is not banned during an outage (bans applied during the outage are kept on the fallback).</li>
+    <li>A store that hangs without ever failing cannot be detected: give network stores a timeout (the Redis family has one by default).</li>
+  </ul>
+
+  <h2 id="controls">get() and reset() during an outage</h2>
+
+  <p><a href="/docs/api/hitlimit"><code>limiter.get()</code></a> reads whichever store is in use, so during an outage it reports the fallback's count. <code>limiter.reset()</code> clears the key on the store in use and always on the fallback too, so counts from an earlier outage cannot come back in the next one.</p>
+
+  <h2 id="checks">Start-up checks</h2>
+
+  <ul>
+    <li>Any other value for <code>fallback</code>, <code>fallbackRetry</code> without <code>fallback</code>, a <code>fallbackRetry</code> that is not a window, and passing the same store as <code>store</code> and <code>fallback</code> each throw a <code>ConfigError</code>.</li>
+    <li>Both stores must support what the other options need (for example <code>peek</code> for <code>limits</code>, <code>hitBucket</code> for the token bucket): a custom fallback store that cannot throws a <code>ConfigError</code> naming the fallback store. The built-in stores support everything.</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .headers-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .headers-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .headers-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .headers-table tr:last-child td { border-bottom: none; }
+  .headers-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+</style>

@@ -413,6 +413,21 @@ hitlimit({
 })
 ```
 
+### Wait instead of 429 — request queueing
+
+```javascript
+// A request over the limit waits for room (up to 5s, 100 waiting per key) instead of a 429
+hitlimit({ limit: 10, window: '1s', algorithm: 'token-bucket', queue: true })
+hitlimit({ limit: 10, window: '1s', queue: { maxWait: '2s', maxQueue: 20 } })
+```
+
+### Keep limiting while Redis is down — fallback store
+
+```javascript
+// Counts in memory while the store fails, goes back to it once it answers
+hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }), fallback: true })
+```
+
 ### Store error handling — allow or deny on failure
 
 ```javascript
@@ -484,7 +499,10 @@ hitlimit({
 
   onStoreError: (err, req) => 'allow',
 
-  logger: consoleLogger()  // accepted, but no log events are emitted yet
+  queue: false,            // true or { maxWait: '5s', maxQueue: 100 }: wait instead of 429
+  fallback: false,         // true: count in memory while the store is down (fallbackRetry: '1s')
+
+  logger: consoleLogger()  // blocked requests, store errors, bans, fallback switches
 })
 ```
 

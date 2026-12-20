@@ -9,6 +9,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
@@ -216,6 +217,8 @@ async function hitlimitPlugin(
     })
   }
 
+  const queued = !!config.queue
+
   // Full path: async with checkLimit
   fastify.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
     if (config.skip) {
@@ -224,7 +227,8 @@ async function hitlimitPlugin(
     }
 
     try {
-      const result = await checkLimit(config, request)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      const result = await checkLimit(config, request, queued ? closeHook(reply.raw) : undefined)
 
       for (const [key, value] of Object.entries(result.headers)) {
         reply.header(key, value)
@@ -232,7 +236,7 @@ async function hitlimitPlugin(
 
       if (!result.allowed) {
         reply.status(429).send(result.body)
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return
       }
       if (receipts !== null) receipts.keep(request, result)

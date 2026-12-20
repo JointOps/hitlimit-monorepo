@@ -20,6 +20,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
@@ -92,6 +93,7 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
   }
   const logger = config.logger
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   if (fullPath || counter === null) { // (counter === null is implied; repeated so TypeScript narrows it)
@@ -104,7 +106,8 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
       }
 
       try {
-        const result = await checkLimit(config, request)
+        // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+        const result = await checkLimit(config, request, queued ? closeHook(nodeResponse(response) as Parameters<typeof closeHook>[0]) : undefined)
 
         for (const [key, value] of Object.entries(result.headers)) {
           response.setHeader(key, value)
@@ -112,7 +115,7 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
 
         if (!result.allowed) {
           response.status(429).json(result.body)
-          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+          if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
           return false
         }
 

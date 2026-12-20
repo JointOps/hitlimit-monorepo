@@ -10,6 +10,7 @@ import { limiterControls, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver } from './core/client-ip.js'
+import { closeHook, signalHook, wasDropped, type AbortHook } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -298,6 +299,11 @@ function handlerFor(
   }
 
   const refunds = !!config.refundWhen
+  const queued = !!config.queue
+  // queue: a client that disconnects leaves the queue (v2: the Request's signal; v1: the Node response)
+  const abortOf = (event: H3Event): AbortHook | undefined => isV2(event)
+    ? signalHook((event as unknown as V2Event).req.signal)
+    : closeHook((event as unknown as V1Event).node.res as unknown as Parameters<typeof closeHook>[0])
 
   // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return async (event: H3Event, next?: () => unknown): Promise<H3HitLimitResult> => {
@@ -308,7 +314,7 @@ function handlerFor(
 
     let receipt: Receipt | undefined
     try {
-      const result = await checkLimit(config, event)
+      const result = await checkLimit(config, event, queued ? abortOf(event) : undefined)
 
       const v2 = isV2(event)
       const target: HeaderTarget = v2 ? (event as unknown as V2Event).res.headers : (event as unknown as V1Event).node.res
@@ -319,7 +325,7 @@ function handlerFor(
 
       if (!result.allowed) {
         setStatus(event, 429)
-        logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return result.body
       }
       if (refunds) receipt = receiptOf(result)

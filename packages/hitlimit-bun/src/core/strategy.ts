@@ -6,12 +6,14 @@ import type {
   HitLimitStore,
   ResolvedConfig,
   ResolvedLimitRule,
+  SlidingResult,
   StoreResult
 } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
+import { markDropped, waitForSlot, waiting, type AbortHook } from './queue.js'
 
 // How a request is counted: fixed window with a cost, sliding window, token bucket.
 //
@@ -24,6 +26,14 @@ import { logBan } from './log.js'
 // The default configuration (fixed window, cost 1, no `limits`) does not use any of
 // this: the adapters call the store directly, exactly as before.
 
+/** What a counter's `hit` answers: a store result, plus the sliding window it counted in when the store said so. */
+export interface CountResult extends StoreResult {
+  /** Native sliding window: the index of the window the request was counted in (pass it to `refund`) */
+  window?: number
+  /** Blocked: when the request would fit, to the ms (`resetAt` is that rounded up to whole seconds, for the headers). Used by the queue. */
+  retryAt?: number
+}
+
 /** What the adapters' simple path calls instead of `store.hit` when a feature needs it. */
 export interface Counter {
   /** True when every call returns a plain value (the store is synchronous). */
@@ -32,11 +42,14 @@ export interface Counter {
    * Count `cost` (default: the static `cost` option) and say whether it fits. Blocked requests
    * count nothing. `now` (default `Date.now()`) picks the sliding window's slot.
    */
-  hit(key: string, windowMs: number, limit: number, cost?: number, now?: number): StoreResult | Promise<StoreResult>
+  hit(key: string, windowMs: number, limit: number, cost?: number, now?: number): CountResult | Promise<CountResult>
   /** What `hit` would answer, without counting. */
   peek(key: string, windowMs: number, limit: number, cost: number): StoreResult | Promise<StoreResult>
-  /** Give back `cost` counted by an earlier `hit` (made at time `at`, default now). */
-  refund(key: string, windowMs: number, limit: number, cost: number, at?: number): unknown
+  /**
+   * Give back `cost` counted by an earlier `hit` (made at time `at`, default now; `window`:
+   * the window that `hit` reported, which takes precedence over `at`).
+   */
+  refund(key: string, windowMs: number, limit: number, cost: number, at?: number, window?: number): unknown
   /** Every store key `key` uses for this window. */
   keys(key: string, windowMs: number): string[]
 }
@@ -53,6 +66,12 @@ function then<T, R>(value: MaybePromise<T>, fn: (value: T) => R): MaybePromise<A
 // Whole seconds from now (at least one): a blocked request's resetAt, so Retry-After
 // and the reset headers agree and never say 0.
 const blockedUntil = (now: number, waitMs: number) => now + Math.max(1, Math.ceil(waitMs / 1000)) * 1000
+
+// A blocked answer: resetAt in whole seconds for the headers, retryAt exact (used by the queue)
+function blockedResult(count: number, now: number, waitMs: number): CountResult {
+  const result: CountResult = { count, resetAt: blockedUntil(now, waitMs), retryAt: now + waitMs }
+  return result
+}
 
 // A refund that fails must not turn a blocked request into an allowed one (which the
 // store-error path would do by default); it is logged and the request stays blocked.
@@ -122,12 +141,66 @@ function slidingWait(prev: number, base: number, cost: number, limit: number, el
 }
 
 /**
- * Sliding window: the weighted two-window counter, on `hit` + `peek` of any store.
- * Window `w = floor(now / W)` is counted under `${key}:${w}` (kept for 2W so the next
- * window can read it). The estimate is the previous window's count, weighted by how
- * much of it still overlaps the last W, plus the current count, rounded down.
+ * Sliding window: the weighted two-window counter. The estimate is the previous window's
+ * count, weighted by how much of it still overlaps the last W, plus the current count,
+ * rounded down. Uses the store's own `hitSliding` when it has one (one call per request),
+ * otherwise builds it from `hit` + `peek`. Chosen once, when the counter is built.
  */
 export function slidingCounter(store: HitLimitStore, defaultCost: number, logger?: HitLimitLogger): Counter {
+  return typeof store.hitSliding === 'function'
+    ? nativeSlidingCounter(store, defaultCost, logger)
+    : genericSlidingCounter(store, defaultCost, logger)
+}
+
+/**
+ * The sliding window on the store's `hitSliding`: one atomic call decides and counts, and
+ * the answer is turned into the same numbers the generic version gives.
+ */
+function nativeSlidingCounter(store: HitLimitStore, defaultCost: number, logger?: HitLimitLogger): Counter {
+  // `current` includes this request's cost; `allowed` is the store's decision (or a peek's)
+  const answer = (
+    allowed: boolean, current: number, r: SlidingResult, cost: number, limit: number, windowMs: number
+  ): CountResult => {
+    const now = Date.now()
+    const elapsed = r.elapsedMs
+    const estimate = Math.floor(r.previous * (1 - elapsed / windowMs) + current)
+    if (allowed) {
+      // now - elapsed: where the window started, on this process's clock
+      return { count: estimate < limit ? estimate : limit, resetAt: now - elapsed + windowMs, window: r.window }
+    }
+    const wait = slidingWait(r.previous, current - cost, cost, limit, elapsed, windowMs)
+    return blockedResult(estimate > limit ? estimate : limit + 1, now, wait)
+  }
+
+  return {
+    isSync: store.isSync,
+    hit(key, windowMs, limit, cost = defaultCost) {
+      return then(store.hitSliding!(key, windowMs, limit, cost), (r) =>
+        // A denied request was not counted: its cost is added back for the estimate
+        answer(r.allowed || cost === 0, r.allowed ? r.current : r.current + cost, r, cost, limit, windowMs))
+    },
+    peek(key, windowMs, limit, cost) {
+      return then(store.hitSliding!(key, windowMs, limit, 0), (r) => {
+        const current = r.current + cost
+        const fits = cost === 0 || Math.floor(r.previous * (1 - r.elapsedMs / windowMs) + current) <= limit
+        return answer(fits, current, r, cost, limit, windowMs)
+      })
+    },
+    refund(key, windowMs, limit, cost, at, window) {
+      // The window the request was counted in, even if time has moved on since
+      const target = window ?? Math.floor((at ?? Date.now()) / windowMs)
+      return refundSafely(logger, key, () => store.hitSliding!(key, windowMs, limit, -cost, target))
+    },
+    // The store keeps sliding state under the key itself; reset(key) clears it
+    keys: (key) => [key]
+  }
+}
+
+/**
+ * The sliding window on `hit` + `peek` of any store. Window `w = floor(now / W)` is counted
+ * under `${key}:${w}` (kept for 2W so the next window can read it).
+ */
+function genericSlidingCounter(store: HitLimitStore, defaultCost: number, logger?: HitLimitLogger): Counter {
   const decide = (
     current: number, prev: number, cost: number, limit: number,
     now: number, windowStart: number, windowMs: number
@@ -138,7 +211,7 @@ export function slidingCounter(store: HitLimitStore, defaultCost: number, logger
       return { count: estimate < limit ? estimate : limit, resetAt: windowStart + windowMs }
     }
     const wait = slidingWait(prev, current - cost, cost, limit, elapsed, windowMs)
-    return { count: estimate, resetAt: blockedUntil(now, wait) }
+    return blockedResult(estimate, now, wait)
   }
 
   return {
@@ -174,9 +247,9 @@ export function slidingCounter(store: HitLimitStore, defaultCost: number, logger
       }
       return finish(current as StoreResult | null, previous as StoreResult | null)
     },
-    refund(key, windowMs, limit, cost, at) {
+    refund(key, windowMs, limit, cost, at, window) {
       // The slot the request was counted in, even if the window has moved on since
-      const currentKey = key + ':' + Math.floor((at ?? Date.now()) / windowMs)
+      const currentKey = key + ':' + (window ?? Math.floor((at ?? Date.now()) / windowMs))
       return refundSafely(logger, currentKey, () => store.hit(currentKey, windowMs * 2, limit, -cost))
     },
     keys(key, windowMs) {
@@ -194,7 +267,7 @@ export function slidingCounter(store: HitLimitStore, defaultCost: number, logger
 export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?: HitLimitLogger): Counter {
   const toResult = (bucket: BucketResult, limit: number, refillPerMs: number): StoreResult => {
     const now = Date.now()
-    if (!bucket.allowed) return { count: limit + 1, resetAt: blockedUntil(now, bucket.retryAfterMs) }
+    if (!bucket.allowed) return blockedResult(limit + 1, now, bucket.retryAfterMs)
     const tokens = bucket.tokens
     // resetAt: when the bucket is full again
     return { count: limit - Math.floor(tokens), resetAt: now + Math.max(0, Math.ceil((limit - tokens) / refillPerMs)) }
@@ -221,13 +294,27 @@ export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?
   }
 }
 
+/**
+ * When the ban on `key` ends (ms epoch), or `null` when it is not banned. The store's
+ * `banExpiresAt()` gives the exact time in the one call `isBanned()` would cost; a store
+ * without it falls back to `isBanned()`, and then the full ban duration from now is the
+ * latest the ban can end, so that is what is reported.
+ */
+export function banEnd(store: HitLimitStore, key: string, durationMs: number): MaybePromise<number | null> {
+  if (typeof store.banExpiresAt === 'function') return store.banExpiresAt(key)
+  if (typeof store.isBanned !== 'function') return null
+  return then(store.isBanned(key), (banned) => banned ? Date.now() + durationMs : null)
+}
+
 const counters = new WeakMap<ResolvedConfig<any>, Counter>()
 
 /** True when the config uses none of cost, limits or a non-default algorithm. */
 function isDefault(config: ResolvedConfig<any>): boolean {
   return (config.cost === undefined || config.cost === 1) &&
     (config.algorithm === undefined || config.algorithm === 'fixed-window') &&
-    !config.limits
+    !config.limits &&
+    // queue: blocked re-checks must count nothing, which the counters guarantee
+    !config.queue
 }
 
 /** The counter for a config's algorithm and cost; built once per config. */
@@ -255,6 +342,8 @@ export function counterFor(config: ResolvedConfig<any>): Counter {
 export function simpleCounter(config: ResolvedConfig<any>): Pick<Counter, 'hit' | 'isSync'> | null {
   // skipSuccessfulRequests / skipFailedRequests: the full path keeps a receipt for the refund
   if (config.refundWhen) return null
+  // queue: a blocked request waits, which only the full path does
+  if (config.queue) return null
   if (isDefault(config)) return config.store
   if (config.limits || typeof config.cost === 'function') return null
   return counterFor(config)
@@ -305,11 +394,15 @@ export function normalizeCost(value: unknown): number {
 interface Decision {
   count: number
   resetAt: number
+  /** Blocked: when the request would fit, to the ms, when the counter knows (see CountResult) */
+  retryAt?: number
   limit: number
   windowMs: number
   policy: string | undefined
   /** With limits, allowed: what each rule's hit answered (a fixed window's resetAt bounds its refund) */
-  counted?: StoreResult[]
+  counted?: CountResult[]
+  /** Native sliding window, without limits: the window the request was counted in */
+  window?: number
 }
 
 /**
@@ -326,6 +419,11 @@ export interface Receipt {
   at: number
   /** Fixed window: when each counted window ends (one per rule with limits). A later refund is dropped. */
   resetAt: number[]
+  /**
+   * Native sliding window: the window each rule's request was counted in, as the store
+   * reported it (it may use its own clock), so the refund reaches it after a rollover too.
+   */
+  windows?: (number | undefined)[]
 }
 
 const receipts = new WeakMap<HitLimitResult, Receipt>()
@@ -357,7 +455,8 @@ async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRul
       }
     }
     const rule = rules[pick]
-    return { count: results[pick].count, resetAt: results[pick].resetAt, limit: rule.limit, windowMs: rule.windowMs, policy: rule.name }
+    const r = results[pick] as CountResult
+    return { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit: rule.limit, windowMs: rule.windowMs, policy: rule.name }
   }
 
   const peeked = await Promise.all(rules.map(rule => counter.peek(ruleKey(key, rule), rule.windowMs, rule.limit, cost)))
@@ -366,17 +465,17 @@ async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRul
 
   const counted = await Promise.all(rules.map(rule => {
     // Copy: sync stores may reuse one result object across calls
-    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)).then(r => ({ count: r.count, resetAt: r.resetAt }))
+    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)).then((r): CountResult => ({ count: r.count, resetAt: r.resetAt, window: r.window, retryAt: r.retryAt }))
   }))
   const over = counted.map((result, i) => result.count > rules[i].limit)
   if (!over.some(Boolean)) return { ...decision(counted, false), counted }
-  await Promise.all(rules.map((rule, i) => over[i] ? undefined : counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)))
+  await Promise.all(rules.map((rule, i) => over[i] ? undefined : counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at, counted[i].window)))
   return decision(counted, true)
 }
 
 /**
  * The full check for a config that uses `cost`, `limits` or another algorithm, after the
- * key, tier, limit and window are known. Bans use the store's `isBanned`,
+ * key, tier, limit and window are known. Bans use the store's `banExpiresAt` (or `isBanned`),
  * `recordViolation` and `ban` (checked at start-up), not `hitWithBan`, whose counting is
  * the fixed window's.
  */
@@ -387,20 +486,21 @@ export async function checkWithStrategy<TRequest>(
   groupId: string | undefined,
   tierName: string | undefined,
   limit: number,
-  windowMs: number
+  windowMs: number,
+  abort?: AbortHook
 ): Promise<HitLimitResult> {
   const cost = typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : (config.cost ?? 1)
   // info.cost is reported when the cost option is used
   const reportedCost = config.cost === undefined || config.cost === 1 ? undefined : cost
   const store = config.store
 
-  if (config.ban && store.isBanned && await store.isBanned(key)) {
-    // isBanned() does not say when the ban ends: the full duration is the best estimate
+  const banEnds = config.ban ? await banEnd(store, key, config.ban.durationMs) : null
+  if (banEnds !== null) {
     // With limits, the numbers describe the first rule
     const rule = config.limits ? config.limits[0] : undefined
-    const resetAt = Date.now() + config.ban.durationMs
+    const resetAt = banEnds
     const info: HitLimitInfo = {
-      limit: rule ? rule.limit : limit, remaining: 0, resetIn: Math.ceil(config.ban.durationMs / 1000), resetAt,
+      limit: rule ? rule.limit : limit, remaining: 0, resetIn: Math.max(0, Math.ceil((resetAt - Date.now()) / 1000)), resetAt,
       key, tier: tierName, banned: true, banExpiresAt: resetAt, group: groupId
     }
     if (reportedCost !== undefined) info.cost = reportedCost
@@ -410,13 +510,35 @@ export async function checkWithStrategy<TRequest>(
   }
 
   const counter = counterFor(config)
-  const at = Date.now()
-  let d: Decision
-  if (config.limits) {
-    d = await checkRules(counter, key, config.limits, cost, at)
-  } else {
+  const count = async (at: number): Promise<Decision> => {
+    if (config.limits) return checkRules(counter, key, config.limits, cost, at)
     const r = await counter.hit(key, windowMs, limit, cost, at)
-    d = { count: r.count, resetAt: r.resetAt, limit, windowMs, policy: tierName }
+    return { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName, window: r.window }
+  }
+  let at = Date.now()
+  let d: Decision
+  let dropped = false
+  if (config.queue && cost > 0) {
+    // queue: a request that would be blocked waits for a slot (core/queue.ts). When others
+    // already wait for this key it joins them without checking, so it cannot overtake them.
+    const first = waiting(config, key) > 0 ? null : await count(at)
+    if (first !== null && first.count <= first.limit) {
+      d = first
+    } else {
+      const outcome = await waitForSlot(config, key, first, () => {
+        const t = Date.now()
+        return count(t).then(next => { at = t; return next })
+      }, abort)
+      d = outcome.decision
+      dropped = outcome.dropped
+      if (d.count > d.limit && (outcome.waited || first === null)) {
+        // Rejected on an older decision: say when to come back from now
+        const now = Date.now()
+        d = { ...d, resetAt: Math.max(d.resetAt, blockedUntil(now, (d.retryAt ?? d.resetAt) - now)) }
+      }
+    }
+  } else {
+    d = await count(at)
   }
 
   const now = Date.now()
@@ -431,7 +553,8 @@ export async function checkWithStrategy<TRequest>(
   if (reportedCost !== undefined) info.cost = reportedCost
   if (config.limits) info.policy = d.policy
 
-  if (!allowed && config.ban && store.recordViolation) {
+  // A client that left the queue is not a violation
+  if (!allowed && !dropped && config.ban && store.recordViolation) {
     const violations = await store.recordViolation(key, config.ban.durationMs)
     info.violations = violations
     if (violations >= config.ban.threshold && store.ban) {
@@ -453,9 +576,11 @@ export async function checkWithStrategy<TRequest>(
   if (allowed && cost > 0 && config.refundWhen) {
     attachReceipt(result, {
       key, windowMs, limit, cost, at,
-      resetAt: d.counted ? d.counted.map(r => r.resetAt) : [d.resetAt]
+      resetAt: d.counted ? d.counted.map(r => r.resetAt) : [d.resetAt],
+      windows: d.counted ? d.counted.map(r => r.window) : [d.window]
     })
   }
+  if (dropped) markDropped(result)
   return result
 }
 

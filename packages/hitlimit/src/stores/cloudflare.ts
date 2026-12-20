@@ -1,4 +1,4 @@
-import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 
 // Cloudflare Durable Objects: one object per rate limit key (idFromName), so every
@@ -35,7 +35,7 @@ export interface HitLimitDurableObjectNamespace {
   get(id: any): { fetch(input: string, init?: { method?: string; body?: string; headers?: Record<string, string> }): Promise<StubResponse> }
 }
 
-/** What one object keeps: the window, the ban, the violation count and the token bucket. 0 means none. */
+/** What one object keeps: the window, the ban, the violation count, the token bucket and the sliding window. 0 means none. */
 interface Counter {
   /** count */ c: number
   /** window reset time (ms epoch) */ r: number
@@ -45,16 +45,22 @@ interface Counter {
   /** bucket tokens at `bu`, unrounded */ bt: number
   /** bucket last update (ms epoch) */ bu: number
   /** when the bucket is full again (ms epoch); a missing bucket is a full one */ bf: number
+  /** sliding window: index of the current window */ sw: number
+  /** sliding window: window length (ms), 0 when there is no sliding state */ sm: number
+  /** sliding window: current window's count */ sc: number
+  /** sliding window: previous window's count */ sp: number
 }
 
-const empty = (): Counter => ({ c: 0, r: 0, b: 0, v: 0, vr: 0, bt: 0, bu: 0, bf: 0 })
+const empty = (): Counter => ({ c: 0, r: 0, b: 0, v: 0, vr: 0, bt: 0, bu: 0, bf: 0, sw: 0, sm: 0, sc: 0, sp: 0 })
 
 type Message =
   | { op: 'hit'; w: number; cost: number }
   | { op: 'peek' }
   | { op: 'bucket'; cap: number; rate: number; cost: number }
   | { op: 'hitWithBan'; w: number; l: number; t: number; d: number }
+  | { op: 'sliding'; w: number; l: number; cost: number; win?: number }
   | { op: 'isBanned' }
+  | { op: 'banExpiresAt' }
   | { op: 'ban'; d: number }
   | { op: 'violation'; w: number }
   | { op: 'reset' }
@@ -121,6 +127,7 @@ export class HitLimitDurableObject {
     if (s.b <= now) s.b = 0
     if (s.vr <= now) { s.v = 0; s.vr = 0 }
     if (s.bf <= now) { s.bt = 0; s.bu = 0; s.bf = 0 }
+    if (s.sm !== 0 && (s.sw + 2) * s.sm <= now) { s.sw = 0; s.sm = 0; s.sc = 0; s.sp = 0 }
 
     switch (m.op) {
       case 'hit': {
@@ -177,8 +184,34 @@ export class HitLimitDurableObject {
         }
         return { count: s.c, resetAt: s.r, banned, violations, banExpiresAt: banned ? s.b : 0 }
       }
+      case 'sliding': {
+        // The memory store's sliding window, with the state kept in this object.
+        const w = Math.floor(now / m.w)
+        const elapsedMs = now - w * m.w
+        const known = s.sm === m.w
+        let current = known && s.sw === w ? s.sc : 0
+        let previous = known && s.sw === w ? s.sp : known && s.sw === w - 1 ? s.sc : 0
+        if (m.cost < 0) {
+          if (known) {
+            const target = m.win ?? w
+            if (target === s.sw) s.sc = Math.max(0, s.sc + m.cost)
+            else if (target === s.sw - 1) s.sp = Math.max(0, s.sp + m.cost)
+            current = s.sw === w ? s.sc : 0
+            previous = s.sw === w ? s.sp : s.sw === w - 1 ? s.sc : 0
+          }
+          return { allowed: true, current, previous, window: w, elapsedMs } satisfies SlidingResult
+        }
+        const allowed = Math.floor(previous * (1 - elapsedMs / m.w) + (current + m.cost)) <= m.l
+        if (allowed && m.cost > 0) {
+          current += m.cost
+          s.sw = w; s.sm = m.w; s.sc = current; s.sp = previous
+        }
+        return { allowed, current, previous, window: w, elapsedMs } satisfies SlidingResult
+      }
       case 'isBanned':
         return s.b !== 0
+      case 'banExpiresAt':
+        return s.b !== 0 ? s.b : null
       case 'ban':
         s.b = now + m.d
         return null
@@ -196,7 +229,7 @@ export class HitLimitDurableObject {
   /** Saves the state, or deletes it when nothing in it is live; keeps one cleanup alarm. */
   private persist(now: number): Promise<unknown> {
     const s = this.counter
-    const expires = Math.max(s.r, s.b, s.vr, s.bf)
+    const expires = Math.max(s.r, s.b, s.vr, s.bf, (s.sw + 2) * s.sm)
     const storage = this.state.storage
     // All calls are issued before any is awaited, so they are applied in this order.
     if (expires <= now) {
@@ -274,8 +307,17 @@ export class DurableObjectStore implements HitLimitStore {
     return this.call<HitWithBanResult>(key, { op: 'hitWithBan', w: windowMs, l: limit, t: banThreshold, d: banDurationMs })
   }
 
+  hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    // `win` is left out of the JSON when undefined
+    return this.call<SlidingResult>(key, { op: 'sliding', w: windowMs, l: limit, cost, win: window })
+  }
+
   isBanned(key: string): Promise<boolean> {
     return this.call<boolean>(key, { op: 'isBanned' })
+  }
+
+  banExpiresAt(key: string): Promise<number | null> {
+    return this.call<number | null>(key, { op: 'banExpiresAt' })
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
