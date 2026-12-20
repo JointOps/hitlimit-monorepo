@@ -228,6 +228,26 @@ _Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
 
 ## How to Run
 
+### The Quick Way: the CLI
+
+```bash
+cd benchmarks
+pnpm cli                 # interactive menu
+pnpm cli doctor          # checks Node, Bun, Docker, the build and which stores are reachable
+pnpm cli passes 3        # measures every file 3 times; resumable, shows progress and time left
+pnpm cli results         # hitlimit next to each competitor, from the results on disk
+```
+
+`passes` and `results` take filters, so you can re-measure only what changed:
+
+```bash
+pnpm cli passes 3 --store redis,valkey --lib hitlimit --fresh   # re-measure hitlimit on Redis and Valkey
+pnpm cli passes 1 --framework hono --runtime node --dry-run     # list what would run
+pnpm cli results --store redis
+```
+
+`--fresh` deletes the selected results first (it asks, unless `--yes`). `passes` uses the stores that are already running and never stops them; a store that is down is skipped and tried again next time. `pnpm cli help` lists everything. The sections below describe what the CLI runs underneath.
+
 ### Prerequisites
 
 - Node.js v20+ (for Node.js benchmarks)

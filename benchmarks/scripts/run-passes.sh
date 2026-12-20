@@ -17,6 +17,8 @@
 # Usage: scripts/run-passes.sh <passes> [logfile]
 #   BENCH_VERSION=2.0.0   file the run under results/v2.0.0/ (default: the VERSION file)
 #   BENCH_STORES="memory redis"   only these stores (default: all, in the order below)
+#   BENCH_ONLY='regex'            only files whose path matches (extended regex), e.g.
+#                                 BENCH_ONLY='/hitlimit/' or BENCH_ONLY='^node/(hono|fastify)/'
 #   BENCH_ALLOW_STALE_DIST=1      run even if packages/*/src is newer than the build
 #   BENCH_DRY_RUN=1               only list the files each pass still has to run
 set -u
@@ -51,7 +53,9 @@ log() { echo "$*" | tee -a "$LOG"; }
 files_for() {
   local store=$1 f
   for f in node/*/*/"$store".ts bun/*/*/"$store".ts node/*/*/*/"$store".ts bun/*/*/*/"$store".ts; do
-    [ -f "$f" ] && echo "$f"
+    [ -f "$f" ] || continue
+    if [ -n "${BENCH_ONLY:-}" ] && ! [[ $f =~ $BENCH_ONLY ]]; then continue; fi
+    echo "$f"
   done
 }
 
@@ -112,7 +116,7 @@ clean() {
 }
 
 
-log "### run-passes v$V passes=$PASSES stores=[$STORES] start $(date '+%F %T')"
+log "### run-passes v$V passes=$PASSES stores=[$STORES]${BENCH_ONLY:+ only=[$BENCH_ONLY]} start $(date '+%F %T')"
 for pass in $(seq 1 "$PASSES"); do
   mkdir -p "$OUT/runs/$pass"
   for store in $STORES; do

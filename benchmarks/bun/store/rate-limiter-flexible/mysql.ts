@@ -25,7 +25,11 @@ try {
 
 const limiter = await new Promise<RateLimiterMySQL>((resolve, reject) => {
   const rl = new RateLimiterMySQL({
-    storeClient: pool,
+    // rate-limiter-flexible drives the callback API: hand it the pool under mysql2/promise,
+    // and the benchmark database (by default it creates one of its own, 'rtlmtrflx')
+    storeClient: pool.pool,
+    storeType: 'pool',
+    dbName: 'hitlimit_test',
     points: 1_000_000,
     duration: 60,
     tableName: 'bench_bun_store_rlf',
