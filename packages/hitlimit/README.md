@@ -59,12 +59,12 @@ Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 a
 | You write | hitlimit handles |
 |-----------|------------------|
 | `hitlimit()` | 100 requests per minute per client, counted in memory, with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every 429, all on by default |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
 | `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with `X-RateLimit-Ban` headers and the real time left in `Retry-After` |
-| a wrong value | A `ConfigError` at start-up that says what to write (`cost: 5 is more than limit: 2, so every request would be blocked. Lower the cost or raise the limit.`), not a silent misconfiguration at 3 a.m. |
+| a wrong option value | A `ConfigError` at start-up that says what to write (`cost: 5 is more than limit: 2, so every request would be blocked. Lower the cost or raise the limit.`), not a silent misconfiguration at 3 a.m. |
 
 A realistic setup still fits in one object:
 
@@ -172,7 +172,7 @@ Swap one option; the rest of your config stays the same. Drivers are optional pe
 | Store | Import | Driver | Good for |
 |-------|--------|--------|----------|
 | Memory (default) | built in | none | one process; capped at 100,000 keys by default (`maxKeys`) |
-| SQLite | `/stores/sqlite` | `better-sqlite3` | one server, survives restarts |
+| SQLite | `/stores/sqlite` | `better-sqlite3` | one server; survives restarts when you pass `path` (in-memory without it) |
 | Redis (+ Cluster) | `/stores/redis` | `ioredis` | many instances; `cluster: { nodes }` for Redis Cluster |
 | Valkey | `/stores/valkey` | `ioredis` | Redis-compatible, BSD licensed |
 | DragonflyDB | `/stores/dragonfly` | `ioredis` | Redis-compatible, multi-threaded |

@@ -167,14 +167,14 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | You write | hitlimit handles |
 |-----------|------------------|
 | `hitlimit()` | 100 requests per minute per client, counted in memory (capped at 100,000 keys so a key flood cannot eat your RAM), with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every 429, all on by default |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The real client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, ignoring what a client forged further left. Presets for `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | `store: redisStore({ url })` | One atomic Lua script per check; commands time out after 2 s instead of hanging when Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory and switch back once it answers |
 | `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with ban headers and the real time left in `Retry-After` |
 | `tiers` + `tier: (req) => req.user.plan` | Free, Pro and Enterprise limits in one config |
 | `skipSuccessfulRequests: true` | Login protection: only failed attempts count; successful ones are refunded once the response is sent |
-| a wrong value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration in production |
+| a wrong option value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration in production |
 | `algorithm: 'sliding-window'` | No double bursts at window edges; or `'token-bucket'` with `burst`. On every built-in store ([docs](https://hitlimit.jointops.dev/docs/configuration/algorithm)) |
 | `cost: (req) => 50` | Expensive routes use more of the limit ([docs](https://hitlimit.jointops.dev/docs/configuration/cost)) |
 | `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]` | Several limits at once; all must pass ([docs](https://hitlimit.jointops.dev/docs/configuration/limits)) |

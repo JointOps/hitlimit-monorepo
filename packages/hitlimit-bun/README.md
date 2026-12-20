@@ -63,13 +63,13 @@ Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 a
 | You write | hitlimit handles |
 |-----------|------------------|
 | `hitlimit({}, handler)` | 100 requests per minute per client IP (from `server.requestIP()`), counted in memory, with a JSON 429 body |
-| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every 429, all on by default |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset` (IETF), `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
-| `store: sqliteStore()` | Persistence through Bun's built-in `bun:sqlite`: no native addon to compile, no driver to install |
+| `store: sqliteStore({ path: './ratelimit.db' })` | Persistence through Bun's built-in `bun:sqlite`: no native addon to compile, no driver to install |
 | `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
 | `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with `X-RateLimit-Ban` headers and the real time left in `Retry-After` |
-| a wrong value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration at 3 a.m. |
+| a wrong option value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration at 3 a.m. |
 
 A realistic setup still fits in one object:
 
@@ -121,7 +121,7 @@ app.use(hitlimit({ limit: 100, window: '1m' }))
 Bun.serve({ port: 3000, fetch: app.fetch })
 ```
 
-Need to check the limit yourself? `createHitLimit` returns the 429 `Response` or `null`:
+Need to check the limit yourself? `createHitLimit(...).check(req, server)` returns the 429 `Response` or `null`:
 
 ```typescript
 import { createHitLimit } from '@joint-ops/hitlimit-bun'
@@ -146,7 +146,7 @@ Swap one option; the rest of your config stays the same.
 | Store | Import | Driver | Good for |
 |-------|--------|--------|----------|
 | Memory (default) | built in | none | one process; capped at 100,000 keys by default (`maxKeys`) |
-| SQLite | `/stores/sqlite` | none (`bun:sqlite`) | one server, survives restarts |
+| SQLite | `/stores/sqlite` | none (`bun:sqlite`) | one server; survives restarts when you pass `path` (in-memory without it) |
 | Redis (+ Cluster) | `/stores/redis` | `ioredis` | many instances; `cluster: { nodes }` for Redis Cluster |
 | Valkey | `/stores/valkey` | `ioredis` | Redis-compatible, BSD licensed |
 | DragonflyDB | `/stores/dragonfly` | `ioredis` | Redis-compatible, multi-threaded |
@@ -271,7 +271,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 ## For AI agents
 
 - **Install:** `bun add @joint-ops/hitlimit-bun`. The adapters for Bun.serve, Elysia and Hono and every store are in this package; a network store needs only its driver.
-- **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. Imports per framework are in the [Frameworks](#frameworks) table.
+- **Default:** with no options (`hitlimit({}, handler)` for Bun.serve, `hitlimit()` on Elysia and Hono) the limit is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. Imports per framework are under [Frameworks](#frameworks).
 - **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
 - **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.
 

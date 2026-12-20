@@ -18,7 +18,7 @@ import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 
 ## Writing a custom store
 
-Only `hit` and `reset` are required. Each optional method unlocks more of hitlimit, and every built-in store has all of them. Use `cost`, `limits`, the sliding window or the token bucket with a store that lacks what they need, and hitlimit throws a `ConfigError` at start-up naming the method to add.
+Only `hit` and `reset` are required. Each optional method unlocks more of hitlimit, and every built-in store supports every feature (MySQL runs the sliding window through `hit` + `peek`, not `hitSliding`). Use `cost`, `limits`, the sliding window or the token bucket with a store that lacks what they need, and hitlimit throws a `ConfigError` at start-up naming the method to add.
 
 ```typescript
 import type { HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
@@ -46,10 +46,10 @@ app.use(hitlimit({ store }))
 |----------------|---------|
 | `hit(key, windowMs, limit, cost?)` + `reset(key)` | the default fixed window (required) |
 | `supportsCost: true` (and `hit` honouring `cost`, including 0 and refunds below 0) | `cost`, `skipSuccessfulRequests` / `skipFailedRequests`, `queue` |
-| `peek(key)` | `limits`, `limiter.get()`, the sliding window (with `supportsCost`) |
+| `peek(key)` | `limiter.get()`; with `supportsCost`: `limits` and the sliding window |
 | `hitSliding(...)` | a one-call sliding window (then `peek` is not needed for it) |
 | `hitBucket(...)` | `algorithm: 'token-bucket'` |
-| `isBanned` + `recordViolation` + `ban`, or `hitWithBan` | `ban`; `banExpiresAt(key)` adds the exact time left to `Retry-After` |
+| `isBanned` + `recordViolation` + `ban` | `ban`; `banExpiresAt(key)` adds the exact time left to `Retry-After`, and `hitWithBan` is an optional one-round-trip shortcut for the default fixed window |
 | `isSync: true` | lets adapters skip promises when `hit` always returns a plain value |
 | `shutdown()` | an optional hook to close connections and timers |
 
