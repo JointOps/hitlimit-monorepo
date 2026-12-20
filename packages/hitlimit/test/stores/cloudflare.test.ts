@@ -27,6 +27,26 @@ let namespace: HitLimitDurableObjectNamespace | undefined
 let otherNamespace: HitLimitDurableObjectNamespace | undefined
 let probeNamespace: HitLimitDurableObjectNamespace | undefined
 
+// Miniflare's local HTTP bridge sometimes drops a socket when many requests start at once
+// ("fetch failed", cause EPIPE or ECONNRESET, before the request body is written). That is
+// the emulator's transport, not the store, so those sends are retried.
+function retryingTransport(ns: HitLimitDurableObjectNamespace): HitLimitDurableObjectNamespace {
+  const dropped = (e: any) => e instanceof TypeError && /EPIPE|ECONNRESET/.test(String(e?.cause?.code ?? e?.cause?.message ?? ''))
+  return {
+    idFromName: (name: string) => ns.idFromName(name),
+    get: (id: any) => {
+      const stub = ns.get(id)
+      return {
+        fetch: async (...args: any[]) => {
+          for (let attempt = 0; ; attempt++) {
+            try { return await (stub.fetch as any)(...args) } catch (e) { if (attempt >= 3 || !dropped(e)) throw e }
+          }
+        }
+      }
+    }
+  } as unknown as HitLimitDurableObjectNamespace
+}
+
 async function startMiniflare(): Promise<void> {
   if (mf) return
   const source = fileURLToPath(new URL('../../src/stores/cloudflare.ts', import.meta.url))
@@ -65,9 +85,9 @@ async function startMiniflare(): Promise<void> {
     compatibilityDate: '2024-09-23',
     durableObjects: { HITLIMIT: 'HitLimitDurableObject', OTHER: 'Other', PROBE: 'Probe' }
   })
-  namespace = await mf.getDurableObjectNamespace('HITLIMIT') as unknown as HitLimitDurableObjectNamespace
+  namespace = retryingTransport(await mf.getDurableObjectNamespace('HITLIMIT') as unknown as HitLimitDurableObjectNamespace)
   otherNamespace = await mf.getDurableObjectNamespace('OTHER') as unknown as HitLimitDurableObjectNamespace
-  probeNamespace = await mf.getDurableObjectNamespace('PROBE') as unknown as HitLimitDurableObjectNamespace
+  probeNamespace = retryingTransport(await mf.getDurableObjectNamespace('PROBE') as unknown as HitLimitDurableObjectNamespace)
 }
 
 afterAll(async () => {
