@@ -425,14 +425,16 @@ function formatRuntimeVersion(runtime: Runtime, v: string | null): string {
 // ---------------------------------------------------------------------------
 
 function parseSemver(v: string): [number, number, number] {
-  const parts = v.replace(/^v/, '').split('.').map(Number)
+  const parts = v.replace(/^v/, '').split('.').map((n) => parseInt(n, 10))
   return [parts[0] || 0, parts[1] || 0, parts[2] || 0]
 }
 
 function compareSemver(a: string, b: string): number {
   const [a0, a1, a2] = parseSemver(a)
   const [b0, b1, b2] = parseSemver(b)
-  return a0 - b0 || a1 - b1 || a2 - b2
+  // A tagged folder (v2.0.0-m1: another machine's pass) sorts before the plain version, so
+  // the newest folder, which the published figures come from, is never a tagged one
+  return a0 - b0 || a1 - b1 || a2 - b2 || Number(!a.includes('-')) - Number(!b.includes('-'))
 }
 
 function versionDirs(): string[] {

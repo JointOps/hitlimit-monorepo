@@ -298,12 +298,13 @@ function formatElapsed(startMs: number): string {
 // ── Regression comparison ───────────────────────────────────
 
 function compareSemver(a: string, b: string): number {
-  const pa = a.replace(/^v/, '').split('.').map(Number)
-  const pb = b.replace(/^v/, '').split('.').map(Number)
+  const pa = a.replace(/^v/, '').split('.').map((n) => parseInt(n, 10))
+  const pb = b.replace(/^v/, '').split('.').map((n) => parseInt(n, 10))
   for (let i = 0; i < 3; i++) {
     if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
   }
-  return 0
+  // A tagged folder (v2.0.0-m1) sorts before the plain version
+  return Number(!a.includes('-')) - Number(!b.includes('-'))
 }
 
 function compareFiles(oldFile: string, newFile: string): { regressions: number; improvements: number } {
