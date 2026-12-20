@@ -13,7 +13,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-blue.svg)](https://www.typescriptlang.org/)
 
 <!-- BENCH:NODE_HERO -->
-**~5.3M ops/sec through Express** (memory store, 10K unique IPs), against ~870K for express-rate-limit in the same benchmark. No third-party runtime dependencies. One line to protect any Node.js API. <sub>Measured 2026-12-19 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
+**~6.5M ops/sec through Express** (memory store, 10K unique IPs), against 750K for express-rate-limit in the same benchmark. No third-party runtime dependencies. One line to protect any Node.js API. <sub>Measured 2026-12-20 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
 <!-- /BENCH:NODE_HERO -->
 
 ```bash
@@ -45,7 +45,7 @@ Every framework, against the rate limiter people usually reach for on it. Same m
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-frameworks-dark.svg">
-  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~1.8M ops/s (hitlimit 6.9x faster). Express: hitlimit ~5.3M ops/s, express-rate-limit ~870K ops/s (hitlimit 6.1x faster), rate-limiter-flexible ~1.4M ops/s (hitlimit 3.7x faster). Fastify: hitlimit 58.1K ops/s, @fastify/rate-limit 58.1K ops/s (within noise). Hono: hitlimit 239K ops/s, hono-rate-limiter 200K ops/s (hitlimit 1.2x faster). NestJS: hitlimit 604K ops/s, @nestjs/throttler ~130K ops/s (hitlimit 4.5x faster)." src="../../assets/charts/node-frameworks.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.5M ops/s, express-rate-limit 750K ops/s (hitlimit 8.6x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~54K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 230K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.1x faster). NestJS: hitlimit ~410K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.2x faster)." src="../../assets/charts/node-frameworks.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_FRAMEWORKS -->
@@ -258,7 +258,7 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-network-dark.svg">
-  <img alt="Node.js: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit 134K ops/s, rate-limiter-flexible 75.2K ops/s (hitlimit 1.8x faster). Express · Redis · 64 calls in flight: hitlimit 124K ops/s, rate-limiter-flexible 78.9K ops/s (hitlimit 1.6x faster). Express · Postgres · 64 calls in flight: hitlimit ~18K ops/s, rate-limiter-flexible 17K ops/s (within noise). Fastify · Redis · 64 calls in flight: hitlimit ~35K ops/s, @fastify/rate-limit 39.9K ops/s (within noise). Hono · Redis · 64 calls in flight: hitlimit 81.5K ops/s, hono-rate-limiter ~74K ops/s (within noise)." src="../../assets/charts/node-network.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit 214K ops/s, rate-limiter-flexible 112K ops/s (hitlimit 1.9x faster). Store only · Postgres · 64 calls in flight: hitlimit 17.6K ops/s, rate-limiter-flexible 16.4K ops/s (within noise). Store only · MongoDB · 64 calls in flight: hitlimit ~12K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit ~4.4K ops/s, rate-limiter-flexible 3.2K ops/s (hitlimit 1.4x faster). Express · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible 118K ops/s (hitlimit 1.7x faster). Express · Postgres · 64 calls in flight: hitlimit 17.8K ops/s, rate-limiter-flexible 16.7K ops/s (within noise). Express · MongoDB · 64 calls in flight: hitlimit ~14K ops/s, rate-limiter-flexible ~12K ops/s (within noise). Express · MySQL · 64 calls in flight: hitlimit 4.3K ops/s, rate-limiter-flexible 3.4K ops/s (hitlimit 1.3x faster). Fastify · Redis · 64 calls in flight: hitlimit 45.8K ops/s, @fastify/rate-limit ~33K ops/s (hitlimit 1.4x faster). Hono · Redis · 64 calls in flight: hitlimit ~110K ops/s, hono-rate-limiter 77.4K ops/s (hitlimit 1.5x faster)." src="../../assets/charts/node-network.svg">
 </picture>
 
 <!-- /BENCH:CHART_NODE_NETWORK -->
@@ -269,12 +269,12 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 <!-- BENCH:NODE_COMPETITOR_TABLE -->
 | Framework | hitlimit | Competitor | Result |
 |-----------|----------|------------|--------|
-| Store only | ~13M | rate-limiter-flexible: ~1.8M | hitlimit 6.9x |
-| Express | ~5.3M | express-rate-limit: ~870K | hitlimit 6.1x |
-| Express | ~5.3M | rate-limiter-flexible: ~1.4M | hitlimit 3.7x |
-| Fastify | 58.1K | @fastify/rate-limit: 58.1K | within noise |
-| Hono | 239K | hono-rate-limiter: 200K | hitlimit 1.2x |
-| NestJS | 604K | @nestjs/throttler: ~130K | hitlimit 4.5x |
+| Store only | ~13M | rate-limiter-flexible: ~2.9M | hitlimit 4.5x |
+| Express | ~6.5M | express-rate-limit: 750K | hitlimit 8.6x |
+| Express | ~6.5M | rate-limiter-flexible: ~2.2M | hitlimit 2.9x |
+| Fastify | ~54K | @fastify/rate-limit: 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Hono | 230K | hono-rate-limiter: 211K | hitlimit 1.1x |
+| NestJS | ~410K | @nestjs/throttler: 128K | hitlimit 3.2x |
 
 Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
 <!-- /BENCH:NODE_COMPETITOR_TABLE -->
@@ -283,14 +283,14 @@ Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smalle
 | Store | 1 call at a time | 64 calls in flight | When to use |
 |-------|------------------|------------------|-------------|
 | Memory | ~13M | n/a (in-process) | Single server, no persistence needed |
-| SQLite | 481K | n/a (in-process) | Single server, need persistence |
-| Redis | 11.1K | 134K | Multi-server / distributed |
-| Valkey | 11.2K | ~140K | Multi-server / Redis-compatible, open source |
-| DragonflyDB | not re-measured for v1.5.0 | | Multi-server / Redis-compatible, multi-threaded |
-| KiviDB | not measured yet | | Multi-server / Redis-compatible |
-| Postgres | not measured in this run | | Multi-server / already using Postgres |
-| MongoDB | not re-measured for v1.5.0 | | Multi-server / NoSQL infrastructure |
-| MySQL | not measured yet | | Multi-server / existing MySQL |
+| SQLite | 489K | n/a (in-process) | Single server, need persistence |
+| Redis | 11.5K | 214K | Multi-server / distributed |
+| Valkey | 11.1K | 225K | Multi-server / Redis-compatible, open source |
+| DragonflyDB | not re-measured for v2.0.0 | | Multi-server / Redis-compatible, multi-threaded |
+| KiviDB | 10.4K | ~230K | Multi-server / Redis-compatible |
+| Postgres | 5.3K | 17.6K | Multi-server / already using Postgres |
+| MongoDB | ~2.8K | ~12K | Multi-server / NoSQL infrastructure |
+| MySQL | ~1.7K | ~4.4K | Multi-server / existing MySQL |
 
 Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
 <!-- /BENCH:NODE_STORE_TABLE -->
@@ -298,7 +298,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 </details>
 
 <!-- BENCH:NOTE -->
-> **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
 ---

@@ -7,28 +7,36 @@ Performance benchmarks for hitlimit across every supported framework, store, and
 <!-- BENCH:COMPARISONS -->
 | Runtime | Framework | Store | Competitor | hitlimit | Competitor | Result |
 |---------|-----------|-------|------------|----------|------------|--------|
-| Node.js | Store only | Memory | rate-limiter-flexible | ~13M | ~1.8M | hitlimit 6.9x |
-| Node.js | Store only | Redis (64 in flight) | rate-limiter-flexible | 134K | 75.2K | hitlimit 1.8x |
-| Node.js | Express | Memory | express-rate-limit | ~5.3M | ~870K | hitlimit 6.1x |
-| Node.js | Express | Memory | rate-limiter-flexible | ~5.3M | ~1.4M | hitlimit 3.7x |
-| Node.js | Express | Redis (64 in flight) | rate-limiter-flexible | 124K | 78.9K | hitlimit 1.6x |
-| Node.js | Express | Postgres (64 in flight) | rate-limiter-flexible | ~18K | 17K | within noise |
-| Node.js | Fastify | Memory | @fastify/rate-limit | 58.1K | 58.1K | within noise |
-| Node.js | Fastify | Redis (64 in flight) | @fastify/rate-limit | ~35K | 39.9K | within noise (@fastify/rate-limit slightly higher) |
-| Node.js | Hono | Memory | hono-rate-limiter | 239K | 200K | hitlimit 1.2x |
-| Node.js | Hono | Redis (64 in flight) | hono-rate-limiter | 81.5K | ~74K | within noise |
-| Node.js | NestJS | Memory | @nestjs/throttler | 604K | ~130K | hitlimit 4.5x |
-| Bun | Store only | Memory | rate-limiter-flexible | ~11M | ~1.9M | hitlimit 5.7x |
-| Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~140K | 124K | within noise |
-| Bun | Elysia | Memory | elysia-rate-limit | 515K | 242K | hitlimit 2.1x |
-| Bun | Hono | Memory | hono-rate-limiter | 403K | 356K | hitlimit 1.1x |
-| Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 114K | 113K | within noise |
+| Node.js | Store only | Memory | rate-limiter-flexible | ~13M | ~2.9M | hitlimit 4.5x |
+| Node.js | Store only | Redis (64 in flight) | rate-limiter-flexible | 214K | 112K | hitlimit 1.9x |
+| Node.js | Store only | Postgres (64 in flight) | rate-limiter-flexible | 17.6K | 16.4K | within noise |
+| Node.js | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~12K | ~13K | within noise (rate-limiter-flexible slightly higher) |
+| Node.js | Store only | MySQL (64 in flight) | rate-limiter-flexible | ~4.4K | 3.2K | hitlimit 1.4x |
+| Node.js | Express | Memory | express-rate-limit | ~6.5M | 750K | hitlimit 8.6x |
+| Node.js | Express | Memory | rate-limiter-flexible | ~6.5M | ~2.2M | hitlimit 2.9x |
+| Node.js | Express | Redis (64 in flight) | rate-limiter-flexible | ~200K | 118K | hitlimit 1.7x |
+| Node.js | Express | Postgres (64 in flight) | rate-limiter-flexible | 17.8K | 16.7K | within noise |
+| Node.js | Express | MongoDB (64 in flight) | rate-limiter-flexible | ~14K | ~12K | within noise |
+| Node.js | Express | MySQL (64 in flight) | rate-limiter-flexible | 4.3K | 3.4K | hitlimit 1.3x |
+| Node.js | Fastify | Memory | @fastify/rate-limit | ~54K | 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Node.js | Fastify | Redis (64 in flight) | @fastify/rate-limit | 45.8K | ~33K | hitlimit 1.4x |
+| Node.js | Hono | Memory | hono-rate-limiter | 230K | 211K | hitlimit 1.1x |
+| Node.js | Hono | Redis (64 in flight) | hono-rate-limiter | ~110K | 77.4K | hitlimit 1.5x |
+| Node.js | NestJS | Memory | @nestjs/throttler | ~410K | 128K | hitlimit 3.2x |
+| Bun | Store only | Memory | rate-limiter-flexible | ~12M | ~2.5M | hitlimit 4.6x |
+| Bun | Store only | Redis (64 in flight) | rate-limiter-flexible | ~200K | ~130K | hitlimit 1.5x |
+| Bun | Store only | Postgres (64 in flight) | rate-limiter-flexible | ~22K | 17.6K | hitlimit 1.3x |
+| Bun | Store only | MongoDB (64 in flight) | rate-limiter-flexible | ~15K | ~13K | within noise |
+| Bun | Store only | MySQL (64 in flight) | rate-limiter-flexible | 4.6K | 3.3K | hitlimit 1.4x |
+| Bun | Elysia | Memory | elysia-rate-limit | 624K | 301K | hitlimit 2.1x |
+| Bun | Hono | Memory | hono-rate-limiter | ~390K | 379K | within noise |
+| Bun | Hono | Redis (64 in flight) | hono-rate-limiter | 145K | 116K | hitlimit 1.3x |
 
 10,000 unique IPs, ops/sec. Network stores are shown with 64 calls in flight; one call at a time they are bound by the round-trip and land close together (every scenario and mode is on the benchmarks page). Figures marked ~ had a run-to-run spread of 15% or more.
 <!-- /BENCH:COMPARISONS -->
 
 <!-- BENCH:NOTE -->
-> **About these numbers.** Measured on 2026-12-19 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 1.5.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
 <!-- /BENCH:NOTE -->
 
 Every result, including per-scenario numbers and spreads, is on the [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) and in [`results/`](./results). Run them yourself with `pnpm benchmark:cli quick` from the monorepo root (memory + SQLite, no Docker) or `pnpm benchmark:cli all` (every store, needs Docker).
@@ -70,11 +78,11 @@ How many rate limit checks the library can perform in one second. Higher is bett
 **Real-world meaning:** If your API gets 10,000 requests per second, and your rate limiter can do 4,000,000 ops/sec, the rate limiter uses about 0.25% of your server's capacity. If it can only do 50,000 ops/sec, the rate limiter itself becomes a bottleneck using 20% of your capacity.
 
 <!-- BENCH:EXAMPLES -->
-**Example values** (hitlimit, store only, 10K IPs, 2026-12-19 run):
+**Example values** (hitlimit, store only, 10K IPs, 2026-12-20 run):
 - `~13M ops/sec` (Memory, in-process, no I/O)
-- `481K ops/sec` (SQLite, local file)
-- `11.1K ops/sec` (Redis, one call at a time, a network round-trip each)
-- `134K ops/sec` (Redis, 64 calls in flight)
+- `489K ops/sec` (SQLite, local file)
+- `11.5K ops/sec` (Redis, one call at a time, a network round-trip each)
+- `214K ops/sec` (Redis, 64 calls in flight)
 <!-- /BENCH:EXAMPLES -->
 
 #### `avgNs` — Average Latency (Nanoseconds)
@@ -211,19 +219,70 @@ How the comparisons are kept honest:
 - **Network suites run the 10,000-key scenario** (cluster also runs `single-ip`), one call at a time and with 16 and 64 in flight, to keep each file within minutes. Memory suites run every scenario, and `algorithms` adds `blocked-1k` for each algorithm (the rejection path: a 429 through the middleware, `allowed: false` from the store).
 
 <!-- BENCH:ALGORITHMS -->
-_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+| Runtime | Entry point | Store | Fixed window | Sliding window | Token bucket |
+|---------|-------------|-------|---|---|---|
+| Node.js | Express | Memory | ~5.2M | 3.8M | ~3.4M |
+| Node.js | Express | Redis (64 in flight) | 210K | 89.7K | 85.4K |
+| Node.js | Store only | Memory | ~13M | ~9.4M | ~10M |
+| Node.js | Store only | Redis (64 in flight) | 218K | 91K | 86.9K |
+| Bun | Bun.serve | Memory | ~3M | 2.12M | ~2.3M |
+| Bun | Bun.serve | Redis (64 in flight) | ~200K | 89K | 85.1K |
+| Bun | Store only | Memory | ~12M | ~8.8M | ~8.5M |
+| Bun | Store only | Redis (64 in flight) | 211K | 85.7K | 86.6K |
+
+hitlimit only, 10,000 unique IPs, ops/sec. The other libraries benchmarked here implement a fixed window only; for sliding window and token bucket against another library, see the Upstash comparison. Figures marked ~ had a run-to-run spread of 15% or more.
 <!-- /BENCH:ALGORITHMS -->
 
 <!-- BENCH:FEATURES -->
-_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+| Runtime | Entry point | Store | Option | ops/sec | Against the default |
+|---------|-------------|-------|--------|---------|---------------------|
+| Node.js | Express | Memory | Default | ~5.9M | baseline |
+| Node.js | Express | Memory | Static cost | ~5.2M | within noise of default |
+| Node.js | Express | Memory | Cost function | 908K | 85% slower than default |
+| Node.js | Express | Memory | Two limits | ~290K | 95% slower than default |
+| Node.js | Express | Memory | Queue | ~880K | 85% slower than default |
+| Node.js | Express | Redis (64 in flight) | Default | 199K | baseline |
+| Node.js | Express | Redis (64 in flight) | Static cost | 180K | within noise of default |
+| Node.js | Express | Redis (64 in flight) | Two limits | 51.3K | 74% slower than default |
+| Node.js | Express | Redis (64 in flight) | Queue | 183K | within noise of default |
+| Node.js | Express | Redis (64 in flight) | Fallback store | 198K | within noise of default |
+| Bun | Bun.serve | Memory | Default | ~3.1M | baseline |
+| Bun | Bun.serve | Memory | Static cost | ~2.9M | within noise of default |
+| Bun | Bun.serve | Memory | Cost function | ~700K | 77% slower than default |
+| Bun | Bun.serve | Memory | Two limits | 343K | 89% slower than default |
+| Bun | Bun.serve | Memory | Queue | ~720K | 77% slower than default |
+
+hitlimit only, 10,000 unique IPs, every request allowed. Shows what an option costs, not a comparison with another library.
 <!-- /BENCH:FEATURES -->
 
 <!-- BENCH:UPSTASH -->
-_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+| Runtime | Algorithm | Mode | hitlimit | Competitor | Result |
+|---------|-----------|------|----------|------------|--------|
+| Node.js | Fixed window | 1 at a time | 1.6K | @upstash/ratelimit: 1.5K | within noise |
+| Node.js | Fixed window | 64 in flight | ~6.9K | @upstash/ratelimit: 7.3K | within noise (@upstash/ratelimit slightly higher) |
+| Node.js | Sliding window | 1 at a time | ~1.6K | @upstash/ratelimit: 1.4K | within noise |
+| Node.js | Sliding window | 64 in flight | 6.4K | @upstash/ratelimit: 6.4K | within noise |
+| Node.js | Token bucket | 1 at a time | 1.8K | @upstash/ratelimit: ~1.3K | hitlimit 1.4x |
+| Node.js | Token bucket | 64 in flight | 6.5K | @upstash/ratelimit: 5.9K | within noise |
+| Bun | Fixed window | 1 at a time | 2.9K | @upstash/ratelimit: ~2.3K | hitlimit 1.2x |
+| Bun | Fixed window | 64 in flight | 11.1K | @upstash/ratelimit: 8.5K | hitlimit 1.3x |
+| Bun | Sliding window | 1 at a time | ~2.7K | @upstash/ratelimit: 1.9K | hitlimit 1.4x |
+| Bun | Sliding window | 64 in flight | 9.8K | @upstash/ratelimit: 7K | hitlimit 1.4x |
+| Bun | Token bucket | 1 at a time | 2.4K | @upstash/ratelimit: 2.2K | hitlimit 1.1x |
+| Bun | Token bucket | 64 in flight | 9.3K | @upstash/ratelimit: 6.6K | hitlimit 1.4x |
+
+Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit sends one request per call.
 <!-- /BENCH:UPSTASH -->
 
 <!-- BENCH:CLUSTER -->
-_Not measured yet: filled in by `pnpm bench:update-docs` from the 2.0 results._
+| Runtime | Algorithm | Mode | hitlimit | Competitor | Result |
+|---------|-----------|------|----------|------------|--------|
+| Node.js | Fixed window | 1 at a time | 9.7K | rate-limiter-flexible: 9.7K | within noise |
+| Node.js | Fixed window | 64 in flight | 75K | rate-limiter-flexible: 76.6K | within noise (rate-limiter-flexible slightly higher) |
+| Bun | Fixed window | 1 at a time | 10.3K | rate-limiter-flexible: 9.9K | within noise |
+| Bun | Fixed window | 64 in flight | 93.7K | rate-limiter-flexible: 86K | hitlimit 1.1x |
+
+Store level, 10,000 unique IPs, ops/sec, 3-master Redis Cluster on the same machine, both through an ioredis Cluster client.
 <!-- /BENCH:CLUSTER -->
 
 ## How to Run
