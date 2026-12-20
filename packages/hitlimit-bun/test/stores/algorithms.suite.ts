@@ -98,12 +98,13 @@ export function describeAlgorithms(t: AlgorithmsTestApi, c: AlgorithmsCase): voi
 
     it('token bucket: capacity at once, then refills continuously', async () => {
       if (!available) return
-      const check = limiter({ limit: 3, window: 600, algorithm: 'token-bucket' })
+      // One token a second: slow round trips on a loaded machine must not refill one mid-test.
+      const check = limiter({ limit: 3, window: 3000, algorithm: 'token-bucket' })
       for (let i = 0; i < 3; i++) expect((await check()).allowed).toBe(true)
       const blocked = await check()
       expect(blocked.allowed).toBe(false)
       expect(blocked.headers['Retry-After']).toBe('1')
-      await sleep(260)
+      await sleep(1050)
       expect((await check()).allowed).toBe(true)
       expect((await check()).allowed).toBe(false)
     }, 10_000)
