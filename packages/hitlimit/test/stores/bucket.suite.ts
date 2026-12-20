@@ -192,7 +192,9 @@ export function describeTokenBucket(t: TestApi, c: BucketCase): void {
       const again = await take(key, 5, refillPerMs, 100)
       expect(again.allowed).toBe(false)
       expect(again.retryAfterMs).toBe(5000)
-      expect(again.tokens).toBeLessThan(3.1)
+      // 3 left after taking 2, plus what refilled since (one token a second; a slow machine can take a while)
+      expect(again.tokens).toBeGreaterThanOrEqual(3)
+      expect(again.tokens).toBeLessThan(4)
     })
 
     it('a negative cost puts tokens back, never above capacity', async () => {
