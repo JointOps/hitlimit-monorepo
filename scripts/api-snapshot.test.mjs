@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diffApi } from './api-snapshot.mjs'
+import { diffApi, emptySignatures } from './api-snapshot.mjs'
 
 const before = { '.': { hitlimit: '(options?: HitLimitOptions) => Middleware', memoryStore: '() => HitLimitStore' } }
 
@@ -17,4 +17,12 @@ test('a removed export and a removed entry point are reported', () => {
 test('a changed signature is reported', () => {
   const after = { '.': { ...before['.'], memoryStore: '(options: MemoryStoreOptions) => HitLimitStore' } }
   assert.deepEqual(diffApi(before, after).changed, ['.#memoryStore'])
+})
+
+test('an export with an empty signature is reported as unresolved', () => {
+  assert.deepEqual(emptySignatures({ './s': { c: '' }, '.': { a: 'x', b: '' } }), ['.#b', './s#c'])
+})
+
+test('a snapshot with every signature present has nothing unresolved', () => {
+  assert.deepEqual(emptySignatures(before), [])
 })

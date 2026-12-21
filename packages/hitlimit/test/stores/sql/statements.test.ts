@@ -35,7 +35,7 @@ describe('postgres statements', () => {
     await s.hitSliding('k', 1000, 5, 1); await s.hitSliding('k', 1000, 5, 0); await s.hitSliding('k', 1000, 5, -1)
     await s.banExpiresAt('k'); await s.hitWithBan('k', 1000, 5, 2, 1000); await s.isBanned('k'); await s.ban('k', 1000)
     await s.recordViolation('k', 1000); await s.reset('k'); await s.cleanup()
-    s.shutdown()
+    await s.shutdown()
     expect([...seen].sort()).toEqual([...fixture.postgres].sort())
   })
 
@@ -54,7 +54,7 @@ describe('postgres statements', () => {
     await s.hitSliding('k', 1000, 5, 1); await s.hitSliding('k', 1000, 5, 0); await s.hitSliding('k', 1000, 5, -1)
     await s.banExpiresAt('k'); await s.hitWithBan('k', 1000, 5, 2, 1000); await s.isBanned('k'); await s.ban('k', 1000)
     await s.recordViolation('k', 1000); await s.reset('k'); await s.cleanup()
-    s.shutdown()
+    await s.shutdown()
     expect([...seen].sort()).toEqual([...fixture.postgresNamed].sort())
   })
 })
@@ -112,7 +112,7 @@ describe('mysql statements', () => {
     state.affected = 0; await s.hitWithBan('k', 1000, 5, 2, 1000); state.affected = 1
     state.count = 10; await s.hitWithBan('k', 1000, 5, 2, 1000); state.count = 1
     await s.reset('k'); await s.cleanup()
-    s.shutdown()
+    await s.shutdown()
     expect([...seen].sort()).toEqual([...fixture.mysql].sort())
   })
 

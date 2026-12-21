@@ -121,6 +121,11 @@ function collect() {
   for (const width of [1440, 390]) {
     const ctx = await browser.newContext({ viewport: { width, height: 900 }, deviceScaleFactor: 1 });
     const page = await ctx.newPage();
+    // A hard-coded page that no longer exists must be reported by name, not as a later mode mismatch.
+    const go = async (p) => {
+      const r = await page.goto(BASE + p);
+      F(!!r && r.status() < 400, `${width}: ${p} loads (HTTP ${r ? r.status() : 'no response'})`);
+    };
     const rt = () => page.evaluate((k) => [document.documentElement.dataset.runtime, localStorage.getItem(k)], KEY);
     const clickSwitch = async (to) => {
       // use whichever switcher is visible at this width
@@ -130,7 +135,7 @@ function collect() {
       return false;
     };
     // fresh visitor: no stored mode
-    await page.goto(BASE + '/docs/installation/');
+    await go('/docs/installation/');
     let [m, ls] = await rt();
     F(m === 'node' && ls === null, `${width}: fresh visit to shared page is node mode and stores nothing (mode=${m}, stored=${ls})`);
     F(await clickSwitch('bun'), `${width}: a switcher button is visible and clickable`);
@@ -138,7 +143,7 @@ function collect() {
     F(m === 'bun' && ls === 'bun' && new URL(page.url()).pathname === '/docs/installation/', `${width}: switch on shared page -> bun in place (mode=${m}, stored=${ls}, url=${page.url()})`);
     const pressed = await page.evaluate(() => [...document.querySelectorAll('[data-runtime-switch]')].map((b) => b.dataset.runtimeSwitch + '=' + b.getAttribute('aria-pressed')).join(','));
     F(!/bun=false|node=true/.test(pressed), `${width}: aria-pressed follows mode (${pressed})`);
-    await page.goto(BASE + '/docs/stores/redis/');
+    await go('/docs/stores/redis/');
     [m, ls] = await rt();
     F(m === 'bun' && ls === 'bun', `${width}: mode persists across navigation to another shared page (mode=${m})`);
     await page.reload();
@@ -154,7 +159,7 @@ function collect() {
       ['/docs/api/stores/', 'bun', '/docs/bun/api/stores'],
       ['/docs/stores/cloudflare/', 'bun', '/docs'],
     ]) {
-      await page.goto(BASE + from);
+      await go(from);
       await clickSwitch(to);
       await page.waitForURL((u) => norm(u.pathname) === target, { timeout: 5000 }).catch(() => {});
       [m, ls] = await rt();
@@ -163,7 +168,7 @@ function collect() {
     // search respects the mode
     for (const mode of ['node', 'bun']) {
       await page.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, mode]);
-      await page.goto(BASE + '/docs/configuration/options/');
+      await go('/docs/configuration/options/');
       await page.keyboard.press('Control+k');
       await page.waitForSelector('#search-modal.active', { timeout: 3000 }).catch(() => {});
       const open = await page.evaluate(() => document.getElementById('search-modal')?.classList.contains('active'));
@@ -186,7 +191,7 @@ function collect() {
     }
     // top bar indicator on mobile is inside the viewport while scrolled
     if (width < 1024) {
-      await page.goto(BASE + '/docs/guides/production/');
+      await go('/docs/guides/production/');
       await page.evaluate(() => window.scrollTo(0, 3000));
       await page.waitForTimeout(200);
       const box = await page.evaluate(() => { const b = document.querySelector('.runtime-topbar'); const r = b.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vis: b.checkVisibility() }; });

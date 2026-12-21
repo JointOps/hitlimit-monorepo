@@ -117,7 +117,7 @@ describe('mysql statements', () => {
     state.affected = 0; await s.hitWithBan('k', 1000, 5, 2, 1000); state.affected = 1
     state.count = 10; await s.hitWithBan('k', 1000, 5, 2, 1000); state.count = 1
     await s.reset('k'); await s.cleanup()
-    s.shutdown()
+    await s.shutdown()
     expect([...seen].sort()).toEqual([...fixture.mysql].sort())
   })
 

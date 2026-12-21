@@ -133,3 +133,50 @@ test('redis store counts hits', { skip: !process.env.REDIS_URL && 'REDIS_URL is 
     await store.shutdown?.()
   }
 })
+
+// The ORM stores import their peer package only if the application has it. Each entry either
+// loads, or fails with an error that names the peer package.
+async function loadStore(file, peer) {
+  try {
+    return await import(file)
+  } catch (err) {
+    assert.equal(err.code, 'ERR_MODULE_NOT_FOUND', String(err))
+    assert.ok(err.message.includes(`'${peer}`), `expected the error to name ${peer}: ${err.message}`)
+    return null
+  }
+}
+
+test('drizzle store entry loads, or fails naming drizzle-orm', async (t) => {
+  const mod = await loadStore('../dist/stores/drizzle.js', 'drizzle-orm')
+  if (mod === null) return t.skip('drizzle-orm is not installed')
+  assert.equal(typeof mod.drizzleStore, 'function')
+})
+
+test('prisma store entry loads, or fails naming @prisma/client', async (t) => {
+  const mod = await loadStore('../dist/stores/prisma.js', '@prisma/client')
+  if (mod === null) return t.skip('@prisma/client is not installed')
+  assert.equal(typeof mod.prismaStore, 'function')
+  assert.throws(() => mod.prismaStore({}), ConfigError)
+})
+
+test('drizzle store counts hits (better-sqlite3)', async (t) => {
+  const mod = await loadStore('../dist/stores/drizzle.js', 'drizzle-orm')
+  if (mod === null) return t.skip('drizzle-orm is not installed')
+  // The native binding is loaded by the constructor, so opening the database belongs in the try.
+  let drizzle, sqlite
+  try {
+    ;({ drizzle } = await import('drizzle-orm/better-sqlite3'))
+    const Database = (await import('better-sqlite3')).default
+    sqlite = new Database(':memory:')
+  } catch (err) {
+    return t.skip(`the SQLite driver could not be loaded: ${String(err.message).split('\n')[0]}`)
+  }
+  const store = mod.drizzleStore({ db: drizzle(sqlite) })
+  try {
+    assert.equal((await store.hit('k', 60_000, 10)).count, 1)
+    assert.equal((await store.hit('k', 60_000, 10)).count, 2)
+  } finally {
+    await store.shutdown?.()
+    sqlite.close()
+  }
+})

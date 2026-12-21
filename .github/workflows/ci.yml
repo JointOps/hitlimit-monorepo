@@ -129,6 +129,8 @@ jobs:
       - name: Test Node.js packages
         if: matrix.node-version != 18
         run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+        # Every name below must also be listed in `passThroughEnv` of the `test` task in turbo.json,
+        # or turbo (strict env mode) drops it before vitest starts.
         env:
           REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
@@ -257,7 +259,6 @@ jobs:
         run: bun run build
 
       - name: Start Redis Cluster
-        if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
 
       # The prismaStore tests of the Bun package use the clients generated in the Node

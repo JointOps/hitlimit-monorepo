@@ -43,6 +43,15 @@ export function diffApi(before, after) {
   return { removed: removed.sort(), changed: changed.sort(), added: added.sort() }
 }
 
+/** Keys (`entryPoint#exportName`, sorted) whose signature text is empty: the export could not be resolved. */
+export function emptySignatures(snapshot) {
+  const keys = []
+  for (const [entry, exports] of Object.entries(snapshot)) {
+    for (const [name, signature] of Object.entries(exports)) if (signature === '') keys.push(`${entry}#${name}`)
+  }
+  return keys.sort()
+}
+
 const sortKeys = (obj) => Object.fromEntries(Object.keys(obj).sort().map((k) => [k, obj[k]]))
 
 function typesFileOf(target) {
@@ -125,9 +134,18 @@ async function main() {
   }
   const ts = (await import('typescript')).default
   let failed = false
+  let apiChanged = false
   for (const { dir, file } of PACKAGES) {
     const current = await snapshotPackage(ts, dir)
     const target = path.join(root, file)
+    const unresolved = emptySignatures(current)
+    if (unresolved.length > 0) {
+      for (const key of unresolved) {
+        console.error(`${dir}: ${key} has no signature (an alias that does not resolve; is a type-only dependency missing?)`)
+      }
+      failed = true
+      continue
+    }
     if (mode === '--update') {
       fs.mkdirSync(path.dirname(target), { recursive: true })
       fs.writeFileSync(target, JSON.stringify(current, null, 2) + '\n')
@@ -144,15 +162,13 @@ async function main() {
     for (const key of removed) console.error(`${dir}: removed ${key}`)
     for (const key of changed) console.error(`${dir}: changed ${key}`)
     for (const key of added) console.log(`${dir}: added ${key}`)
-    if (removed.length > 0 || changed.length > 0) failed = true
+    if (removed.length > 0 || changed.length > 0) failed = apiChanged = true
   }
-  if (mode === '--check') {
-    if (failed) {
-      console.error('Public API changed. If this is intentional, run: node scripts/api-snapshot.mjs --update')
-      process.exit(1)
-    }
-    console.log('Public API matches the snapshot.')
+  if (failed) {
+    if (apiChanged) console.error('Public API changed. If this is intentional, run: node scripts/api-snapshot.mjs --update')
+    process.exit(1)
   }
+  if (mode === '--check') console.log('Public API matches the snapshot.')
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
