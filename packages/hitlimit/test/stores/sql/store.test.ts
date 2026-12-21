@@ -12,6 +12,7 @@ import { describeTokenBucket } from '../bucket.suite.js'
 import { describeSliding, describeBanExpiry } from '../sliding.suite.js'
 import { describeCostAndPeek } from '../cost-peek.suite.js'
 import { describeSetupRetry, type SetupState } from '../setup-retry.suite.js'
+import { describeDone, HOSTILE_KEYS, KEY_PROBLEM, type DoneCase } from '../done.suite.js'
 
 const t = { describe, it, expect, beforeAll, afterAll }
 const openSqlite = (path = ':memory:') => new Database(path)
@@ -23,6 +24,15 @@ const openSqlite = (path = ':memory:') => new Database(path)
 const POSTGRES_URL = process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
 const unique = () => `sq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 type Rows = Record<string, unknown>[]
+const mysqlOptions = () => ({
+  host: process.env.MYSQL_HOST || 'localhost',
+  port: parseInt(process.env.MYSQL_PORT || '3306'),
+  user: process.env.MYSQL_USER || 'hitlimit',
+  password: process.env.MYSQL_PASSWORD || 'hitlimit',
+  database: process.env.MYSQL_DATABASE || 'hitlimit_test',
+  waitForConnections: true,
+  connectionLimit: 20
+})
 
 interface Dialect {
   dialect: SqlDialect
@@ -64,15 +74,7 @@ const dialects: Dialect[] = [
     setup: async () => {
       if (mysqlPool) return
       const mysql = await import('mysql2/promise')
-      const pool = mysql.default.createPool({
-        host: process.env.MYSQL_HOST || 'localhost',
-        port: parseInt(process.env.MYSQL_PORT || '3306'),
-        user: process.env.MYSQL_USER || 'hitlimit',
-        password: process.env.MYSQL_PASSWORD || 'hitlimit',
-        database: process.env.MYSQL_DATABASE || 'hitlimit_test',
-        waitForConnections: true,
-        connectionLimit: 20
-      })
+      const pool = mysql.default.createPool(mysqlOptions())
       try { await pool.query('SELECT 1') } catch (err) { await pool.end().catch(() => {}); throw err }
       mysqlPool = pool
     },
@@ -130,6 +132,86 @@ for (const d of dialects) {
   describeBanExpiry(t, { name, setup: d.setup, create: () => create(), destroy })
   describeCostAndPeek(t, { name, setup: d.setup, create: () => create(), destroy })
   describeSetupRetry(t, { name, stub: state => sqlStore(d.dialect, stubExecutor(state), { cleanupInterval: 3_600_000 }) })
+
+  // The definition of done, with a peer on a second pool (SQLite: a second connection to
+  // the same file) and the same tablePrefix, as a second process would have.
+  const b = doneBackend(d)
+  describe(`${name} and a peer on its own connection`, () => {
+    let up = false
+    let prefix = ''
+    beforeAll(async () => {
+      try { await b.up(); up = true } catch { up = false }
+    }, 10_000)
+    afterAll(async () => { await b.down().catch(() => {}) })
+    describeDone(t, {
+      name,
+      available: () => up,
+      create: async () => {
+        prefix = unique()
+        if (d.server) created.push([d, prefix])
+        const store = sqlStore(d.dialect, b.main(), { tablePrefix: prefix })
+        await store.isBanned!('ready')  // the tables are there before a peer starts on them
+        return store
+      },
+      createPeer: () => sqlStore(d.dialect, b.second(), { tablePrefix: prefix }),
+      clientAlive: b.alive
+    })
+  })
+}
+
+interface DoneBackend {
+  /** Connect both clients; throws when the database is not there. */
+  up(): Promise<void>
+  main(): SqlExecutor
+  /** An executor on a second pool or connection. */
+  second(): SqlExecutor
+  /** The main client still answers a query. */
+  alive(): Promise<boolean>
+  down(): Promise<void>
+}
+
+function doneBackend(d: Dialect): DoneBackend {
+  if (d.dialect === 'sqlite') {
+    // Two connections to one file; a lock conflict is SQLITE_BUSY at once, for the store to retry.
+    const path = join(tmpdir(), `${unique()}.db`)
+    let a: any
+    let b: any
+    let exA: SqlExecutor | undefined
+    let exB: SqlExecutor | undefined
+    return {
+      up: async () => {
+        a = openSqlite(path)
+        b = openSqlite(path)
+        for (const db of [a, b]) db.exec('PRAGMA busy_timeout = 0')
+      },
+      main: () => (exA ??= sqliteExecutor(a)),
+      second: () => (exB ??= sqliteExecutor(b)),
+      alive: async () => Number((a.prepare('SELECT 1 AS x').all()[0] as any).x) === 1,
+      down: async () => {
+        a?.close()
+        b?.close()
+        for (const suffix of ['', '-journal', '-wal', '-shm']) rmSync(path + suffix, { force: true })
+      }
+    }
+  }
+  let pool: any
+  return {
+    up: async () => {
+      await d.setup()
+      if (d.dialect === 'postgres') {
+        const pg = await import('pg')
+        pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 20 })
+      } else {
+        const mysql = await import('mysql2/promise')
+        pool = mysql.default.createPool(mysqlOptions())
+      }
+      await pool.query('SELECT 1')
+    },
+    main: () => d.executor(),
+    second: () => d.dialect === 'postgres' ? pgExecutor(pool) : mysqlExecutor(pool),
+    alive: async () => Number((await d.run('SELECT 1 AS x'))[0].x) === 1,
+    down: async () => { await pool?.end() }
+  }
 }
 
 afterAll(async () => {
@@ -437,6 +519,148 @@ function mysqlEarlySnapshot(pool: any, begin: readonly string[]): SqlExecutor {
   }
 }
 
+// --- describeDone itself ---------------------------------------------------------------
+// The suite run outside the test framework against an in-memory fake store, healthy and with
+// one fault at a time, to see each of its tests pass and fail. No sqlStore case has an
+// outage, so this is where the outage test is seen to work.
+
+/** Runs describeDone's tests in order: each test's name and its failure message, or null when it passed. */
+async function runDone(c: DoneCase): Promise<Record<string, string | null>> {
+  const tests: [string, () => unknown][] = []
+  const before: (() => unknown)[] = []
+  const after: (() => unknown)[] = []
+  describeDone({
+    describe: (_name, fn) => fn(),
+    it: (name, fn) => { tests.push([name, fn]) },
+    expect,
+    beforeAll: fn => { before.push(fn) },
+    afterAll: fn => { after.push(fn) }
+  }, c)
+  for (const f of before) await f()
+  const results: Record<string, string | null> = {}
+  for (const [name, f] of tests) {
+    try {
+      await f()
+      results[name] = null
+    } catch (err: any) {
+      results[name] = String(err?.message ?? err)
+    }
+  }
+  for (const f of after) await f()
+  return results
+}
+
+interface Fault {
+  /** What a call throws while the backend is stopped. Default: a StoreError. */
+  downError?: () => unknown
+  /** Keys are cut to this many characters. */
+  truncate?: number
+  /** The count is read, then written back a tick later: concurrent hits lose updates. */
+  racy?: boolean
+  /** shutdown() leaves a referenced timer running. */
+  leakTimer?: boolean
+}
+
+/** A fixed-window store over a Map shared by every store on the same backend. */
+function fakeStore(backend: { down: boolean; counts: Map<string, number> }, fault: Fault = {}): HitLimitStore & { timer?: any } {
+  const check = () => {
+    if (backend.down) throw fault.downError ? fault.downError() : new StoreError('the fake backend is down')
+  }
+  const store: HitLimitStore & { timer?: any } = {
+    async hit(key: string, windowMs: number) {
+      await Promise.resolve()
+      check()
+      const k = fault.truncate === undefined ? key : key.slice(0, fault.truncate)
+      const count = (backend.counts.get(k) ?? 0) + 1
+      if (fault.racy) await new Promise(resolve => setTimeout(resolve, 1))
+      backend.counts.set(k, count)
+      return { count, resetAt: Date.now() + windowMs }
+    },
+    async reset(key: string) {
+      check()
+      backend.counts.delete(key)
+    },
+    shutdown() {
+      if (!fault.leakTimer) clearInterval(store.timer)
+    }
+  }
+  store.timer = setInterval(() => {}, 60_000)
+  return store
+}
+
+describe('describeDone over a fake store', () => {
+  const ALL = [
+    '200 parallel hits with limit 50 allow exactly 50: fixed window (hit), 100 from each of two stores',
+    '200 parallel hits with limit 50 allow exactly 50: sliding window (hitSliding), 100 from each of two stores',
+    '200 parallel hits with limit 50 allow exactly 50: token bucket (hitBucket), 100 from each of two stores',
+    'hostile keys keep separate counts',
+    'shutdown leaves nothing open',
+    'fails with StoreError while the backend is down and recovers after'
+  ]
+  const leaked: any[] = []
+
+  /** The case for a fake backend; `alive` answers clientAlive. */
+  function fakeCase(fault: Fault = {}, alive = true): DoneCase {
+    const backend = { down: false, counts: new Map<string, number>() }
+    const make = () => {
+      const s = fakeStore(backend, fault)
+      if (fault.leakTimer) leaked.push(s.timer)
+      return s
+    }
+    return {
+      name: 'fake',
+      available: () => true,
+      create: make,
+      createPeer: make,
+      clientAlive: async () => alive,
+      outage: {
+        stop: async () => { backend.down = true },
+        start: async () => { backend.down = false }
+      }
+    }
+  }
+
+  afterAll(() => { for (const timer of leaked) clearInterval(timer) })
+
+  it('a healthy store passes every test, the outage test included', async () => {
+    const results = await runDone(fakeCase())
+    expect(Object.keys(results)).toEqual(ALL)
+    expect(results).toEqual(Object.fromEntries(ALL.map(name => [name, null])))
+  })
+
+  it('without outage the outage test is not there; with available() false every test returns early', async () => {
+    const { outage: _, ...noOutage } = fakeCase()
+    expect(Object.keys(await runDone(noOutage))).toEqual(ALL.slice(0, 5))
+    let created = 0
+    const down = await runDone({ ...fakeCase({ racy: true, truncate: 3 }, false), available: () => false, create: () => { created++; return fakeStore({ down: false, counts: new Map() }) } })
+    expect(Object.values(down).every(r => r === null)).toBe(true)
+    expect(created).toBe(0)
+  })
+
+  it('fails the outage test when a call during the outage throws anything but a StoreError', async () => {
+    const results = await runDone(fakeCase({ downError: () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' }) }))
+    expect(results[ALL[5]]).toMatch(/StoreError/)
+    expect(Object.values(results).filter(r => r !== null).length).toBe(1)
+  })
+
+  it('fails the concurrency test for a store that loses concurrent updates', async () => {
+    const results = await runDone(fakeCase({ racy: true }))
+    // Every request read the count before any wrote it back: all 200 were let in.
+    expect(results[ALL[0]]).toMatch(/\b200\b/)
+  })
+
+  it('fails the hostile-keys test for a store that cuts keys short', async () => {
+    const results = await runDone(fakeCase({ truncate: 255 }))
+    expect(results[ALL[3]]).toMatch(/1000 chars/)
+    expect(results[ALL[0]]).toBeNull()
+  })
+
+  it('fails the shutdown test for a store that leaves its timer running, or a client that no longer answers', async () => {
+    expect((await runDone(fakeCase({ leakTimer: true })))[ALL[4]]).toMatch(/timer/)
+    expect((await runDone(fakeCase({}, false)))[ALL[4]]).toMatch(/true/)
+  })
+})
+
 /** Every number in every row becomes a bigint, as Prisma returns BIGINT and COUNT columns. */
 const asBigint = (ex: SqlExecutor): SqlExecutor => {
   const map = (rows: Rows): Rows => rows.map(r => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, typeof x === 'number' ? BigInt(Math.trunc(x)) : x])))
@@ -588,6 +812,67 @@ for (const d of dialects) {
         }, 30_000)
       }
     }
+
+    // What every method does with each hostile key today, pinned. A key either works like any
+    // other or is refused by the database, on every write, with an error naming the problem.
+    it('hostile keys: every method works, or the database refuses the key on every write', async () => {
+      if (!available) return
+      const prefix = unique()
+      created.push([d, prefix])
+      const store = sqlStore(d.dialect, d.executor(), { tablePrefix: prefix, cleanupInterval: 1e9 })
+      const outcome = async (f: () => Promise<unknown>) => {
+        try {
+          const v = await f()
+          return v === undefined ? 'ok' : v
+        } catch (err: any) {
+          expect(err).toBeInstanceOf(Error)
+          expect(err.message).toMatch(KEY_PROBLEM)
+          return `error: ${err.message}`
+        }
+      }
+      const methods = (key: string) => [
+        ['hit', () => store.hit(key, 60_000, 10).then(r => r.count)],
+        ['hitBucket', () => store.hitBucket!(key, 10, 0.001, 1).then(r => r.tokens)],
+        ...(store.hitSliding ? [['hitSliding', () => store.hitSliding!(key, 60_000, 10, 1).then(r => r.current)] as const] : []),
+        ['hitWithBan', () => store.hitWithBan!(key, 60_000, 10, 3, 60_000).then(r => r.count)],
+        ['peek', () => store.peek!(key).then(r => r?.count ?? null)],
+        ['recordViolation', () => store.recordViolation!(key, 60_000)],
+        ['ban', () => store.ban!(key, 60_000)],
+        ['isBanned', () => store.isBanned!(key)],
+        ['banExpiresAt', () => store.banExpiresAt!(key).then(r => r === null ? null : typeof r)],
+        ['reset', () => store.reset(key)],
+        ['peek after reset', () => store.peek!(key).then(r => r?.count ?? null)]
+      ] as const
+      const works = { hit: 1, hitBucket: 9, ...(store.hitSliding ? { hitSliding: 1 } : {}), hitWithBan: 2, peek: 2, recordViolation: 1, ban: 'ok', isBanned: true, banExpiresAt: 'number', reset: 'ok', 'peek after reset': null }
+      const refused = (error: string, reads: 'refused' | 'empty') => {
+        const read = (empty: unknown) => reads === 'refused' ? error : empty
+        return Object.fromEntries(Object.keys(works).map(m => [m,
+          m === 'peek' || m === 'peek after reset' || m === 'banExpiresAt' ? read(null)
+            : m === 'isBanned' ? read(false)
+              : m === 'reset' ? read('ok')
+                : error]))
+      }
+      const tooLong = "error: Data too long for column 'key' at row 1"
+      const pinned: Record<SqlDialect, Record<string, object>> = {
+        // Postgres refuses a NUL byte in any text parameter, on reads too.
+        postgres: { 'a\u0000b': refused('error: invalid byte sequence for encoding "UTF8": 0x00', 'refused') },
+        // The key column is VARCHAR(255) and the server is in strict mode: a longer key is refused
+        // on writes, and reads find nothing.
+        mysql: { ['a'.repeat(1000)]: refused(tooLong, 'empty'), ['a'.repeat(999) + 'b']: refused(tooLong, 'empty') },
+        sqlite: {}
+      }
+      const seen: Record<string, object> = {}
+      const expected: Record<string, object> = {}
+      for (const key of HOSTILE_KEYS) {
+        const got: Record<string, unknown> = {}
+        for (const [m, f] of methods(key)) got[m] = await outcome(f as () => Promise<unknown>)
+        const name = key.length > 20 ? `${key.slice(0, 3)}…${key.slice(-3)} (${key.length})` : JSON.stringify(key)
+        seen[name] = got
+        expected[name] = pinned[d.dialect][key] ?? works
+      }
+      expect(seen).toEqual(expected)
+      store.shutdown?.()
+    }, 30_000)
 
     it('skipTableCreation with no tables fails with a StoreError naming the table and the option', async () => {
       if (!available) return
