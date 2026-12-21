@@ -105,6 +105,12 @@ jobs:
       - name: Build Node.js packages
         run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
 
+      # The prismaStore tests use Prisma clients generated from model-less schemas
+      # (git-ignored). Prisma 7 needs Node 20.19 or newer.
+      - name: Generate the Prisma test clients
+        if: matrix.node-version != 18
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
+
       # A 3-master Redis Cluster in one container (docker-compose.yml, profile cluster).
       # Service containers cannot run the cluster-create step, so it is started here.
       - name: Start Redis Cluster
@@ -253,6 +259,11 @@ jobs:
       - name: Start Redis Cluster
         if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
+
+      # The prismaStore tests of the Bun package use the clients generated in the Node
+      # package, by Node (the Prisma CLI is a devDependency there only).
+      - name: Generate the Prisma test clients
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
 
       - name: Test hitlimit-bun
         working-directory: packages/hitlimit-bun
