@@ -49,8 +49,10 @@ function collect() {
 
 (async () => {
   const { server, base } = await startServer(DIST);
+  let browser;
+  try {
   BASE = base;
-  const browser = await chromium.launch(launchOptions());
+  browser = await chromium.launch(launchOptions());
   const report = { known: new Map(), hard: new Map(), soft: new Map(), links: new Map(), overflow: [], mode: [], functional: [] };
   const add = (map, key, where) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(where); };
   let loads = 0;
@@ -64,8 +66,9 @@ function collect() {
         if (FILTER && !FILTER.test(url)) continue;
         const isDocs = url.startsWith('/docs');
         await page.evaluate(([k, v]) => localStorage.setItem(k, v), [KEY, mode]);
-        await page.goto(BASE + url, { waitUntil: 'load' });
+        const resp = await page.goto(BASE + url, { waitUntil: 'load' });
         loads++;
+        if (!resp || resp.status() >= 400) { report.mode.push(`${url} [${mode} ${width}]: HTTP ${resp ? resp.status() : 'no response'} (listed in the sitemap but not served)`); continue; }
         const where = `${width}`;
         const st = await page.evaluate((k) => ({ rt: document.documentElement.dataset.runtime, pr: document.documentElement.dataset.pageRuntime, ls: localStorage.getItem(k), sw: document.documentElement.scrollWidth, iw: window.innerWidth, notice: !!document.querySelector('[data-runtime-notice]')?.checkVisibility() }), KEY);
         if (st.sw > st.iw + 1) report.overflow.push(`${url} [${mode} ${width}] scrollWidth ${st.sw} > ${st.iw}`);
@@ -191,8 +194,6 @@ function collect() {
     }
     await ctx.close();
   }
-  await browser.close();
-  server.close();
 
   const dump = (title, map) => {
     console.log(`\n== ${title}: ${map.size} ==`);
@@ -210,5 +211,6 @@ function collect() {
   else console.log(`\nSOFT (review) hits: ${report.soft.size} (set SOFT=1 to list)`);
   // soft hits and known exceptions are informational; everything else is a finding
   const findings = report.hard.size + report.links.size + report.mode.length + report.overflow.length + report.functional.filter((x) => x.startsWith('FAIL')).length;
-  if (findings) { console.error(`\n${findings} finding(s)`); process.exit(1); }
+  if (findings) { console.error(`\n${findings} finding(s)`); process.exitCode = 1; }
+  } finally { if (browser) await browser.close(); server.close(); }
 })().catch((e) => { console.error(e); process.exit(1); });

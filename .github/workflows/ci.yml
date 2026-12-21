@@ -392,12 +392,6 @@ jobs:
       - name: Build documentation
         run: pnpm docs:build
 
-      - name: Install Chromium for the docs checks
-        run: pnpm --filter ./docs exec playwright install --with-deps chromium
-
-      - name: Check docs pages and runtime switch
-        run: pnpm --filter ./docs check
-
       - name: Verify build output
         run: |
           if [ ! -d "docs/dist" ]; then
@@ -406,3 +400,9 @@ jobs:
           fi
           PAGE_COUNT=$(find docs/dist -name "*.html" | wc -l)
           echo "Built $PAGE_COUNT HTML pages"
+
+      - name: Install Chromium for the docs checks
+        run: pnpm --filter ./docs exec playwright install --with-deps chromium
+
+      - name: Check docs pages and runtime switch
+        run: pnpm --filter ./docs check

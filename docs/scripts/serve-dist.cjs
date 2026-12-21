@@ -22,7 +22,9 @@ function resolveDist(arg) {
 function startServer(dist) {
   const send = (res, code, file) => {
     res.writeHead(code, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' })
-    fs.createReadStream(file).pipe(res)
+    const rs = fs.createReadStream(file)
+    rs.on('error', () => res.destroy())
+    rs.pipe(res)
   }
   const isFile = (f) => { try { return fs.statSync(f).isFile() } catch { return false } }
   const server = http.createServer((req, res) => {
@@ -45,6 +47,7 @@ function sitemapPaths(dist) {
   for (const f of fs.readdirSync(dist).filter((f) => /^sitemap-\d+\.xml$/.test(f))) {
     for (const m of fs.readFileSync(path.join(dist, f), 'utf8').matchAll(/<loc>([^<]+)<\/loc>/g)) urls.push(new URL(m[1]).pathname)
   }
+  if (!urls.length) { console.error(`No sitemap-N.xml with page URLs found in ${dist}; the docs build is incomplete.`); process.exit(1) }
   return urls
 }
 
