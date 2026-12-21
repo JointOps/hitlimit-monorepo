@@ -155,6 +155,8 @@ Swap one option; the rest of your config stays the same.
 | Postgres | `/stores/postgres` | none (Bun SQL) | the database you already run |
 | MongoDB | `/stores/mongodb` | `mongodb` | MEAN / MERN stacks |
 | MySQL | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
+| Drizzle (new in 2.1) | `/stores/drizzle` | `drizzle-orm` + `pg` / `mysql2` (SQLite: `bun:sqlite`) | apps on Drizzle ORM: Postgres, MySQL or SQLite through your `db` |
+| Prisma (new in 2.1) | `/stores/prisma` | `@prisma/client` 7 + driver adapter | apps on Prisma: Postgres, MySQL or SQLite through your `PrismaClient` |
 | Upstash | `/stores/upstash` | none (`fetch`) | serverless, over the REST API |
 
 Import paths start with `@joint-ops/hitlimit-bun`. Every algorithm, `cost`, `limits` and bans work on every built-in store. (Cloudflare Durable Objects are in the Node.js package, [`@joint-ops/hitlimit`](https://www.npmjs.com/package/@joint-ops/hitlimit).)
@@ -163,11 +165,15 @@ Import paths start with `@joint-ops/hitlimit-bun`. Every algorithm, `cost`, `lim
 import { sqliteStore } from '@joint-ops/hitlimit-bun/stores/sqlite'
 import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
 import { postgresStore } from '@joint-ops/hitlimit-bun/stores/postgres'
+import { drizzleStore } from '@joint-ops/hitlimit-bun/stores/drizzle'
+import { prismaStore } from '@joint-ops/hitlimit-bun/stores/prisma'
 
 hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) }, handler)
 hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) }, handler)
 hitlimit({ store: redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }] } }) }, handler)
 hitlimit({ store: postgresStore({ url: process.env.DATABASE_URL }) }, handler) // or { client: new SQL(...) }
+hitlimit({ store: drizzleStore({ db }) }, handler)              // a drizzle() database
+hitlimit({ store: prismaStore({ client: prisma, dialect: 'postgres' }) }, handler)
 ```
 
 Every store's options: [Bun stores docs](https://hitlimit.jointops.dev/docs/bun/api/stores).
@@ -282,7 +288,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 | Library | Works with | Stores built in |
 |---------|-----------|-----------------|
-| **hitlimit-bun** | Bun.serve, Elysia, Hono | the 10 above |
+| **hitlimit-bun** | Bun.serve, Elysia, Hono | the 12 above |
 | elysia-rate-limit | Elysia | in-memory LRU (5,000 entries by default); custom context interface |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 | rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |

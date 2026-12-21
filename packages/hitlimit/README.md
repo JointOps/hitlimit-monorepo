@@ -181,6 +181,8 @@ Swap one option; the rest of your config stays the same. Drivers are optional pe
 | Postgres | `/stores/postgres` | `pg` | the database you already run |
 | MongoDB | `/stores/mongodb` | `mongodb` | MEAN / MERN stacks |
 | MySQL | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
+| Drizzle (new in 2.1) | `/stores/drizzle` | `drizzle-orm` + your driver | apps on Drizzle ORM: Postgres, MySQL or SQLite through your `db` |
+| Prisma (new in 2.1) | `/stores/prisma` | `@prisma/client` 7 + driver adapter | apps on Prisma: Postgres, MySQL or SQLite through your `PrismaClient` |
 | Upstash | `/stores/upstash` | none (`fetch`) | serverless and edge, over the REST API |
 | Cloudflare Durable Objects | `/stores/cloudflare` | none | Workers: exact counts, no external database |
 
@@ -191,12 +193,16 @@ import { sqliteStore } from '@joint-ops/hitlimit/stores/sqlite'
 import { redisStore } from '@joint-ops/hitlimit/stores/redis'
 import { postgresStore } from '@joint-ops/hitlimit/stores/postgres'
 import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+import { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'
+import { prismaStore } from '@joint-ops/hitlimit/stores/prisma'
 
 hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) })
 hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) })
 hitlimit({ store: redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }] } }) })
 hitlimit({ store: postgresStore({ pool }) })                    // a pg.Pool
 hitlimit({ store: upstashStore() })                             // reads UPSTASH_REDIS_REST_URL / _TOKEN
+hitlimit({ store: drizzleStore({ db }) })                       // a drizzle() database
+hitlimit({ store: prismaStore({ client: prisma, dialect: 'postgres' }) })
 ```
 
 Cloudflare Durable Objects need a binding and a re-exported class: see the [Cloudflare guide](https://hitlimit.jointops.dev/docs/stores/cloudflare). Every store's options: [stores docs](https://hitlimit.jointops.dev/docs/stores/overview).
@@ -316,7 +322,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 | Library | Works with | Stores built in |
 |---------|-----------|-----------------|
-| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 11 above |
+| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 13 above |
 | express-rate-limit | Express | memory; others as separate packages |
 | rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |

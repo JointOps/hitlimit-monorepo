@@ -265,7 +265,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p><code>hitBucket</code> is the token bucket: it takes <code>cost</code> tokens from a bucket of <code>capacity</code> that starts full and refills at <code>refillPerMs</code> tokens per millisecond. A denied request takes nothing, <code>cost: 0</code> reads, a negative cost puts tokens back, and a cost above <code>capacity</code> is always denied with <code>retryAfterMs</code> equal to a full refill. Every built-in store has it; see <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.</p>
 
-  <p><code>hitSliding</code> is the sliding window in one atomic call; without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit</code> and <code>peek</code>. Every built-in store except MySQL has it; see <a href="/docs/stores/custom#sliding-window">Custom Stores</a>. <code>banExpiresAt</code> says when a ban ends (<code>null</code> when the key is not banned); hitlimit calls it instead of <code>isBanned</code>, so a banned request's <code>Retry-After</code> is the time left. A store with only <code>isBanned</code> gets the full ban duration.</p>
+  <p><code>hitSliding</code> is the sliding window in one atomic call; without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit</code> and <code>peek</code>. Every built-in store except MySQL has it (the Drizzle and Prisma stores have it on Postgres and SQLite, not on MySQL); see <a href="/docs/stores/custom#sliding-window">Custom Stores</a>. <code>banExpiresAt</code> says when a ban ends (<code>null</code> when the key is not banned); hitlimit calls it instead of <code>isBanned</code>, so a banned request's <code>Retry-After</code> is the time left. A store with only <code>isBanned</code> gets the full ban duration.</p>
 
   <h2 id="store-options">Store Options</h2>
 
@@ -331,6 +331,34 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'; letters, digits and _ only, else ConfigError</span>
   cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
   skipTableCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
+&#125;</code></pre>
+  </div>
+
+  <h3>DrizzleStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/drizzle">Drizzle store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface DrizzleStoreOptions &#123;
+  db: any                       // a Drizzle database, or the tx of your own transaction (Postgres, MySQL)
+  dialect?: 'postgres' | 'mysql' | 'sqlite'   // read from db when left out
+  tablePrefix?: string          // default: 'hitlimit'
+  cleanupInterval?: number      // ms, default: 60000
+  skipTableCreation?: boolean   // default: false
+&#125;</code></pre>
+  </div>
+
+  <h3>PrismaStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/prisma">Prisma store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface PrismaStoreOptions &#123;
+  client: any                   // a PrismaClient, or the transaction client of your own $transaction()
+  dialect: 'postgres' | 'mysql' | 'sqlite'    // required
+  tablePrefix?: string          // default: 'hitlimit'; a valid SQL identifier, else ConfigError
+  cleanupInterval?: number      // ms, default: 60000
+  skipTableCreation?: boolean   // default: false
 &#125;</code></pre>
   </div>
 

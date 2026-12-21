@@ -10,7 +10,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
 
 <DocsLayout
   title="Rate Limit Stores: Memory, Redis, SQL | hitlimit"
-  description="Compare hitlimit's stores: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects. Choose one and migrate between them."
+  description="Compare hitlimit's stores: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash and Cloudflare Durable Objects. Choose one and migrate between them."
   keywords="rate limit store, redis rate limiter, sqlite rate limit, postgres rate limiter, mongodb rate limiter, mysql rate limiter, upstash rate limit, cloudflare durable objects rate limit, edge rate limit store, memory store, rate limit storage, distributed rate limiting, rate limit backend, persistent rate limit, bun rate limit store"
 >
   <h1>Stores Overview</h1>
@@ -34,6 +34,8 @@ const bunSqlite = storeResult('bun', 'sqlite');
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed, existing Postgres infra</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, NoSQL / MEAN/MERN stacks</td></tr>
         <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed, LAMP stacks / existing MySQL</td></tr>
+        <tr><td><a href="/docs/stores/drizzle">Drizzle</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Drizzle ORM: Postgres, MySQL or SQLite through your Drizzle database (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/prisma">Prisma</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Prisma: Postgres, MySQL or SQLite through your PrismaClient (new in 2.1)</td></tr>
         <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Edge runtimes (Workers, Deno, Vercel Edge) and serverless; REST, no dependencies</td></tr>
         <tr><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td><td>Yes</td><td>Yes</td><td>Cloudflare Workers without an external database; exact counts</td></tr>
       </tbody>
@@ -60,6 +62,8 @@ const bunSqlite = storeResult('bun', 'sqlite');
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL, Bun native (no <code>pg</code> required)</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed NoSQL</td></tr>
         <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL — existing MySQL</td></tr>
+        <tr><td><a href="/docs/stores/drizzle">Drizzle</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Drizzle ORM: Postgres, MySQL or SQLite through your Drizzle database (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/prisma">Prisma</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Prisma: Postgres, MySQL or SQLite through your PrismaClient (new in 2.1)</td></tr>
         <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Upstash Redis over REST, no dependencies</td></tr>
       </tbody>
     </table>
@@ -84,6 +88,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
     <li><strong>Rust-based Redis alternative:</strong> KiviDB, a Redis-compatible database written in Rust (needs a Lua-enabled <code>-lua</code> or <code>-full</code> build)</li>
     <li><strong>Existing MongoDB:</strong> MongoDB store for MEAN/MERN stacks with TTL index auto-cleanup</li>
     <li><strong>Existing MySQL:</strong> MySQL store for LAMP stacks with atomic per-statement upserts on InnoDB tables</li>
+    <li><strong>Already using Drizzle or Prisma:</strong> the <a href="/docs/stores/drizzle">Drizzle store</a> or the <a href="/docs/stores/prisma">Prisma store</a> counts in the database your ORM client is connected to</li>
     <li><strong>Edge and serverless (Workers, Deno, Vercel Edge):</strong> <a href="/docs/stores/upstash">Upstash</a>, over <code>fetch</code> with no dependencies</li>
     <li data-runtime-content="node"><strong>Cloudflare Workers, no external database:</strong> <a href="/docs/stores/cloudflare">Durable Objects</a>, one object per key for exact counts (Node.js package)</li>
     <li><strong>Custom requirements:</strong> <a href="/docs/stores/custom">Create your own store</a></li>
@@ -100,7 +105,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   isSync?: <span class="str">boolean</span>
 
-  <span class="cm">// Optional — every built-in store has these (hitSliding: all but MySQL)</span>
+  <span class="cm">// Optional — every built-in store has these (hitSliding: all but MySQL, and the Drizzle and Prisma stores on MySQL)</span>
   supportsCost?: <span class="str">boolean</span>
   <span class="fn">peek</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
   <span class="fn">hitBucket</span>?(key: <span class="str">string</span>, capacity: <span class="str">number</span>, refillPerMs: <span class="str">number</span>, cost: <span class="str">number</span>): <span class="fn">Promise</span>&lt;BucketResult&gt; | BucketResult

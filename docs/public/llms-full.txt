@@ -27,7 +27,7 @@ Limitations" below and in full at https://hitlimit.jointops.dev/docs/why-hitlimi
 | Current version | 2.0.0 |
 | License | MIT |
 | Runtime dependencies | 1: @joint-ops/hitlimit-types (the project's own types, no dependencies of its own) |
-| Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), loggers (pino, winston) |
+| Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), ORM clients (drizzle-orm, @prisma/client), loggers (pino, winston) |
 | Algorithm | Fixed window (default), sliding window, token bucket |
 | Changelog | https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md |
 | GitHub | https://github.com/JointOps/hitlimit-monorepo |
@@ -266,7 +266,7 @@ hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50
 ```
 
 - Fixed window (default): counter per key from its first request; one store call per request
-- Sliding window: weighted two-window counter; estimate = floor(prev * (1 - elapsed / window) + current) <= limit. Stores with hitSliding count it in one atomic call (every built-in store except MySQL; Redis family, Upstash, Postgres and MongoDB on the server clock); otherwise it is built on hit + peek (keys key:N and key:N-1, N = floor(now / window), each kept 2 windows). Blocked requests are refunded, so retries never push the reset later; Retry-After = time until the estimate leaves room. Allowed requests' reset = end of the current clock window
+- Sliding window: weighted two-window counter; estimate = floor(prev * (1 - elapsed / window) + current) <= limit. Stores with hitSliding count it in one atomic call (every built-in store except MySQL, and the Drizzle and Prisma stores on MySQL; Redis family, Upstash, Postgres and MongoDB on the server clock); otherwise it is built on hit + peek (keys key:N and key:N-1, N = floor(now / window), each kept 2 windows). Blocked requests are refunded, so retries never push the reset later; Retry-After = time until the estimate leaves room. Allowed requests' reset = end of the current clock window
 - Token bucket: store hitBucket; bucket of limit (or burst) tokens refilled at limit per window. Headers: limit = bucket size, remaining = whole tokens left, reset = until full, policy w = time of a full refill; Retry-After = until enough tokens, at least 1 s
 - cost: a request that does not fit is blocked and counts nothing (counted then refunded in the same check: concurrent requests never over-admit). cost 0 from a function: checked, never blocked or counted. info.cost holds the cost. A static cost keeps the synchronous fast path; the Web adapter calls cost(request, context)
 - limits: every rule is read first (peek); if one is full the request is blocked and counts against none; else counted in every rule (concurrently on async stores), refunding the others if a concurrent request filled one. Headers and info.policy describe the rule with the least left (or the one that blocked; with several, the longest wait). Rule keys: key:windowMs. Rule name defaults to the window as written ('1s'). Duplicate windows or names, empty list, bad limit/window throw ConfigError
@@ -421,6 +421,62 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - Requires: mysql2 (>=3.0.0) peer dependency
 - Best for: LAMP stacks, existing MySQL/MariaDB infrastructure
 
+### Drizzle Store (new in 2.1)
+- Counts in the app's Postgres, MySQL or SQLite database through the Drizzle database it already has, in the tables and with the statements of the Postgres, MySQL or SQLite store
+- Raw SQL through Drizzle: it does not use your schema models, and nothing is added to your Drizzle schema
+- Import: drizzleStore from @joint-ops/hitlimit/stores/drizzle (Node.js) or @joint-ops/hitlimit-bun/stores/drizzle (Bun)
+- Options: db (required; never closed by the store), dialect ('postgres' | 'mysql' | 'sqlite'; read from db; ConfigError when it cannot be detected or contradicts db), tablePrefix ('hitlimit'), skipTableCreation (false), cleanupInterval (60000 ms)
+- Tables (created on first use unless skipTableCreation): Postgres <prefix>_hits, _bans, _violations, _buckets, _sliding; MySQL the same without _sliding; SQLite <prefix> (the counters), <prefix>_bans, _violations, _buckets, _sliding. The DDL is on the Postgres, MySQL and SQLite store pages
+- db may be the tx of your own db.transaction() on Postgres and MySQL: your commit or rollback decides, nothing is visible to other connections before you commit; a lock conflict is a StoreError at once and is not retried (retry your transaction); no cleanup timer; on MySQL it needs skipTableCreation: true (ConfigError without it). A Drizzle SQLite transaction is refused with a ConfigError
+- MySQL: keys of at most 255 characters (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
+- Tested with drizzle-orm 0.45.4 on node-postgres, mysql2 and better-sqlite3 (Node.js) and on node-postgres, mysql2 and bun:sqlite (Bun); no other Drizzle driver is tested. Asynchronous SQLite drivers are refused with a ConfigError (tested with drizzle-orm/sqlite-proxy)
+- Requires: drizzle-orm (>=0.44.0) peer dependency and your database's driver
+- No benchmark has been run for this store
+```typescript
+import pg from 'pg'
+import { drizzle } from 'drizzle-orm/node-postgres'
+import { hitlimit } from '@joint-ops/hitlimit'
+import { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'
+
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+const db = drizzle(pool)
+
+app.use(hitlimit({
+  limit: 100,
+  window: '1m',
+  store: drizzleStore({ db })
+}))
+```
+
+### Prisma Store (new in 2.1)
+- Counts in the app's Postgres, MySQL or SQLite database through the PrismaClient it already has, in the same tables
+- Raw SQL with $queryRawUnsafe / $executeRawUnsafe: it uses no model, and nothing is added to your Prisma schema; the store never connects or disconnects the client
+- Import: prismaStore from @joint-ops/hitlimit/stores/prisma (Node.js) or @joint-ops/hitlimit-bun/stores/prisma (Bun)
+- Options: client (required), dialect (required: 'postgres' | 'mysql' | 'sqlite'; ConfigError when missing, unknown or contradicting the client), tablePrefix ('hitlimit'), skipTableCreation (false; with it, a missing table is a StoreError that names the table and the option), cleanupInterval (60000 ms)
+- Tables (created on first use unless skipTableCreation): Postgres <prefix>_hits, _bans, _violations, _buckets, _sliding; MySQL the same without _sliding; SQLite <prefix> (the counters), <prefix>_bans, _violations, _buckets, _sliding. The DDL is on the Postgres, MySQL and SQLite store pages
+- client may be the transaction client of your own prisma.$transaction(): your commit or rollback decides, nothing is visible to other connections before you commit; on Postgres and MySQL a lock conflict is a StoreError at once and is not retried (retry your transaction); no cleanup timer; on MySQL it needs skipTableCreation: true (ConfigError without it)
+- MySQL: keys of at most 255 characters (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
+- SQLite: the store's calls on one client run one at a time; each of its transactions begins with DELETE FROM <tablePrefix> WHERE 0
+- Tested with Prisma 7.10.1 (prisma-client generator) and the adapters @prisma/adapter-pg, @prisma/adapter-mariadb (against MySQL 8.4) and @prisma/adapter-libsql (a SQLite file); other adapters and Prisma 6 are not tested. Prisma 7 needs Node.js 20.19+, 22.12+ or 24+
+- Requires: @prisma/client (>=7.0.0) peer dependency and a driver adapter
+- No benchmark has been run for this store
+```typescript
+import { PrismaPg } from '@prisma/adapter-pg'
+import { PrismaClient } from './generated/prisma/client' // your generated client
+import { hitlimit } from '@joint-ops/hitlimit'
+import { prismaStore } from '@joint-ops/hitlimit/stores/prisma'
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })
+})
+
+app.use(hitlimit({
+  limit: 100,
+  window: '1m',
+  store: prismaStore({ client: prisma, dialect: 'postgres' })
+}))
+```
+
 ### Upstash Store (edge runtimes)
 ```typescript
 import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'      // Bun: '@joint-ops/hitlimit-bun/stores/upstash'
@@ -475,19 +531,19 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 - hit(key, windowMs, limit, cost = 1): cost is an integer. cost > 0 adds it (an unknown or expired key starts a new window with count = cost); cost 0 returns the live window's { count, resetAt } unchanged; cost < 0 is a refund that subtracts from a live window, never below 0, keeping resetAt. For 0 and negative costs an unknown or expired key returns { count: 0, resetAt: now + windowMs } and creates nothing
 - peek(key): the live window's { count, resetAt }, or null when the key was never hit, has expired or was reset; never creates or changes anything
 - supportsCost: true declares that hit() honours cost as above
-- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
+- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
 
 ### Store interface: hitBucket (token bucket)
 - hitBucket(key, capacity, refillPerMs, cost) => { allowed, tokens, retryAfterMs }, atomic. The bucket starts full (capacity tokens), refills continuously at refillPerMs tokens per ms (fractional tokens kept), never above capacity
 - cost > 0: allowed when tokens >= cost, then taken; a denied request takes nothing. cost 0 reads (never creates or changes anything). cost < 0 puts tokens back, never above capacity. cost > capacity: always denied with retryAfterMs = ceil(capacity / refillPerMs) (a full refill; finite)
 - tokens: left after the call, unrounded (floor it for display). retryAfterMs: 0 when allowed, else whole ms (>= 1) until the bucket holds cost tokens
-- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:bucket with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:bucket with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm), and the Drizzle and Prisma stores (as the SQL store of their database); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
 
 ### Store interface: hitSliding and banExpiresAt
 - hitSliding(key, windowMs, limit, cost, window?) => { allowed, current, previous, window, elapsedMs }, atomic, optional. window = floor(now / windowMs); current and previous are the counts of that window and the one before; elapsedMs = now - window * windowMs. Allowed when floor(previous * (1 - elapsedMs / windowMs) + current + cost) <= limit; then cost is added to current, a denied request counts nothing (current excludes cost)
 - cost 0 reads (never creates anything). cost < 0 refunds from the window passed as window (the one a counted request returned): from current if it is still the current window, from previous after one rollover, nothing if older; never below 0
 - A change of windowMs for a key starts it over. State is separate from hit() counters and cleared by reset(key)
-- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:sliding), Postgres (one upsert, clock_timestamp()), MongoDB (one pipeline update, $$NOW), Cloudflare Durable Objects; SQL and MongoDB use a new <prefix>_sliding table or collection created by the usual setup. MySQL and custom stores without it use the hit + peek counter (peek and supportsCost still required at start-up)
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:sliding), Postgres (one upsert, clock_timestamp()), MongoDB (one pipeline update, $$NOW), Cloudflare Durable Objects, and the Drizzle and Prisma stores on Postgres and SQLite; SQL and MongoDB use a new <prefix>_sliding table or collection created by the usual setup. MySQL and custom stores without it use the hit + peek counter (peek and supportsCost still required at start-up)
 - banExpiresAt(key) => ms timestamp when the ban ends, or null; optional, on every built-in store. Used instead of isBanned (one read), so Retry-After for a banned client is the time left; a custom store with only isBanned reports the full ban duration
 
 ## Framework Support Matrix
@@ -583,14 +639,14 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (tested 8.7.6, MIT, 2 dependencies: debug and ip-address, Express only)
 - express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/requestPropertyName/identifier/validate options, a much larger community (both group IPv6 clients by /56 in the default key: ipv6Subnet)
-- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 11 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
+- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 13 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
 ### vs rate-limiter-flexible (tested 11.8.0, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, Prisma, Drizzle, etcd, Node cluster and PM2 backends, BurstyRateLimiter, RateLimiterUnion, allow/deny-list and timeout wrappers, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
-- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB and MySQL)
+- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, etcd, Node cluster and PM2 backends, BurstyRateLimiter, RateLimiterUnion, allow/deny-list and timeout wrappers, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
+- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle and Prisma)
 - rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
@@ -629,7 +685,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need a leaky bucket, or Memcached/DynamoDB/Prisma stores
+- You need a leaky bucket, or Memcached/DynamoDB/etcd stores
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
 

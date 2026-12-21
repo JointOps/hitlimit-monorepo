@@ -1,0 +1,134 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+
+// The samples are plain text, coloured at build by integrations/highlight-code.mjs.
+// Each one was run as written against the built package before it was put here.
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const P1 = "import { PrismaPg } from '@prisma/adapter-pg'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { prismaStore } from '@joint-ops/hitlimit/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })\n})\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'postgres' })\n}))";
+const P2 = "import { PrismaPg } from '@prisma/adapter-pg'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { prismaStore } from '@joint-ops/hitlimit-bun/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })\n})\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'postgres' })\n})";
+const P3 = "import { PrismaMariaDb } from '@prisma/adapter-mariadb'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { prismaStore } from '@joint-ops/hitlimit/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaMariaDb({\n    host: process.env.MYSQL_HOST,\n    user: process.env.MYSQL_USER,\n    password: process.env.MYSQL_PASSWORD,\n    database: process.env.MYSQL_DATABASE\n  })\n})\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'mysql' })\n}))";
+const P4 = "import { PrismaMariaDb } from '@prisma/adapter-mariadb'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { prismaStore } from '@joint-ops/hitlimit-bun/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaMariaDb({\n    host: process.env.MYSQL_HOST,\n    user: process.env.MYSQL_USER,\n    password: process.env.MYSQL_PASSWORD,\n    database: process.env.MYSQL_DATABASE\n  })\n})\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'mysql' })\n})";
+const P5 = "import { PrismaLibSql } from '@prisma/adapter-libsql'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { prismaStore } from '@joint-ops/hitlimit/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaLibSql({ url: 'file:./app.db' })\n})\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'sqlite' })\n}))";
+const P6 = "import { PrismaLibSql } from '@prisma/adapter-libsql'\nimport { PrismaClient } from './generated/prisma/client' // your generated client\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { prismaStore } from '@joint-ops/hitlimit-bun/stores/prisma'\n\nconst prisma = new PrismaClient({\n  adapter: new PrismaLibSql({ url: 'file:./app.db' })\n})\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: prismaStore({ client: prisma, dialect: 'sqlite' })\n})";
+const T2 = "await prisma.$transaction(async (tx) => {\n  const store = prismaStore({ client: tx, dialect: 'postgres' })\n  await store.hit('user:1', 60_000, 10)\n  // your own queries on tx\n})";
+const T2M = "await prisma.$transaction(async (tx) => {\n  const store = prismaStore({ client: tx, dialect: 'mysql', skipTableCreation: true })\n  await store.hit('user:1', 60_000, 10)\n})";
+const installNode = "npm install @prisma/client @prisma/adapter-pg\n# MySQL: @prisma/adapter-mariadb\n# SQLite: @prisma/adapter-libsql";
+const installBun = "bun add @prisma/client @prisma/adapter-pg\n# MySQL: @prisma/adapter-mariadb\n# SQLite: @prisma/adapter-libsql";
+---
+
+<DocsLayout
+  title="Prisma Rate Limiting Store | hitlimit"
+  description="Rate limiting in the database your PrismaClient already uses: Postgres, MySQL or SQLite, through Prisma's raw queries. Nothing is added to your Prisma schema."
+  keywords="prisma rate limit, prisma rate limiter, prisma rate limiting, prisma client rate limit, prisma postgres rate limit, prisma mysql rate limit, prisma sqlite rate limit, prisma transaction rate limit, prisma 7 rate limit, sql rate limit"
+>
+  <h1>Prisma Store</h1>
+
+  <p><strong>New in 2.1.</strong> hitlimit 2.0.0 does not have this store.</p>
+
+  <p>The Prisma store counts in your app's Postgres, MySQL or SQLite database, through the PrismaClient you already have. It sends raw SQL with <code>$queryRawUnsafe</code> and <code>$executeRawUnsafe</code>, with the values passed as parameters: it uses no model, and you add nothing to <code>schema.prisma</code>. The store creates its own tables, and it never connects or disconnects the client.</p>
+
+  <p>It is tested with Prisma 7 and a driver adapter. <span data-runtime-inline="node">Prisma 7 needs Node.js 20.19+, 22.12+ or 24+; the store's tests do not run on Node.js 18.</span></p>
+
+  <h2 id="installation">Installation</h2>
+
+  <p>The store needs <code>@prisma/client</code> (<code>&gt;=7.0.0</code>, an optional peer dependency; tested with 7.10.1) and the driver adapter of your database. An app that uses Prisma 7 has both already.</p>
+
+  <RuntimeCodeTabs node={esc(installNode)} bun={esc(installBun)} />
+
+  <h2 id="usage">Usage</h2>
+
+  <p>Pass your PrismaClient and say which database it is for. <code>PrismaClient</code> comes from your own generated client; the path below stands for yours.</p>
+
+  <h3 id="postgres">Postgres</h3>
+
+  <RuntimeCodeTabs node={esc(P1)} bun={esc(P2)} />
+
+  <h3 id="mysql">MySQL</h3>
+
+  <RuntimeCodeTabs node={esc(P3)} bun={esc(P4)} />
+
+  <h3 id="sqlite">SQLite</h3>
+
+  <RuntimeCodeTabs node={esc(P5)} bun={esc(P6)} />
+
+  <h2 id="options">Options</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>client</code></td><td>PrismaClient</td><td>-</td><td>Required. Your PrismaClient, or the <code>tx</code> of your own <code>prisma.$transaction(async (tx) =&gt; ...)</code> (see <a href="#transactions">below</a>). Never connected or disconnected by the store. Anything else throws a <code>ConfigError</code>.</td></tr>
+      <tr><td><code>dialect</code></td><td><code>'postgres' | 'mysql' | 'sqlite'</code></td><td>-</td><td>Required: the database the client is for. A missing or unknown value throws a <code>ConfigError</code>, and so does a value that contradicts the client.</td></tr>
+      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix of the table names. Must be a valid SQL identifier (letters, digits, <code>_</code>; not starting with a digit). Anything else throws a <code>ConfigError</code> when the store is created.</td></tr>
+      <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Do not create the tables: you create them yourself (see <a href="#tables">Tables</a>). With it, a missing table is a <code>StoreError</code> that names the table and the option.</td></tr>
+      <tr><td><code>cleanupInterval</code></td><td>number</td><td>60000</td><td>Interval (ms) for deleting expired rows.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="tables">Tables</h2>
+
+  <p>The store creates its tables on first use, unless you pass <code>skipTableCreation: true</code>. They are not models: nothing is added to your Prisma schema. With the default prefix:</p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Database</th><th>Tables</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Postgres</td><td><code>hitlimit_hits</code>, <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code>, <code>hitlimit_sliding</code></td></tr>
+      <tr><td>MySQL</td><td><code>hitlimit_hits</code>, <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code></td></tr>
+      <tr><td>SQLite</td><td><code>hitlimit</code> (the counters: the prefix itself, not <code>hitlimit_hits</code>), <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code>, <code>hitlimit_sliding</code></td></tr>
+    </tbody>
+  </table>
+
+  <p>These are the tables of hitlimit's own store for that database. To create them yourself, run the <code>CREATE TABLE</code> statements shown on the <a href="/docs/stores/postgres#schema">Postgres</a>, <a href="/docs/stores/mysql#schema">MySQL</a> or <a href="/docs/stores/sqlite#schema">SQLite</a> store page, with your prefix in place of <code>hitlimit</code>, and pass <code>skipTableCreation: true</code>.</p>
+
+  <h2 id="transactions">Inside your own transaction</h2>
+
+  <p><code>client</code> may be the transaction client of your own <code>prisma.$transaction()</code>. The store's writes are then part of your transaction:</p>
+
+  <div class="code-block">
+    <pre><code set:html={esc(T2)} /></pre>
+  </div>
+
+  <ul>
+    <li>Your commit or rollback decides. Nothing the store wrote is visible to other connections before you commit, and your rollback undoes it.</li>
+    <li>Parallel calls of the store on one transaction each count once.</li>
+    <li>On Postgres, a statement of the store that the database refuses leaves your transaction usable.</li>
+    <li>On Postgres and MySQL, a lock conflict (a deadlock) is not retried: it is thrown at once as a <code>StoreError</code> with the database's error as its <code>cause</code>. Retry your transaction.</li>
+    <li>A store made from a transaction client has no cleanup timer.</li>
+    <li><strong>MySQL:</strong> pass <code>skipTableCreation: true</code>, and have the tables created beforehand by a store on the PrismaClient. MySQL commits the open transaction on <code>CREATE TABLE</code>, so without the option <code>prismaStore()</code> throws a <code>ConfigError</code>.</li>
+  </ul>
+
+  <p>On MySQL:</p>
+
+  <div class="code-block">
+    <pre><code set:html={esc(T2M)} /></pre>
+  </div>
+
+  <h2 id="limits">Limits and caveats</h2>
+
+  <ul>
+    <li><strong>Raw SQL:</strong> the store's tables are not in your Prisma schema, and the store uses no model.</li>
+    <li><strong>Tested with:</strong> Prisma 7.10.1, clients from the <code>prisma-client</code> generator, and the adapters <code>@prisma/adapter-pg</code> (PostgreSQL 16), <code>@prisma/adapter-mariadb</code> (against MySQL 8.4) and <code>@prisma/adapter-libsql</code> (a SQLite file). Other adapters and Prisma 6 are not tested. <span data-runtime-inline="bun">On Bun, the tests use clients generated by the Prisma CLI under Node.js.</span></li>
+    <li><strong>Transactions under load:</strong> where the store needs a transaction it uses <code>client.$transaction</code>. In the store's tests the clients are created with <code>transactionOptions: &#123; maxWait: 10_000, timeout: 10_000 &#125;</code>: with 200 concurrent requests on a small pool, transactions waited for a connection longer than Prisma's default <code>maxWait</code> of 2 seconds.</li>
+    <li><strong>SQLite:</strong> the store's calls on one client run one at a time. Each transaction of the store begins with <code>DELETE FROM &lt;tablePrefix&gt; WHERE 0</code>, a statement that deletes nothing.</li>
+    <li><strong>MySQL keys:</strong> at most 255 characters. A longer key is a <code>StoreError</code>.</li>
+    <li><strong>Sliding window on MySQL:</strong> the store has no <code>hitSliding</code> on MySQL (it has on Postgres and SQLite). <a href="/docs/configuration/algorithm"><code>algorithm: 'sliding-window'</code></a> still works there: hitlimit builds it from <code>hit</code> and <code>peek</code>, as it does with the MySQL store.</li>
+    <li><strong>Errors:</strong> a database error is a <code>StoreError</code> with the database's message; the Prisma error is kept in its <code>cause</code> chain.</li>
+    <li><strong>Benchmarks:</strong> none has been run for this store.</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+</style>

@@ -4,8 +4,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 <DocsLayout
   title="Store API Reference | hitlimit"
-  description="The HitLimitStore interface (hit with cost, peek, reset, shutdown and optional ban methods), the 11 built-in stores and how to write your own."
-  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, upstash store api, cloudflare durable objects store api, custom rate limit store, store methods, rate limit storage"
+  description="The HitLimitStore interface (hit with cost, peek, reset, shutdown and optional ban methods), the 13 built-in stores and how to write your own."
+  keywords="hitlimit store api, rate limit store interface, memory store api, sqlite store api, redis store api, valkey store api, dragonflydb store api, kividb store api, postgres store api, drizzle store api, prisma store api, upstash store api, cloudflare durable objects store api, custom rate limit store, store methods, rate limit storage"
 >
   <h1>Store API</h1>
 
@@ -104,7 +104,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h3>hitSliding(key, windowMs, limit, cost, window?)</h3>
   <p>The sliding window in one atomic call. The store keeps, per key, the current window's index (<code>Math.floor(now / windowMs)</code>) and count and the previous window's count; when time moves on, the current count becomes the previous one. A request of <code>cost</code> is allowed when <code>floor(previous * (1 - elapsedMs / windowMs) + current + cost)</code> is at most <code>limit</code>, and only then counted. <code>cost: 0</code> reads; a negative cost refunds the window <code>window</code> (an index an earlier call returned), even after time has moved one window on. Returns <code>&#123; allowed, current, previous, window, elapsedMs &#125;</code>; hitlimit works out the headers from them.</p>
-  <p>Built in: memory, SQLite, the Redis family and Upstash (one Lua script, under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:sliding</code>), Durable Objects (in the key's object), Postgres (one upsert, <code>&lt;tablePrefix&gt;_sliding</code>) and MongoDB (one pipeline update, <code>&lt;collectionPrefix&gt;_sliding</code>). The network stores place windows by the server's clock. MySQL has no <code>hitSliding</code>: <code>algorithm: 'sliding-window'</code> uses <code>hit</code> + <code>peek</code> there, as for a custom store without it. The state is kept apart from the <code>hit()</code> counters and cleared by <code>reset(key)</code>.</p>
+  <p>Built in: memory, SQLite, the Redis family and Upstash (one Lua script, under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:sliding</code>), Durable Objects (in the key's object), Postgres (one upsert, <code>&lt;tablePrefix&gt;_sliding</code>) and MongoDB (one pipeline update, <code>&lt;collectionPrefix&gt;_sliding</code>). The network stores place windows by the server's clock. The Drizzle and Prisma stores have it on Postgres and SQLite and not on MySQL. MySQL has no <code>hitSliding</code>: <code>algorithm: 'sliding-window'</code> uses <code>hit</code> + <code>peek</code> there, as for a custom store without it. The state is kept apart from the <code>hit()</code> counters and cleared by <code>reset(key)</code>.</p>
 
   <h3>banExpiresAt(key)</h3>
   <p>When the ban on <code>key</code> ends, as a ms timestamp, or <code>null</code> when it is not banned. One read, like <code>isBanned</code>, which it replaces wherever hitlimit checks a ban (the <code>cost</code>, <code>limits</code>, sliding window and token bucket paths, stores without <code>hitWithBan</code>, and <code>limiter.get()</code>), so the time left is reported exactly.</p>
@@ -251,6 +251,37 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   tablePrefix: <span class="str">'hitlimit'</span>,   <span class="cm">// Table name prefix (default); letters, digits and _ only (else ConfigError)</span>
   cleanupInterval: <span class="num">60000</span>,    <span class="cm">// Cleanup every 60s (default)</span>
   skipTableCreation: <span class="kw">false</span>  <span class="cm">// Set true if you manage the schema yourself</span>
+&#125;)</code></pre>
+  </div>
+
+  <h3>drizzleStore()</h3>
+  <p>New in 2.1. Counts in your app's Postgres, MySQL or SQLite database through the Drizzle database you already have, with raw SQL: it does not use your schema models. <code>db</code> may also be the <code>tx</code> of your own transaction on Postgres and MySQL. See <a href="/docs/stores/drizzle">Drizzle store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>import &#123; drizzle &#125; from 'drizzle-orm/node-postgres'
+import &#123; drizzleStore &#125; from '@joint-ops/hitlimit/stores/drizzle'
+
+const store = drizzleStore(&#123;
+  db: drizzle(pool),          // Required: a Drizzle database (never closed by the store)
+  // dialect: 'postgres',     // 'postgres' | 'mysql' | 'sqlite'; read from db when left out
+  tablePrefix: 'hitlimit',    // Table name prefix (default)
+  cleanupInterval: 60000,     // Cleanup every 60s (default)
+  skipTableCreation: false    // Set true if you create the tables yourself
+&#125;)</code></pre>
+  </div>
+
+  <h3>prismaStore()</h3>
+  <p>New in 2.1. Counts in your app's Postgres, MySQL or SQLite database through the PrismaClient you already have, with Prisma's raw queries: it uses no model. <code>client</code> may also be the transaction client of your own <code>prisma.$transaction()</code>. Tested with Prisma 7 and a driver adapter. See <a href="/docs/stores/prisma">Prisma store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>import &#123; prismaStore &#125; from '@joint-ops/hitlimit/stores/prisma'
+
+const store = prismaStore(&#123;
+  client: prisma,             // Required: your PrismaClient (never connected or disconnected by the store)
+  dialect: 'postgres',        // Required: 'postgres' | 'mysql' | 'sqlite'
+  tablePrefix: 'hitlimit',    // Table name prefix (default)
+  cleanupInterval: 60000,     // Cleanup every 60s (default)
+  skipTableCreation: false    // Set true if you create the tables yourself
 &#125;)</code></pre>
   </div>
 

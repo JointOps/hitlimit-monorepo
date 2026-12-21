@@ -208,12 +208,14 @@ Every option with its default: [configuration reference](https://hitlimit.jointo
 
 ## Stores
 
-|  | Memory | SQLite | Redis (+ Cluster) | Valkey | DragonflyDB | KiviDB | Postgres | MongoDB | MySQL | Upstash | Cloudflare DO |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Node.js** | ✓ | ✓ `better-sqlite3` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `pg` | ✓ `mongodb` | ✓ `mysql2` | ✓ | ✓ |
-| **Bun** | ✓ | ✓ `bun:sqlite` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ Bun SQL | ✓ `mongodb` | ✓ `mysql2` | ✓ | |
+|  | Memory | SQLite | Redis (+ Cluster) | Valkey | DragonflyDB | KiviDB | Postgres | MongoDB | MySQL | Drizzle | Prisma | Upstash | Cloudflare DO |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Node.js** | ✓ | ✓ `better-sqlite3` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `pg` | ✓ `mongodb` | ✓ `mysql2` | ✓ `drizzle-orm` | ✓ `@prisma/client` | ✓ | ✓ |
+| **Bun** | ✓ | ✓ `bun:sqlite` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ `ioredis` | ✓ Bun SQL | ✓ `mongodb` | ✓ `mysql2` | ✓ `drizzle-orm` | ✓ `@prisma/client` | ✓ | |
 
 Drivers from npm are optional peer dependencies: install only the one you use (`bun:sqlite` and Bun SQL ship with Bun). Memory is the default.
+
+The Drizzle and Prisma stores are new in 2.1: they count in your app's Postgres, MySQL or SQLite database through the ORM client you already have.
 
 ```javascript
 app.use(hitlimit())                                                     // Memory (default)
@@ -237,7 +239,7 @@ Picking a rate limiter for code you are writing? The short version:
 
 | Library | Works with | Stores built in |
 |---------|-----------|-----------------|
-| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response`, Bun.serve, Elysia | 11 on Node.js, 10 on Bun |
+| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response`, Bun.serve, Elysia | 13 on Node.js, 12 on Bun |
 | express-rate-limit | Express | memory; others as separate packages |
 | rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |

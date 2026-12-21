@@ -2,9 +2,10 @@
 
 > Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
 > Adapters for Express, Fastify, Hono, NestJS, Koa, h3 (v1 and v2, so Nuxt), the Node.js http module,
-> Web Request/Response handlers, Bun.serve and Elysia; 11 stores (memory, SQLite,
-> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash REST for edge
-> runtimes, Cloudflare Durable Objects on Node.js/Workers). The only runtime
+> Web Request/Response handlers, Bun.serve and Elysia; 13 stores (memory, SQLite,
+> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle and Prisma
+> (new in 2.1), Upstash REST for edge runtimes, Cloudflare Durable Objects on
+> Node.js/Workers; 12 on Bun, which has no Durable Objects store). The only runtime
 > dependency is the project's own types package; frameworks and drivers are
 > optional peer dependencies.
 
@@ -86,6 +87,8 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Postgres Store](https://hitlimit.jointops.dev/docs/stores/postgres.md): pg on Node.js, Bun native SQL on Bun; atomic upserts
 - [MongoDB Store](https://hitlimit.jointops.dev/docs/stores/mongodb.md): findOneAndUpdate upserts, TTL indexes; TLS caveats on Bun
 - [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql.md): mysql2, INSERT ... ON DUPLICATE KEY UPDATE
+- [Drizzle Store](https://hitlimit.jointops.dev/docs/stores/drizzle.md): New in 2.1. Counts through a Drizzle ORM database (tested with node-postgres, mysql2, better-sqlite3; bun:sqlite on Bun) with raw SQL, in the tables of the Postgres/MySQL/SQLite store; works inside your own transaction on Postgres and MySQL
+- [Prisma Store](https://hitlimit.jointops.dev/docs/stores/prisma.md): New in 2.1. Counts through a PrismaClient (tested with Prisma 7 and the driver adapters pg, mariadb, libsql) with raw queries, in the same tables; dialect option required; works inside your own $transaction
 - [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; meant for Workers, Deno, Vercel Edge (tested on Node.js, Bun and workerd against a REST emulator; not on Deno, Vercel Edge or the hosted service)
 - [Cloudflare Durable Objects Store](https://hitlimit.jointops.dev/docs/stores/cloudflare.md): One Durable Object per key, exact counts, no external database; wrangler config and Worker example (Node.js package)
 - [Custom Stores](https://hitlimit.jointops.dev/docs/stores/custom.md): Implement hit() and reset() for any backend

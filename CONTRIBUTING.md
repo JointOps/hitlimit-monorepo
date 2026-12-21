@@ -173,14 +173,14 @@ bun test test/stores/memory.test.ts
 ```
 packages/hitlimit/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash, cloudflare
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash, cloudflare
 ├── adapters/       # express, fastify, hono, node, nest, koa, h3, web
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 
 packages/hitlimit-bun/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash
 ├── adapters/       # bun-serve, elysia, hono
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests

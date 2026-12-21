@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Drizzle store** (`@joint-ops/hitlimit/stores/drizzle`, `@joint-ops/hitlimit-bun/stores/drizzle`) — `drizzleStore({ db, dialect?, tablePrefix?, skipTableCreation?, cleanupInterval? })` counts through a Drizzle ORM database you already have, in the tables of the Postgres, MySQL or SQLite store and with the same statements. It runs raw SQL through Drizzle and uses no schema model; the dialect is read from `db`. `db` may be the `tx` of your own `db.transaction()` on Postgres or MySQL: your commit or rollback then decides, a lock conflict is never retried (a `StoreError` for you to retry your transaction) and the store has no cleanup timer; on MySQL that needs `skipTableCreation: true`. `shutdown()` never closes `db`. Optional peer `drizzle-orm >=0.44.0`. Tested with drizzle-orm 0.45 on node-postgres, mysql2 and better-sqlite3 (Node.js) and node-postgres, mysql2 and `bun:sqlite` (Bun); asynchronous SQLite drivers are refused with a `ConfigError` (tested with `drizzle-orm/sqlite-proxy`). No benchmark has been run for it.
+- **Prisma store** (`@joint-ops/hitlimit/stores/prisma`, `@joint-ops/hitlimit-bun/stores/prisma`) — `prismaStore({ client, dialect, tablePrefix?, skipTableCreation?, cleanupInterval? })` counts through a PrismaClient (Prisma 7 with a driver adapter) with `$queryRawUnsafe` / `$executeRawUnsafe`, in the same tables; nothing is added to your Prisma schema. `dialect` (`'postgres'`, `'mysql'` or `'sqlite'`) is required. `client` may be the transaction client of your own `prisma.$transaction()`: your commit or rollback then decides, a lock conflict is never retried and the store has no cleanup timer; on MySQL that needs `skipTableCreation: true`. The store never connects or disconnects the client. Optional peer `@prisma/client >=7.0.0`. Tested with Prisma 7.10 and `@prisma/adapter-pg`, `@prisma/adapter-mariadb` (on MySQL) and `@prisma/adapter-libsql` (a SQLite file), on Node.js 20 and 22 and on Bun. No benchmark has been run for it.
+
 ## [2.0.0] - 2026-12-20
 
 Upgrading from 1.x? The [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) lists every breaking change and what to do about it.

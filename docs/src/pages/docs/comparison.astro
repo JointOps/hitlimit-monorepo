@@ -37,7 +37,7 @@ const libraries: { name: string; runtimes: Rt[]; version: string; license: strin
     deps: '1 (its own types package)',
     frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v1 and v2 (Nuxt), Node.js http, Web Request/Response',
     window: "window: '15m' string or ms",
-    stores: 'Memory, SQLite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects (built in)',
+    stores: 'Memory, SQLite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects, and from 2.1 Drizzle and Prisma (built in)',
   },
   {
     name: 'hitlimit',
@@ -47,7 +47,7 @@ const libraries: { name: string; runtimes: Rt[]; version: string; license: strin
     deps: '1 (its own types package)',
     frameworks: 'Bun.serve, Elysia, Hono',
     window: "window: '15m' string or ms",
-    stores: 'Memory, bun:sqlite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash (built in)',
+    stores: 'Memory, bun:sqlite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, and from 2.1 Drizzle and Prisma (built in)',
   },
   {
     name: 'express-rate-limit',
@@ -234,7 +234,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
   <ul>
     <li>The same options on Fastify, Hono, NestJS, Koa, h3 (Nuxt), Node.js <code>http</code> and Web <code>Request</code>/<code>Response</code> handlers.</li>
-    <li>Eleven stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects), and Redis Cluster support in the Redis store.</li>
+    <li>Thirteen stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash and Cloudflare Durable Objects), and Redis Cluster support in the Redis store.</li>
     <li>Sliding window and token bucket algorithms, weighted requests (<a href="/docs/configuration/cost"><code>cost</code></a>), several limits on one route (<a href="/docs/configuration/limits"><code>limits</code></a>), <a href="/docs/configuration/queue">queueing</a> and a <a href="/docs/configuration/fallback">fallback store</a>.</li>
     <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
     <li><code>'15m'</code>-style windows.</li>
@@ -252,7 +252,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What rate-limiter-flexible has that hitlimit does not:</strong></p>
   <ul>
     <li><code>penalty</code>, <code>reward</code>, <code>set</code> and <code>block</code> methods. (Both have weighted requests, rate-limiter-flexible's points and hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>, and both can read and clear a key: its <code>get</code> and <code>delete</code>, hitlimit's <a data-runtime-inline="node" href="/docs/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a><a data-runtime-inline="bun" href="/docs/bun/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a>.)</li>
-    <li>More backends: Memcached, DynamoDB, Prisma, Drizzle, etcd, and Node.js cluster or PM2 without an external store.</li>
+    <li>More backends: Memcached, DynamoDB, etcd, and Node.js cluster or PM2 without an external store.</li>
     <li><code>BurstyRateLimiter</code>, <code>RateLimiterUnion</code>, and allow/deny-list and timeout wrappers. (Both can queue requests instead of rejecting them, its <code>RateLimiterQueue</code> and hitlimit's <a href="/docs/configuration/queue"><code>queue</code></a>, and both can keep limiting while the store is down, its insurance limiter and hitlimit's <a href="/docs/configuration/fallback"><code>fallback</code></a>.)</li>
     <li>In-memory blocking to avoid store round-trips for blocked keys.</li>
     <li>A documented Deno example.</li>
@@ -260,7 +260,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that rate-limiter-flexible does not:</strong></p>
   <ul>
     <li>Ready-made middleware for each framework, including the 429 response and the rate limit headers; with rate-limiter-flexible you call <code>consume()</code> and write those yourself.</li>
-    <li><span data-runtime-inline="node">A Cloudflare Durable Objects store and stores</span><span data-runtime-inline="bun">Stores</span> named for DragonflyDB and KiviDB (both speak the Redis protocol, so its Redis limiter may work with them; we have not tested that)<span data-runtime-inline="bun">, and a dedicated Bun package that uses <code>bun:sqlite</code></span>. (Both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB and MySQL.)</li>
+    <li><span data-runtime-inline="node">A Cloudflare Durable Objects store and stores</span><span data-runtime-inline="bun">Stores</span> named for DragonflyDB and KiviDB (both speak the Redis protocol, so its Redis limiter may work with them; we have not tested that)<span data-runtime-inline="bun">, and a dedicated Bun package that uses <code>bun:sqlite</code></span>. (Both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle and Prisma.)</li>
     <li>Sliding window and token bucket as an <code>algorithm</code> option.</li>
     <li>Counting only failed or only successful responses as an option (<a href="/docs/configuration/skip-responses"><code>skipSuccessfulRequests</code></a>); with rate-limiter-flexible you give points back yourself with <code>reward</code>.</li>
     <li>Named tiers and <code>'15m'</code>-style windows.</li>
@@ -299,7 +299,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </p>
   <p><strong>What hitlimit has that @fastify/rate-limit does not:</strong></p>
   <ul>
-    <li>Built-in stores beyond memory and Redis: SQLite, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects.</li>
+    <li>Built-in stores beyond memory and Redis: SQLite, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects.</li>
     <li>Sliding window and token bucket algorithms, weighted requests, several limits on one route, queueing, a fallback store, and counting only failed or successful responses.</li>
     <li>Named tiers, and the same configuration on other frameworks.</li>
   </ul>
@@ -322,7 +322,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that @upstash/ratelimit does not:</strong></p>
   <ul>
     <li>Framework middleware that writes the 429 and the rate limit headers; with @upstash/ratelimit you call <code>limit()</code> and do that yourself.</li>
-    <li>Stores other than Upstash: memory, SQLite, self-hosted Redis or Redis Cluster, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL<span data-runtime-inline="node">, Cloudflare Durable Objects</span>. hitlimit's own <a href="/docs/stores/upstash">Upstash store</a> also talks to Upstash over REST.</li>
+    <li>Stores other than Upstash: memory, SQLite, self-hosted Redis or Redis Cluster, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma<span data-runtime-inline="node">, Cloudflare Durable Objects</span>. hitlimit's own <a href="/docs/stores/upstash">Upstash store</a> also talks to Upstash over REST.</li>
     <li>Tiers, bans after repeated violations, groups, several limits on one route and a fallback store.</li>
   </ul>
 

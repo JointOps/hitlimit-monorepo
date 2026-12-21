@@ -2,7 +2,8 @@
 /**
  * Landing page feature comparison. Each cell was checked against the published
  * package at the version named under the table (the same versions the benchmarks
- * install). Re-check every row when a version below changes.
+ * install). Re-check every row when a version below changes. The hitlimit column
+ * is this repository: 2.0.0 plus the Drizzle and Prisma stores, which are new in 2.1.
  *
  *   true / false   has it / does not
  *   string         what you get instead; `good` marks it as a full answer
@@ -16,7 +17,7 @@ const rows: { name: string; cells: [Cell, Cell, Cell, Cell]; gap?: boolean }[] =
   { name: 'Framework adapters', cells: [t('8 on Node.js, 3 on Bun', true), t('Express'), t('None, you write the middleware'), t('NestJS')] },
   { name: 'A 15 minute window', cells: [t("'15m'", true), t('900000 (ms)'), t('900 (seconds)'), t('minutes(15)', true)] },
   { name: 'Algorithms', cells: [t('Fixed, sliding, token bucket', true), t('Fixed window'), t('Fixed window, plus a burst wrapper'), t('Each hit expires on its own*')] },
-  { name: 'Stores in the package', cells: [t('11 (10 on Bun)', true), t('Memory; others are separate packages'), t('15', true), t('Memory; others are separate packages')] },
+  { name: 'Stores in the package', cells: [t('13 (12 on Bun)', true), t('Memory; others are separate packages'), t('15', true), t('Memory; others are separate packages')] },
   { name: 'Limits per plan or tier', cells: [t('tiers option', true), t('limit as a function'), t('One limiter per plan'), t('limit as a function')] },
   { name: 'Ban repeat offenders', cells: [true, false, true, true] },
   { name: 'Weighted requests', cells: [true, false, true, false] },
@@ -24,7 +25,7 @@ const rows: { name: string; cells: [Cell, Cell, Cell, Cell]; gap?: boolean }[] =
   { name: 'Fallback store during an outage', cells: [true, t('Fail open only'), true, false] },
   { name: 'Skip successful or failed responses', cells: [true, true, t('Manual'), false] },
   { name: 'Rate limit headers', cells: [t('RateLimit-* and X-RateLimit-*', true), t('RateLimit-* and X-RateLimit-*', true), t('Manual'), t('X-RateLimit-* only')] },
-  { name: 'Memcached, DynamoDB, Prisma, Drizzle, etcd', cells: [t('Not built in; custom store'), t('Custom store'), true, t('Custom storage')], gap: true },
+  { name: 'Memcached, DynamoDB, etcd', cells: [t('Not built in; custom store'), t('Custom store'), true, t('Custom storage')], gap: true },
 ];
 ---
 
@@ -67,7 +68,7 @@ const rows: { name: string; cells: [Cell, Cell, Cell, Cell]; gap?: boolean }[] =
     </div>
 
     <p class="cmp-note">
-      hitlimit 2.0.0, express-rate-limit 8.7.6, rate-limiter-flexible 11.8.0, @nestjs/throttler 6.8.0. Later releases may differ.
+      hitlimit 2.0.0 plus the Drizzle and Prisma stores, which are new in 2.1 (2.0.0 has 11 stores, 10 on Bun), express-rate-limit 8.7.6, rate-limiter-flexible 11.8.0, @nestjs/throttler 6.8.0. Later releases may differ.
       *@nestjs/throttler's built-in storage drops each hit one <code>ttl</code> after it was counted.
       <a href="/docs/comparison">Full comparison, with @fastify/rate-limit, @upstash/ratelimit, hono-rate-limiter and elysia-rate-limit</a>
     </p>
