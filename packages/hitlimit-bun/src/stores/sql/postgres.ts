@@ -212,7 +212,7 @@ export async function sendHitWithBan(send: () => Promise<any[]>, banExpiresAt: n
 }
 
 /** The error and the errors it wraps (`cause`), as ORMs wrap the driver's error. */
-function causes(err: unknown): any[] {
+export function errorChain(err: unknown): any[] {
   const errors: any[] = []
   let e: any = err
   while (e !== null && typeof e === 'object' && !errors.includes(e) && errors.length < 10) {
@@ -235,7 +235,7 @@ function causes(err: unknown): any[] {
  * The SQLSTATE is `code` in node-postgres and what Prisma reports, `errno` in Bun's client.
  */
 export function isConcurrentCreateError(err: unknown): boolean {
-  return causes(err).some(e => {
+  return errorChain(err).some(e => {
     const states = [e.code, e.errno, e.meta?.code].filter(c => c != null).map(String)
     const message = typeof e.message === 'string' ? e.message : ''
     if (states.includes('42P07')) return true
@@ -267,6 +267,25 @@ export async function creatingTables(create: () => Promise<void>): Promise<void>
       return await create()
     } catch (err) {
       if (attempt >= CREATE_TABLES_ATTEMPTS || !isConcurrentCreateError(err)) throw err
+    }
+  }
+}
+
+/**
+ * `creatingTables` with a memory, one per store. A creation that still clashes after every
+ * run is not a race: something else has the name (a type called `<prefix>_hits`, say), and
+ * sending it again cannot help. That error is kept, and every later call is refused with it
+ * at once, with nothing sent: until the clash is removed and the store is made again.
+ */
+export function tableCreator(): (create: () => Promise<void>) => Promise<void> {
+  let clash: { error: unknown } | undefined
+  return async create => {
+    if (clash !== undefined) throw clash.error
+    try {
+      await creatingTables(create)
+    } catch (err) {
+      if (isConcurrentCreateError(err)) clash = { error: err }
+      throw err
     }
   }
 }

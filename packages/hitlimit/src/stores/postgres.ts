@@ -1,6 +1,6 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
-import { VALID_PREFIX, postgresStatements, slidingState, sendHitWithBan, creatingTables } from './sql/postgres.js'
+import { VALID_PREFIX, postgresStatements, slidingState, sendHitWithBan, tableCreator } from './sql/postgres.js'
 import type { PostgresStatements } from './sql/postgres.js'
 
 export interface PostgresStoreOptions {
@@ -20,6 +20,7 @@ class PostgresStore implements HitLimitStore {
   private pool: any
   private cleanupTimer: ReturnType<typeof setInterval> | null = null
   private tablesReady: Promise<void> | null = null
+  private readonly creating = tableCreator()
   private prefix = ''
   private ready: boolean
 
@@ -156,8 +157,9 @@ class PostgresStore implements HitLimitStore {
   // Each statement commits on its own. When another process creates the same tables at the
   // same moment, CREATE TABLE IF NOT EXISTS can fail on the system catalog's unique index:
   // the other process's table is committed by then, and the statements are sent again.
+  // (A clash that is not a race, such as a type with the table's name, is given up once.)
   private createTables(t: string): Promise<void> {
-    return creatingTables(async () => {
+    return this.creating(async () => {
       for (const ddl of postgresStatements(t).ddl) await this.pool.query(ddl)
     })
   }

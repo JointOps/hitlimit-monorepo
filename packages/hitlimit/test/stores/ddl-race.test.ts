@@ -20,13 +20,15 @@ import { sql } from 'drizzle-orm'
 import pg from 'pg'
 import mysql from 'mysql2/promise'
 import { drizzle as drizzlePg } from 'drizzle-orm/node-postgres'
+import { drizzle as drizzlePgProxy } from 'drizzle-orm/pg-proxy'
 import { drizzle as drizzleMysql } from 'drizzle-orm/mysql2'
+import { StoreError } from '@joint-ops/hitlimit-types'
 import { postgresStore } from '../../src/stores/postgres.js'
 import { mysqlStore } from '../../src/stores/mysql.js'
 import { drizzleStore } from '../../src/stores/drizzle.js'
 import { prismaStore } from '../../src/stores/prisma.js'
 import { sqlStore, type SqlExecutor } from '../../src/stores/sql/store.js'
-import { postgresStatements } from '../../src/stores/sql/postgres.js'
+import { postgresStatements, CREATE_TABLES_ATTEMPTS } from '../../src/stores/sql/postgres.js'
 import { pgExecutor, mysqlExecutor, sqliteExecutor } from './sql/executors.js'
 import { describeDdlRace, describeCreatingTables, type DdlRaceCase } from './ddl-race.suite.js'
 
@@ -80,6 +82,50 @@ describeDdlRace(t, pgCase("sqlStore('postgres')", (pool, tablePrefix) => sqlStor
 describeDdlRace(t, pgCase('drizzleStore (node-postgres)', (pool, tablePrefix) => drizzleStore({ db: drizzlePg(pool), tablePrefix, cleanupInterval: HOUR })))
 
 for (const c of EXTRA_POSTGRES) describeDdlRace(t, c)
+
+// A Drizzle driver with no transactions: the HTTP proxy driver, here forwarding to a pool.
+const pgProxy = (pool: any): any => drizzlePgProxy(async (text: string, params: any[], method: string) => {
+  const result = await pool.query({ text, values: params, rowMode: method === 'all' ? 'array' : undefined })
+  return { rows: result.rows }
+})
+
+describeDdlRace(t, pgCase('drizzleStore (pg-proxy: no transactions)', (pool, tablePrefix) => drizzleStore({ db: pgProxy(pool), tablePrefix, cleanupInterval: HOUR })))
+
+describe('drizzleStore on a driver without transactions (pg-proxy)', () => {
+  let pool: any
+  let prefix = ''
+  let setupError: Error | undefined
+  beforeAll(async () => {
+    try { pool = await pgPool() } catch (err) { setupError = err as Error }
+  }, 30_000)
+  afterAll(async () => {
+    if (pool === undefined) return
+    if (prefix !== '') await pgDrop(pool, [prefix]).catch(() => {})
+    await pool.end()
+  }, 30_000)
+
+  it('the database is reachable in CI', () => {
+    if (!process.env.CI) return
+    expect(setupError?.message ?? null).toBe(null)
+  })
+
+  it('the driver refuses a transaction', async () => {
+    if (pool === undefined) return
+    await expect(pgProxy(pool).transaction(async () => {})).rejects.toThrow(/not supported/i)
+  })
+
+  it('creates its tables and counts', async () => {
+    if (pool === undefined) return
+    prefix = `hl_race_proxy_${Date.now().toString(36)}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
+    const store = drizzleStore({ db: pgProxy(pool), tablePrefix: prefix, cleanupInterval: HOUR })
+    try {
+      expect((await store.hit('k', 60_000, 10)).count).toBe(1)
+      expect((await store.hit('k', 60_000, 10)).count).toBe(2)
+    } finally {
+      store.shutdown?.()
+    }
+  })
+})
 
 // --- MySQL ------------------------------------------------------------------------------
 
@@ -182,6 +228,116 @@ describe('sqlStore: how the tables are created', () => {
     ])
   })
 
+  it('postgres: an executor whose transaction does not work (a proxy driver) creates the tables with query, and does not try the transaction again', async () => {
+    const s = postgresStatements('hl')
+    const sent: string[] = []
+    let transactions = 0
+    let down = true
+    const ex: SqlExecutor = {
+      query: async text => {
+        if (down) throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' })
+        sent.push(text)
+        if (text === s.ddl[2] && sent.filter(t => t === text).length === 1) {
+          throw Object.assign(new Error('duplicate key value violates unique constraint "pg_type_typname_nsp_index"'), { code: '23505' })
+        }
+        return text === s.hit ? [{ count: sent.filter(t => t === s.hit).length, reset_at: 1 }] : []
+      },
+      transaction: async () => { transactions++; throw new Error('Transactions are not supported by the Postgres Proxy driver') }
+    }
+    const store = sqlStore('postgres', ex, { tablePrefix: 'hl', cleanupInterval: HOUR })
+    try {
+      // the database is not there: neither way works, and nothing is concluded about the transaction
+      await expect(store.hit('k', 60_000, 10)).rejects.toBeInstanceOf(StoreError)
+      const before = transactions
+      expect(before).toBeGreaterThan(0)
+      down = false
+      // a creation that lost the race is sent again here too
+      expect((await store.hit('k', 60_000, 10)).count).toBe(1)
+      expect((await store.hit('k', 60_000, 10)).count).toBe(2)
+      expect(transactions).toBe(before + 1)
+      expect(sent).toEqual([s.ddl[0], s.ddl[1], s.ddl[2], ...s.ddl, s.hit, s.hit])
+      expect(sent).not.toContain(s.ddlLock)
+    } finally {
+      store.shutdown?.()
+    }
+  })
+
+  it('postgres: once query has worked where the transaction did not, a later setup attempt goes straight to query', async () => {
+    const s = postgresStatements('hl')
+    let transactions = 0
+    let refuse = true
+    const ex: SqlExecutor = {
+      query: async text => {
+        if (text === s.ddl[4] && refuse) throw Object.assign(new Error('permission denied for schema public'), { code: '42501' })
+        return []
+      },
+      transaction: async () => { transactions++; throw new Error('Transactions are not supported') }
+    }
+    const store = sqlStore('postgres', ex, { tablePrefix: 'hl', cleanupInterval: HOUR })
+    try {
+      await expect(store.isBanned!('k')).rejects.toBeInstanceOf(StoreError)
+      await expect(store.isBanned!('k')).rejects.toBeInstanceOf(StoreError)
+      refuse = false
+      expect(await store.isBanned!('k')).toBe(false)
+      expect(transactions).toBe(1)
+    } finally {
+      store.shutdown?.()
+    }
+  })
+
+  it('postgres: a transaction that fails after a statement was sent in it is not replaced by query', async () => {
+    const sent: string[] = []
+    const ex: SqlExecutor = {
+      query: async text => { sent.push(text); return [] },
+      transaction: async fn => fn({ query: async () => { throw Object.assign(new Error('permission denied for schema public'), { code: '42501' }) } })
+    }
+    const store = sqlStore('postgres', ex, { tablePrefix: 'hl', cleanupInterval: HOUR })
+    await expect(store.isBanned!('k')).rejects.toBeInstanceOf(StoreError)
+    store.shutdown?.()
+    expect(sent).toEqual([])
+  })
+
+  it('postgres, in a caller\'s transaction: a transaction that does not work is not replaced by query', async () => {
+    const sent: string[] = []
+    const ex: SqlExecutor = {
+      nested: true,
+      query: async text => { sent.push(text); return [] },
+      transaction: async () => { throw new Error('no savepoint') }
+    }
+    const store = sqlStore('postgres', ex, { tablePrefix: 'hl', cleanupInterval: HOUR })
+    await expect(store.isBanned!('k')).rejects.toBeInstanceOf(StoreError)
+    store.shutdown?.()
+    expect(sent).toEqual([])
+  })
+
+  // Not a race: something else has the name (a type called hl_hits). Sending the creation
+  // again cannot help, so it is given up once, and later calls are refused without sending.
+  for (const kind of ['sqlStore', 'postgresStore'] as const) {
+    it(`${kind}: a creation that still clashes after ${CREATE_TABLES_ATTEMPTS} runs is not sent again by later calls`, async () => {
+      let creates = 0
+      const clash = () => Object.assign(new Error('type "hl_hits" already exists'), { code: '42710' })
+      const refuse = (text: string) => { if (/CREATE TABLE IF NOT EXISTS hl_hits /.test(text)) { creates++; throw clash() } }
+      const store = kind === 'sqlStore'
+        ? sqlStore('postgres', {
+          query: async text => { refuse(text); return [] },
+          transaction: async fn => fn({ query: async text => { refuse(text); return [] } })
+        }, { tablePrefix: 'hl', cleanupInterval: HOUR })
+        : postgresStore({ pool: { query: async (q: any) => { refuse(typeof q === 'string' ? q : q.text); return { rows: [], rowCount: 0 } } }, tablePrefix: 'hl', cleanupInterval: HOUR })
+      try {
+        const first: any = await store.isBanned!('k').catch((err: unknown) => err)
+        expect(String(first?.message)).toContain('type "hl_hits" already exists')
+        expect(creates).toBe(CREATE_TABLES_ATTEMPTS)
+        for (let i = 0; i < 3; i++) {
+          const later: any = await store.isBanned!('k').catch((err: unknown) => err)
+          expect(String(later?.message)).toContain('type "hl_hits" already exists')
+        }
+        expect(creates).toBe(CREATE_TABLES_ATTEMPTS)
+      } finally {
+        store.shutdown?.()
+      }
+    })
+  }
+
   it('the lock is one per prefix and schema, whatever the case of the prefix', () => {
     expect(postgresStatements('HL_App').ddlLock).toBe(postgresStatements('hl_app').ddlLock)
     expect(postgresStatements('hl_app').ddlLock).not.toBe(postgresStatements('hl').ddlLock)
@@ -257,12 +413,14 @@ for (const [peers, peer] of [
 ] as const) {
   describe(`drizzleStore in a caller's Postgres transaction, with ${peers} creating the same tables`, () => {
     let pools: any[] = []
+    let setupError: Error | undefined
     const prefixes: string[] = []
 
     beforeAll(async () => {
       try {
         for (let i = 0; i < 5; i++) pools.push(await pgPool())
-      } catch {
+      } catch (err) {
+        setupError = err as Error
         for (const pool of pools) await pool.end().catch(() => {})
         pools = []
       }
@@ -272,6 +430,12 @@ for (const [peers, peer] of [
       if (pools.length > 0) await pgDrop(pools[0], prefixes).catch(() => {})
       for (const pool of pools) await pool.end().catch(() => {})
     }, 60_000)
+
+    it('the database is reachable in CI', () => {
+      if (!process.env.CI) return
+      expect(setupError?.message ?? null).toBe(null)
+      expect(pools.length).toBe(5)
+    })
 
     it('the call in the transaction succeeds and the transaction commits, 10 times', async () => {
       if (pools.length === 0) return
@@ -306,6 +470,7 @@ for (const [peers, peer] of [
 
 describe('the Postgres table creation lock, against the database', () => {
   let pools: any[] = []
+  let setupError: Error | undefined
   const prefixes: string[] = []
   const fresh = (): string => {
     const prefix = `hl_race_lock_${Date.now().toString(36)}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
@@ -319,7 +484,8 @@ describe('the Postgres table creation lock, against the database', () => {
   beforeAll(async () => {
     try {
       for (let i = 0; i < 2; i++) pools.push(await pgPool())
-    } catch {
+    } catch (err) {
+      setupError = err as Error
       for (const pool of pools) await pool.end().catch(() => {})
       pools = []
     }
@@ -329,6 +495,12 @@ describe('the Postgres table creation lock, against the database', () => {
     if (pools.length > 0) await pgDrop(pools[0], prefixes).catch(() => {})
     for (const pool of pools) await pool.end().catch(() => {})
   }, 60_000)
+
+  it('the database is reachable in CI', () => {
+    if (!process.env.CI) return
+    expect(setupError?.message ?? null).toBe(null)
+    expect(pools.length).toBe(2)
+  })
 
   it('is taken while a table is missing, until the transaction ends, and not once they are all there', async () => {
     if (pools.length === 0) return

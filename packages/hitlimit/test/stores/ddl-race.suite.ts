@@ -77,12 +77,14 @@ export function describeDdlRace<C>(t: TestApi, c: DdlRaceCase<C>): void {
 
   describe(`${c.name}: tables created by several stores at once`, () => {
     let connections: C[] = []
+    let setupError: Error | undefined
     const prefixes: string[] = []
 
     beforeAll(async () => {
       try {
         for (let i = 0; i < n; i++) connections.push(await c.connect())
-      } catch {
+      } catch (err) {
+        setupError = err as Error
         for (const connection of connections) await Promise.resolve(c.close(connection)).catch(() => {})
         connections = []
       }
@@ -92,6 +94,14 @@ export function describeDdlRace<C>(t: TestApi, c: DdlRaceCase<C>): void {
       if (connections.length > 0) await c.drop(connections[0], prefixes).catch(() => {})
       for (const connection of connections) await Promise.resolve(c.close(connection)).catch(() => {})
     }, 60_000)
+
+    // The test below returns early when the database is not there. In CI it is there (a
+    // service container of each job that runs this file), so there it must answer.
+    it('the database is reachable in CI', () => {
+      if (!process.env.CI) return
+      expect(setupError?.message ?? null).toBe(null)
+      expect(connections.length).toBe(n)
+    })
 
     it(`the first call of each of ${n} stores succeeds, with a fresh prefix, ${rounds} times`, async () => {
       if (connections.length === 0) return

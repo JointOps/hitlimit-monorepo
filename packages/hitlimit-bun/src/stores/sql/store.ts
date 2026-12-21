@@ -1,6 +1,6 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
-import { postgresStatements, slidingState, sendHitWithBan, creatingTables } from './postgres.js'
+import { postgresStatements, slidingState, sendHitWithBan, tableCreator, errorChain } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
 import { mysqlStatements, bucketValues, convertMySQLKeyColumns, checkMySQLKey } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
@@ -50,6 +50,13 @@ export interface SqlExecutor extends SqlQuery {
    *   wait timeout or SQLITE_BUSY / SQLITE_LOCKED (unless `nested` is set).
    *
    * The store never nests transactions and never calls `query` from inside fn.
+   *
+   * Postgres also creates its tables in one (`skipTableCreation` aside): an advisory lock,
+   * then each CREATE TABLE IF NOT EXISTS. An executor that has no transactions (an HTTP or
+   * proxy driver) may reject from `transaction` without calling fn: the store then creates
+   * the tables with `query`, one statement at a time, and every other Postgres operation
+   * is a single `query` anyway. Not when `nested` is set: there the rejection is the
+   * store's error.
    */
   transaction<T>(fn: (tx: SqlQuery) => Promise<T>): Promise<T>
   /**
@@ -75,15 +82,7 @@ export interface SqlStoreOptions {
 // --- errors -------------------------------------------------------------------------------
 
 /** The error and the errors it wraps (`cause`), as ORMs wrap the driver's error. */
-function chain(err: unknown): any[] {
-  const errors: any[] = []
-  let e: any = err
-  while (e !== null && typeof e === 'object' && !errors.includes(e) && errors.length < 10) {
-    errors.push(e)
-    e = e.cause
-  }
-  return errors
-}
+const chain = errorChain
 
 /** code, errno, and the code an ORM reports for the database (Prisma's `meta.code`), as strings. */
 const codes = (e: any): string[] => [e.code, e.errno, e.meta?.code].filter(c => c != null).map(String)
@@ -170,6 +169,9 @@ abstract class BaseSqlStore {
   readonly supportsCost = true
   private ready: boolean
   private tablesReady: Promise<void> | null = null
+  /** Postgres: the executor's transaction rejected before fn ran, and `query` works. */
+  private noTransaction = false
+  private readonly creating = tableCreator()
   private cleanupTimer: ReturnType<typeof setInterval> | null
 
   constructor(
@@ -215,16 +217,38 @@ abstract class BaseSqlStore {
   // an error would have had to be rolled back. A store that creates without the lock (the
   // driver stores, hitlimit 2.0.0) can still win the race: that error rolled the
   // transaction (or the executor's savepoint) back, and the creation runs again.
+  //
+  // An executor without transactions (Drizzle's HTTP and proxy drivers) rejects before
+  // anything was sent. The tables are then created as the driver stores create them: each
+  // statement on its own, and the creation sent again when it lost the race. Once a
+  // statement has gone through that way, the transaction is not tried again by this store.
+  // (A database that is down fails both ways and decides nothing.) Never inside a caller's
+  // transaction: without a savepoint, a lost race would abort it.
   private async createSchema(): Promise<void> {
     const { ddl, ddlLock } = this.common
     if (ddlLock === undefined) {
       for (const text of ddl) await this.q(text, [])
       return
     }
-    await creatingTables(() => this.tx(async tx => {
-      await tx.query(ddlLock, [])
-      for (const text of ddl) await tx.query(text, [])
-    }))
+    if (!this.noTransaction) {
+      let sent = false
+      try {
+        await this.creating(() => this.tx(async tx => {
+          sent = true
+          await tx.query(ddlLock, [])
+          for (const text of ddl) await tx.query(text, [])
+        }))
+        return
+      } catch (err) {
+        if (sent || this.ex.nested === true) throw err
+      }
+    }
+    await this.creating(async () => {
+      for (const text of ddl) {
+        await this.q(text, [])
+        this.noTransaction = true
+      }
+    })
   }
 
   /** Runs once the tables are there, before the store is ready. */
