@@ -226,5 +226,8 @@
     "DELETE FROM hitlimit_violations WHERE reset_at <= ?",
     "DELETE FROM hitlimit_buckets WHERE expires_at <= ?",
     "DELETE FROM hitlimit_sliding WHERE expires_at <= ?"
+  ],
+  "postgresSetup": [
+    "SELECT CASE WHEN to_regclass(quote_ident(current_schema()) || '.hl_hits') IS NULL OR to_regclass(quote_ident(current_schema()) || '.hl_bans') IS NULL OR to_regclass(quote_ident(current_schema()) || '.hl_violations') IS NULL OR to_regclass(quote_ident(current_schema()) || '.hl_buckets') IS NULL OR to_regclass(quote_ident(current_schema()) || '.hl_sliding') IS NULL THEN pg_advisory_xact_lock(1751935348, hashtext(current_schema() || '.hl'))::text END AS locked"
   ]
 }

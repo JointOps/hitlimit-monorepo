@@ -66,9 +66,23 @@ class MySQLStore implements HitLimitStore {
   }
 
   private async createTables(): Promise<void> {
-    for (const ddl of this.s.ddl) await this.pool.execute(ddl)
+    for (const ddl of this.s.ddl) await this.createTable(ddl)
     // Tables created before 2.1 have a VARCHAR key column: made binary here (never rejects).
     await convertMySQLKeyColumns(this.s, async text => (await this.pool.execute(text))[0])
+  }
+
+  // When several processes create the same table at the same moment, the server may refuse
+  // one CREATE TABLE IF NOT EXISTS as a deadlock victim (seldom). Nothing was created by
+  // it, and it is sent again.
+  private async createTable(ddl: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.pool.execute(ddl)
+        return
+      } catch (err: any) {
+        if ((err?.code !== 'ER_LOCK_DEADLOCK' && err?.errno !== 1213) || attempt >= 5) throw err
+      }
+    }
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
