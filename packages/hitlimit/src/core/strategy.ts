@@ -515,11 +515,13 @@ export async function checkWithStrategy<TRequest>(
   tierName: string | undefined,
   limit: number,
   windowMs: number,
-  abort?: AbortHook
+  abort?: AbortHook,
+  costOverride?: number
 ): Promise<HitLimitResult> {
-  const cost = typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : (config.cost ?? 1)
-  // info.cost is reported when the cost option is used
-  const reportedCost = config.cost === undefined || config.cost === 1 ? undefined : cost
+  // consume(key) passes its cost and no request, so the cost function is never called without one
+  const cost = costOverride ?? (typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : (config.cost ?? 1))
+  // info.cost is reported when the cost option (or a cost passed to consume) is used
+  const reportedCost = (config.cost === undefined || config.cost === 1) && (costOverride === undefined || costOverride === 1) ? undefined : cost
   const store = config.store
 
   // A ban: the numbers describe the first rule with limits

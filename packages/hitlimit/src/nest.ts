@@ -13,16 +13,19 @@ import {
 import { DiscoveryModule, DiscoveryService, Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish, type FinishableResponse } from './core/refund.js'
-import { limiterControls, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
+
+export type { ConsumeOptions, ConsumeResult }
 
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
 export const HITLIMIT_ROUTE_OPTIONS = 'HITLIMIT_ROUTE_OPTIONS'
@@ -360,6 +363,13 @@ class Limiters {
     }
   }
 
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    const limiter = this.limiters.find(l => l.route === route)
+    // Counting nothing for an unknown route would let everything through
+    if (!limiter) return Promise.reject(new ConfigError(`consume(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls.consume(key, options)
+  }
+
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
@@ -444,6 +454,14 @@ export class HitLimitGuard implements CanActivate {
     return this.limiters.reset(keyOrRequest, route)
   }
 
+  /**
+   * Counts the key on the module counter (or `route`'s) without a request. See
+   * {@link HitLimitService.consume}.
+   */
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    return this.limiters.consume(key, options, route)
+  }
+
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
     const check = this.limiters.checkFor(context.getHandler(), context.getClass(), this.reflector)
     const http = context.switchToHttp()
@@ -504,6 +522,16 @@ export class HitLimitService implements OnModuleInit {
    */
   reset(keyOrRequest: string | Request, route?: string): Promise<void> {
     return this.limiters.reset(keyOrRequest, route)
+  }
+
+  /**
+   * Counts the key on the module counter (or `route`'s) as the guard counts a request
+   * resolving to it, for code without a request (a queue consumer, a scheduled job), and says
+   * whether it is within the limit. Requests and `consume` share one count. An unknown `route`
+   * is a `ConfigError`. Options and semantics: {@link LimiterControls.consume}.
+   */
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    return this.limiters.consume(key, options, route)
   }
 }
 

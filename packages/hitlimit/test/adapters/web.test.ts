@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { createHitLimit, withHitLimit, memoryStore } from '../../src/web.js'
+import { createHitLimit, withHitLimit, memoryStore, type WebHitLimiter } from '../../src/web.js'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const req = (headers: Record<string, string> = {}, path = '/') =>
@@ -411,5 +411,45 @@ describe('Web adapter: withHitLimit()', () => {
     expect(res.headers.get('ratelimit-limit')).toBe('1')
     expect(res.headers.get('x-ratelimit-limit')).toBeNull()
     expect((await handler(req())).status).toBe(429)
+  })
+})
+
+describe('Web adapter: get, reset and consume with a string need no context', () => {
+  // Compile-time checks (`npx tsc --noEmit --strict --target ES2022 --module ESNext
+  // --moduleResolution bundler --skipLibCheck test/adapters/web.test.ts` fails if they drift):
+  // a limiter whose context is required still takes a plain key without one, and still
+  // requires the context with a request.
+  type Env = { region: string }
+  const typeChecks = (limiter: WebHitLimiter<Env>, request: Request, env: Env, keyOrRequest: string | Request) => [
+    limiter.get('user:42'),
+    limiter.reset('user:42'),
+    limiter.consume('user:42', { cost: 2 }),
+    limiter.get(request, env),
+    limiter.reset(request, env),
+    limiter.get(keyOrRequest, env),
+    // @ts-expect-error a request still needs its context
+    limiter.get(request),
+    // @ts-expect-error a request still needs its context
+    limiter.reset(request),
+    // @ts-expect-error consume takes a key, not a request
+    limiter.consume(request)
+  ]
+
+  it('a limiter with a required context: the string forms work without it', async () => {
+    const limiter = createHitLimit<Env>({ limit: 2, store: memoryStore(), key: (_r, env) => env.region })
+    expect(await limiter.check(req(), { region: 'eu' })).toBeNull()
+    expect(await limiter.consume('eu')).toMatchObject({ allowed: true, info: { remaining: 0, key: 'eu' } })
+    expect(await limiter.get('eu')).toMatchObject({ remaining: 0 })
+    expect(await limiter.check(req(), { region: 'eu' })).not.toBeNull()
+    await limiter.reset('eu')
+    expect(await limiter.get('eu')).toBeNull()
+    expect(typeof typeChecks).toBe('function')
+  })
+
+  it('consume with the limiter\'s own onStoreError: a ConfigError, as on every adapter', async () => {
+    const limiter = createHitLimit({ store: failingSyncStore(), onStoreError: () => 'deny' })
+    await expect(limiter.consume('k')).rejects.toThrow('consume() cannot call the onStoreError option')
+    expect(await limiter.consume('k', { onStoreError: () => 'deny' })).toEqual({ allowed: false, info: null })
+    expect(await createHitLimit({ store: failingSyncStore() }).consume('k')).toEqual({ allowed: true, info: null })
   })
 })
