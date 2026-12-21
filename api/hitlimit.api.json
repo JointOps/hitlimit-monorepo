@@ -1,0 +1,176 @@
+{
+  ".": {
+    "Algorithm": "export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket';",
+    "BanConfig": "export interface BanConfig { threshold: number; duration: string | number; }",
+    "ConfigError": "export declare class ConfigError extends HitLimitError { constructor(message: string); }",
+    "CostFunction": "export type CostFunction<TRequest = any> = (req: TRequest) => number | Promise<number>;",
+    "DEFAULT_LIMIT": "100",
+    "DEFAULT_MESSAGE": "\"Whoa there! Rate limit exceeded.\"",
+    "DEFAULT_WINDOW": "\"1m\"",
+    "DEFAULT_WINDOW_MS": "60000",
+    "GroupIdResolver": "export type GroupIdResolver<TRequest = any> = (req: TRequest) => string | Promise<string>;",
+    "HeadersConfig": "export interface HeadersConfig { standard?: StandardHeadersMode; legacy?: boolean; retryAfter?: boolean; }",
+    "HitLimitError": "export declare class HitLimitError extends Error { readonly code: ErrorCode; constructor(message: string, code: ErrorCode); }",
+    "HitLimitInfo": "export interface HitLimitInfo { limit: number; remaining: number; resetIn: number; resetAt: number; key: string; tier?: string; banned?: boolean; banExpiresAt?: number; violations?: number; group?: string; cost?: number; policy?: string; fallback?: true; }",
+    "HitLimitMiddleware": "export type HitLimitMiddleware = ((req: Request, res: Response, next: NextFunction) => void | Promise<void>) & LimiterControls<Request>;",
+    "HitLimitOptions": "export interface HitLimitOptions<TRequest = any> { limit?: number; window?: string | number; key?: KeyGenerator<TRequest>; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response?: ResponseConfig | ResponseFormatter; headers?: HeadersConfig; store?: HitLimitStore; onStoreError?: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban?: BanConfig; group?: string | GroupIdResolver<TRequest>; trustProxy?: TrustProxy; ipv6Subnet?: number | false; cost?: number | CostFunction<TRequest>; limits?: LimitRule[]; algorithm?: Algorithm; burst?: number; skipSuccessfulRequests?: boolean; skipFailedRequests?: boolean; isFailure?: (status: number) => boolean; fallback?: boolean | 'memory' | HitLimitStore; fallbackRetry?: string | number; queue?: boolean | QueueOptions; }",
+    "HitLimitResult": "export interface HitLimitResult { allowed: boolean; info: HitLimitInfo; headers: Record<string, string>; body: Record<string, any>; }",
+    "HitLimitStore": "export interface HitLimitStore { isSync?: boolean; hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult; peek?(key: string): Promise<StoreResult | null> | StoreResult | null; supportsCost?: boolean; hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult; hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult; reset(key: string): Promise<void> | void; shutdown?(): Promise<void> | void; isBanned?(key: string): Promise<boolean> | boolean; banExpiresAt?(key: string): Promise<number | null> | number | null; ban?(key: string, durationMs: number): Promise<void> | void; recordViolation?(key: string, windowMs: number): Promise<number> | number; hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> | HitWithBanResult; }",
+    "KeyGenerator": "export type KeyGenerator<TRequest = any> = (req: TRequest) => string | Promise<string>;",
+    "LimitRule": "export interface LimitRule { limit: number; window: string | number; name?: string; }",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "QueueOptions": "export interface QueueOptions { maxWait?: string | number; maxQueue?: number; }",
+    "ResolvedConfig": "export interface ResolvedConfig<TRequest = any> { limit: number; windowMs: number; key: KeyGenerator<TRequest>; ipv6Prefix?: number; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response: ResponseConfig | ResponseFormatter; headers: Required<HeadersConfig>; store: HitLimitStore; onStoreError: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban: { threshold: number; durationMs: number; } | null; group: string | GroupIdResolver<TRequest> | null; cost?: number | CostFunction<TRequest>; algorithm?: Algorithm; limits?: ResolvedLimitRule[] | null; refundWhen?: ((status: number) => boolean) | null; queue?: { maxWaitMs: number; maxQueue: number; } | null; fallback?: { readonly usingFallback: boolean; } | null; }",
+    "ResponseConfig": "export type ResponseConfig = Record<string, any>;",
+    "ResponseFormatter": "export type ResponseFormatter = (info: HitLimitInfo) => Record<string, any>;",
+    "SkipFunction": "export type SkipFunction<TRequest = any> = (req: TRequest) => boolean | Promise<boolean>;",
+    "StandardHeadersMode": "export type StandardHeadersMode = boolean | 'draft-6' | 'draft-7' | 'draft-8';",
+    "StoreError": "export declare class StoreError extends HitLimitError { readonly cause?: Error | undefined; constructor(message: string, cause?: Error | undefined); }",
+    "StoreErrorHandler": "export type StoreErrorHandler<TRequest = any> = (error: Error, req: TRequest) => 'allow' | 'deny' | Promise<'allow' | 'deny'>;",
+    "StoreResult": "export interface StoreResult { count: number; resetAt: number; }",
+    "TierConfig": "export interface TierConfig { limit: number; window?: string | number; }",
+    "TierResolver": "export type TierResolver<TRequest = any> = (req: TRequest) => string | Promise<string>;",
+    "TrustProxy": "export type TrustProxy = boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws';",
+    "checkLimit": "<TRequest>(config: ResolvedConfig<TRequest>, req: TRequest, abort?: AbortHook) => Promise<HitLimitResult>",
+    "hitlimit": "(options?: HitLimitOptions<Request<ParamsDictionary, any, any, ParsedQs, Record<string, any>>>) => HitLimitMiddleware",
+    "ipv6Subnet": "(ip: string, prefix?: number | false) => string",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore"
+  },
+  "./fastify": {
+    "FastifyHitLimitOptions": "export interface FastifyHitLimitOptions extends HitLimitOptions<FastifyRequest> { name?: string; }",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "hitlimit": "(fastify: FastifyInstance<RawServerDefault, IncomingMessage, ServerResponse<IncomingMessage>, FastifyBaseLogger, FastifyTypeProviderDefault>, pluginOptions: FastifyHitLimitOptions) => Promise<void>"
+  },
+  "./h3": {
+    "H3HitLimitHandler": "export type H3HitLimitHandler = ((event: H3Event, next?: () => unknown) => H3HitLimitResult | Promise<H3HitLimitResult>) & LimiterControls<H3Event>;",
+    "H3HitLimitResult": "export type H3HitLimitResult = Record<string, any> | undefined;",
+    "HitLimitInfo": "export interface HitLimitInfo { limit: number; remaining: number; resetIn: number; resetAt: number; key: string; tier?: string; banned?: boolean; banExpiresAt?: number; violations?: number; group?: string; cost?: number; policy?: string; fallback?: true; }",
+    "HitLimitOptions": "export interface HitLimitOptions<TRequest = any> { limit?: number; window?: string | number; key?: KeyGenerator<TRequest>; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response?: ResponseConfig | ResponseFormatter; headers?: HeadersConfig; store?: HitLimitStore; onStoreError?: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban?: BanConfig; group?: string | GroupIdResolver<TRequest>; trustProxy?: TrustProxy; ipv6Subnet?: number | false; cost?: number | CostFunction<TRequest>; limits?: LimitRule[]; algorithm?: Algorithm; burst?: number; skipSuccessfulRequests?: boolean; skipFailedRequests?: boolean; isFailure?: (status: number) => boolean; fallback?: boolean | 'memory' | HitLimitStore; fallbackRetry?: string | number; queue?: boolean | QueueOptions; }",
+    "HitLimitResult": "export interface HitLimitResult { allowed: boolean; info: HitLimitInfo; headers: Record<string, string>; body: Record<string, any>; }",
+    "HitLimitStore": "export interface HitLimitStore { isSync?: boolean; hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult; peek?(key: string): Promise<StoreResult | null> | StoreResult | null; supportsCost?: boolean; hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult; hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult; reset(key: string): Promise<void> | void; shutdown?(): Promise<void> | void; isBanned?(key: string): Promise<boolean> | boolean; banExpiresAt?(key: string): Promise<number | null> | number | null; ban?(key: string, durationMs: number): Promise<void> | void; recordViolation?(key: string, windowMs: number): Promise<number> | number; hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> | HitWithBanResult; }",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "StoreResult": "export interface StoreResult { count: number; resetAt: number; }",
+    "hitlimit": "(options?: HitLimitOptions<H3Event<EventHandlerRequest>>) => H3HitLimitHandler",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore"
+  },
+  "./hono": {
+    "HonoHitLimitMiddleware": "export type HonoHitLimitMiddleware = MiddlewareHandler & LimiterControls<Context>;",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "hitlimit": "(options?: HitLimitOptions<Context<any, any, {}>>) => HonoHitLimitMiddleware"
+  },
+  "./koa": {
+    "HitLimitInfo": "export interface HitLimitInfo { limit: number; remaining: number; resetIn: number; resetAt: number; key: string; tier?: string; banned?: boolean; banExpiresAt?: number; violations?: number; group?: string; cost?: number; policy?: string; fallback?: true; }",
+    "HitLimitOptions": "export interface HitLimitOptions<TRequest = any> { limit?: number; window?: string | number; key?: KeyGenerator<TRequest>; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response?: ResponseConfig | ResponseFormatter; headers?: HeadersConfig; store?: HitLimitStore; onStoreError?: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban?: BanConfig; group?: string | GroupIdResolver<TRequest>; trustProxy?: TrustProxy; ipv6Subnet?: number | false; cost?: number | CostFunction<TRequest>; limits?: LimitRule[]; algorithm?: Algorithm; burst?: number; skipSuccessfulRequests?: boolean; skipFailedRequests?: boolean; isFailure?: (status: number) => boolean; fallback?: boolean | 'memory' | HitLimitStore; fallbackRetry?: string | number; queue?: boolean | QueueOptions; }",
+    "HitLimitResult": "export interface HitLimitResult { allowed: boolean; info: HitLimitInfo; headers: Record<string, string>; body: Record<string, any>; }",
+    "HitLimitStore": "export interface HitLimitStore { isSync?: boolean; hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult; peek?(key: string): Promise<StoreResult | null> | StoreResult | null; supportsCost?: boolean; hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult; hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult; reset(key: string): Promise<void> | void; shutdown?(): Promise<void> | void; isBanned?(key: string): Promise<boolean> | boolean; banExpiresAt?(key: string): Promise<number | null> | number | null; ban?(key: string, durationMs: number): Promise<void> | void; recordViolation?(key: string, windowMs: number): Promise<number> | number; hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> | HitWithBanResult; }",
+    "KoaHitLimitMiddleware": "export type KoaHitLimitMiddleware = ((ctx: Context, next: Next) => Promise<void> | void) & LimiterControls<Context>;",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "StoreResult": "export interface StoreResult { count: number; resetAt: number; }",
+    "hitlimit": "(options?: HitLimitOptions<Context>) => KoaHitLimitMiddleware",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore"
+  },
+  "./loggers/console": {
+    "consoleLogger": "() => HitLimitLogger",
+    "silentLogger": "() => HitLimitLogger"
+  },
+  "./loggers/pino": {
+    "pinoLogger": "(pino: Logger) => HitLimitLogger"
+  },
+  "./loggers/winston": {
+    "winstonLogger": "(winston: Logger) => HitLimitLogger"
+  },
+  "./nest": {
+    "HITLIMIT_OPTIONS": "\"HITLIMIT_OPTIONS\"",
+    "HITLIMIT_ROUTE_OPTIONS": "\"HITLIMIT_ROUTE_OPTIONS\"",
+    "HitLimit": "(options: HitLimitRouteOptions) => MethodDecorator",
+    "HitLimitGuard": "export declare class HitLimitGuard implements CanActivate { private readonly limiters; private readonly reflector; constructor(options: HitLimitModuleOptions, reflector?: Reflector); get(keyOrRequest: string | Request, route?: string): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | Request, route?: string): Promise<void>; canActivate(context: ExecutionContext): boolean | Promise<boolean>; }",
+    "HitLimitModule": "export declare class HitLimitModule { static register(options?: HitLimitModuleOptions): DynamicModule; static registerAsync(options: HitLimitModuleAsyncOptions): DynamicModule; }",
+    "HitLimitModuleAsyncOptions": "export interface HitLimitModuleAsyncOptions { imports?: Type<any>[]; inject?: any[]; useFactory: (...args: any[]) => Promise<HitLimitModuleOptions> | HitLimitModuleOptions; }",
+    "HitLimitModuleOptions": "export interface HitLimitModuleOptions extends HitLimitOptions<Request> { }",
+    "HitLimitRouteOptions": "export interface HitLimitRouteOptions extends HitLimitOptions<Request> { shared?: boolean; }",
+    "HitLimitService": "export declare class HitLimitService implements OnModuleInit { private readonly discovery?; private readonly limiters; constructor(options: HitLimitModuleOptions, discovery?: DiscoveryService | undefined); onModuleInit(): void; get(keyOrRequest: string | Request, route?: string): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | Request, route?: string): Promise<void>; }"
+  },
+  "./node": {
+    "HitLimitInfo": "export interface HitLimitInfo { limit: number; remaining: number; resetIn: number; resetAt: number; key: string; tier?: string; banned?: boolean; banExpiresAt?: number; violations?: number; group?: string; cost?: number; policy?: string; fallback?: true; }",
+    "HitLimitOptions": "export interface HitLimitOptions<TRequest = any> { limit?: number; window?: string | number; key?: KeyGenerator<TRequest>; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response?: ResponseConfig | ResponseFormatter; headers?: HeadersConfig; store?: HitLimitStore; onStoreError?: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban?: BanConfig; group?: string | GroupIdResolver<TRequest>; trustProxy?: TrustProxy; ipv6Subnet?: number | false; cost?: number | CostFunction<TRequest>; limits?: LimitRule[]; algorithm?: Algorithm; burst?: number; skipSuccessfulRequests?: boolean; skipFailedRequests?: boolean; isFailure?: (status: number) => boolean; fallback?: boolean | 'memory' | HitLimitStore; fallbackRetry?: string | number; queue?: boolean | QueueOptions; }",
+    "HitLimitResult": "export interface HitLimitResult { allowed: boolean; info: HitLimitInfo; headers: Record<string, string>; body: Record<string, any>; }",
+    "HitLimitStore": "export interface HitLimitStore { isSync?: boolean; hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult; peek?(key: string): Promise<StoreResult | null> | StoreResult | null; supportsCost?: boolean; hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult; hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult; reset(key: string): Promise<void> | void; shutdown?(): Promise<void> | void; isBanned?(key: string): Promise<boolean> | boolean; banExpiresAt?(key: string): Promise<number | null> | number | null; ban?(key: string, durationMs: number): Promise<void> | void; recordViolation?(key: string, windowMs: number): Promise<number> | number; hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> | HitWithBanResult; }",
+    "HitLimiter": "export interface HitLimiter extends LimiterControls<IncomingMessage> { check(req: IncomingMessage): HitLimitResult | Promise<HitLimitResult>; refund(req: IncomingMessage, status?: number): Promise<void>; }",
+    "LimiterControls": "export interface LimiterControls<TRequest> { get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest): Promise<void> | void; }",
+    "StoreResult": "export interface StoreResult { count: number; resetAt: number; }",
+    "createHitLimit": "(options?: HitLimitOptions<IncomingMessage>) => HitLimiter",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore"
+  },
+  "./stores/cloudflare": {
+    "DurableObjectStore": "export declare class DurableObjectStore implements HitLimitStore { readonly supportsCost = true; private namespace; constructor(namespace: HitLimitDurableObjectNamespace); private call; hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult>; peek(key: string): Promise<StoreResult | null>; hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult>; hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult>; hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult>; isBanned(key: string): Promise<boolean>; banExpiresAt(key: string): Promise<number | null>; ban(key: string, durationMs: number): Promise<void>; recordViolation(key: string, windowMs: number): Promise<number>; reset(key: string): Promise<void>; shutdown(): void; }",
+    "HitLimitDurableObject": "export declare class HitLimitDurableObject { private state; private counter; private alarmAt; private ready; constructor(state: HitLimitDurableObjectState, _env?: unknown); fetch(request: { json(): Promise<unknown>; }): Promise<Response>; alarm(): Promise<void>; private expire; private apply; private persist; }",
+    "HitLimitDurableObjectNamespace": "export interface HitLimitDurableObjectNamespace { idFromName(name: string): any; get(id: any): { fetch(input: string, init?: { method?: string; body?: string; headers?: Record<string, string>; }): Promise<StubResponse>; }; }",
+    "HitLimitDurableObjectState": "export interface HitLimitDurableObjectState { storage: HitLimitDurableObjectStorage; blockConcurrencyWhile<T>(callback: () => Promise<T>): Promise<T>; }",
+    "HitLimitDurableObjectStorage": "export interface HitLimitDurableObjectStorage { get<T = unknown>(key: string): Promise<T | undefined>; put<T>(key: string, value: T): Promise<void>; delete(key: string): Promise<boolean>; getAlarm(): Promise<number | null>; setAlarm(scheduledTime: number | Date): Promise<void>; deleteAlarm(): Promise<void>; }",
+    "durableObjectStore": "(namespace: HitLimitDurableObjectNamespace) => HitLimitStore"
+  },
+  "./stores/dragonfly": {
+    "DragonflyStoreOptions": "export type DragonflyStoreOptions = RedisStoreOptions;",
+    "dragonflyStore": "(options?: RedisStoreOptions) => HitLimitStore"
+  },
+  "./stores/kividb": {
+    "KiviDBStoreOptions": "export type KiviDBStoreOptions = RedisStoreOptions;",
+    "kividbStore": "(options?: RedisStoreOptions) => HitLimitStore"
+  },
+  "./stores/memory": {
+    "MemoryStoreOptions": "export interface MemoryStoreOptions { maxKeys?: number; }",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore"
+  },
+  "./stores/mongodb": {
+    "MongoStoreOptions": "export interface MongoStoreOptions { db: any; collectionPrefix?: string; skipIndexCreation?: boolean; }",
+    "mongoStore": "(options: MongoStoreOptions) => HitLimitStore"
+  },
+  "./stores/mysql": {
+    "MySQLStoreOptions": "export interface MySQLStoreOptions { pool: any; tablePrefix?: string; cleanupInterval?: number; skipTableCreation?: boolean; }",
+    "mysqlStore": "(options: MySQLStoreOptions) => HitLimitStore"
+  },
+  "./stores/postgres": {
+    "PostgresStoreOptions": "export interface PostgresStoreOptions { pool: any; tablePrefix?: string; cleanupInterval?: number; skipTableCreation?: boolean; }",
+    "postgresStore": "(options: PostgresStoreOptions) => HitLimitStore"
+  },
+  "./stores/redis": {
+    "BUCKET_SCRIPT": "\"\\nlocal key = KEYS[1]\\nlocal capacity = tonumber(ARGV[1])\\nlocal rate = tonumber(ARGV[2])\\nlocal cost = tonumber(ARGV[3])\\nlocal time = redis.call('TIME')\\nlocal now = tonumber(time[1]) * 1000 + tonumber(time[2]) / 1000\\nlocal tokens = capacity\\nlocal state = redis.call('HMGET', key, 'tokens', 'ts')\\nif state[1] then\\n tokens = tonumber(state[1]) + math.max(0, now - tonumber(state[2])) * rate\\n if tokens > capacity then tokens = capacity end\\nend\\nif tokens < cost then\\n return {0, string.format('%.17g', tokens)}\\nend\\nif cost == 0 then\\n return {1, string.format('%.17g', tokens)}\\nend\\ntokens = tokens - cost\\nif tokens >= capacity then\\n redis.call('DEL', key)\\n return {1, string.format('%.17g', capacity)}\\nend\\nredis.call('HSET', key, 'tokens', string.format('%.17g', tokens), 'ts', string.format('%.3f', now))\\nredis.call('PEXPIRE', key, math.ceil((capacity - tokens) / rate))\\nreturn {1, string.format('%.17g', tokens)}\\n\"",
+    "HIT_COST_SCRIPT": "\"\\nlocal key = KEYS[1]\\nlocal windowMs = tonumber(ARGV[1])\\nlocal cost = tonumber(ARGV[2])\\nif cost > 0 then\\n local count = redis.call('INCRBY', key, cost)\\n local ttl = redis.call('PTTL', key)\\n if ttl < 0 then\\n redis.call('PEXPIRE', key, windowMs)\\n ttl = windowMs\\n end\\n return {count, ttl}\\nend\\nlocal ttl = redis.call('PTTL', key)\\nif ttl < 0 then\\n return {0, windowMs}\\nend\\nlocal count\\nif cost == 0 then\\n count = tonumber(redis.call('GET', key))\\nelse\\n count = redis.call('INCRBY', key, cost)\\n if count < 0 then\\n redis.call('INCRBY', key, -count)\\n count = 0\\n end\\nend\\nreturn {count, ttl}\\n\"",
+    "HIT_SCRIPT": "\"\\nlocal key = KEYS[1]\\nlocal windowMs = tonumber(ARGV[1])\\nlocal count = redis.call('INCR', key)\\nlocal ttl = redis.call('PTTL', key)\\nif ttl < 0 then\\n redis.call('PEXPIRE', key, windowMs)\\n ttl = windowMs\\nend\\nreturn {count, ttl}\\n\"",
+    "HIT_WITH_BAN_SCRIPT": "\"\\nlocal hitKey = KEYS[1]\\nlocal banKey = KEYS[2]\\nlocal violationKey = KEYS[3]\\nlocal windowMs = tonumber(ARGV[1])\\nlocal limit = tonumber(ARGV[2])\\nlocal banThreshold = tonumber(ARGV[3])\\nlocal banDurationMs = tonumber(ARGV[4])\\n\\n-- Check ban first\\nlocal banTTL = redis.call('PTTL', banKey)\\nif banTTL > 0 then\\n return {-1, banTTL, 1, 0}\\nend\\n\\n-- Hit counter\\nlocal count = redis.call('INCR', hitKey)\\nlocal ttl = redis.call('PTTL', hitKey)\\nif ttl < 0 then\\n redis.call('PEXPIRE', hitKey, windowMs)\\n ttl = windowMs\\nend\\n\\n-- Track violations if over limit\\nlocal banned = 0\\nlocal violations = 0\\nif count > limit then\\n violations = redis.call('INCR', violationKey)\\n local vTTL = redis.call('PTTL', violationKey)\\n if vTTL < 0 then\\n redis.call('PEXPIRE', violationKey, banDurationMs)\\n end\\n if violations >= banThreshold then\\n redis.call('SET', banKey, '1', 'PX', banDurationMs)\\n banned = 1\\n end\\nend\\nreturn {count, ttl, banned, violations}\\n\"",
+    "PEEK_SCRIPT": "\"\\nlocal ttl = redis.call('PTTL', KEYS[1])\\nif ttl < 0 then\\n return nil\\nend\\nreturn {tonumber(redis.call('GET', KEYS[1])), ttl}\\n\"",
+    "RedisStore": "export declare class RedisStore implements HitLimitStore { readonly supportsCost = true; private redis; private ownsClient; private prefix; private readyTimeout; private readyWaiters; private direct; private commandOptions; private watchdog; constructor(options?: RedisStoreOptions); private clusterReady; private send; private corked; private batched; private uncork; private load; private run; hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult>; private hitDefined; peek(key: string): Promise<StoreResult | null>; hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult>; hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult>; hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult>; isBanned(key: string): Promise<boolean>; banExpiresAt(key: string): Promise<number | null>; ban(key: string, durationMs: number): Promise<void>; recordViolation(key: string, windowMs: number): Promise<number>; reset(key: string): Promise<void>; shutdown(): Promise<void>; }",
+    "RedisStoreOptions": "export interface RedisStoreOptions { url?: string; keyPrefix?: string; redisOptions?: RedisOptions; timeout?: number; client?: Redis | Cluster; cluster?: { nodes: ClusterNode[]; options?: ClusterOptions; }; }",
+    "SLIDING_SCRIPT": "\"\\nlocal key = KEYS[1]\\nlocal windowMs = tonumber(ARGV[1])\\nlocal limit = tonumber(ARGV[2])\\nlocal cost = tonumber(ARGV[3])\\nlocal time = redis.call('TIME')\\nlocal now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)\\nlocal w = math.floor(now / windowMs)\\nlocal elapsed = now - w * windowMs\\nlocal state = redis.call('HMGET', key, 'w', 'ms', 'c', 'p')\\nlocal sw = tonumber(state[1])\\nlocal known = sw ~= nil and tonumber(state[2]) == windowMs\\nlocal current = 0\\nlocal previous = 0\\nif known then\\n if sw == w then\\n current = tonumber(state[3])\\n previous = tonumber(state[4])\\n elseif sw == w - 1 then\\n previous = tonumber(state[3])\\n end\\nend\\nif cost < 0 then\\n if known then\\n local target = tonumber(ARGV[4]) or w\\n local c = tonumber(state[3])\\n local p = tonumber(state[4])\\n if target == sw then\\n c = math.max(0, c + cost)\\n redis.call('HSET', key, 'c', c)\\n elseif target == sw - 1 then\\n p = math.max(0, p + cost)\\n redis.call('HSET', key, 'p', p)\\n end\\n if sw == w then\\n current = c\\n previous = p\\n elseif sw == w - 1 then\\n previous = c\\n end\\n end\\n return {1, current, previous, w, elapsed}\\nend\\nif math.floor(previous * (1 - elapsed / windowMs) + (current + cost)) > limit then\\n return {0, current, previous, w, elapsed}\\nend\\nif cost > 0 then\\n current = current + cost\\n redis.call('HSET', key, 'w', string.format('%.0f', w), 'ms', windowMs, 'c', current, 'p', previous)\\n redis.call('PEXPIRE', key, (w + 2) * windowMs - now)\\nend\\nreturn {1, current, previous, w, elapsed}\\n\"",
+    "redisKeyBase": "(prefix: string, key: string) => string",
+    "redisStore": "(options?: RedisStoreOptions) => HitLimitStore"
+  },
+  "./stores/sqlite": {
+    "SqliteStoreOptions": "export interface SqliteStoreOptions { path?: string; }",
+    "sqliteStore": "(options?: SqliteStoreOptions) => HitLimitStore"
+  },
+  "./stores/upstash": {
+    "UPSTASH_SCRIPTS": "{ hit: { lua: string; sha: string; }; hitCost: { lua: string; sha: string; }; peek: { lua: string; sha: string; }; bucket: { lua: string; sha: string; }; sliding: { lua: string; sha: string; }; hitWithBan: { lua: string; sha: string; }; }",
+    "UpstashStore": "export declare class UpstashStore implements HitLimitStore { readonly supportsCost = true; private endpoint; private origin; private headers; private timeout; private prefix; constructor(options?: UpstashStoreOptions); private send; private command; private script; hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult>; peek(key: string): Promise<StoreResult | null>; hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult>; hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult>; hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult>; isBanned(key: string): Promise<boolean>; banExpiresAt(key: string): Promise<number | null>; ban(key: string, durationMs: number): Promise<void>; recordViolation(key: string, windowMs: number): Promise<number>; reset(key: string): Promise<void>; shutdown(): void; }",
+    "UpstashStoreOptions": "export interface UpstashStoreOptions { url?: string; token?: string; keyPrefix?: string; timeout?: number; }",
+    "upstashKeyBase": "(prefix: string, key: string) => string",
+    "upstashStore": "(options?: UpstashStoreOptions) => HitLimitStore"
+  },
+  "./stores/valkey": {
+    "ValkeyStoreOptions": "export type ValkeyStoreOptions = RedisStoreOptions;",
+    "valkeyStore": "(options?: RedisStoreOptions) => HitLimitStore"
+  },
+  "./web": {
+    "HitLimitInfo": "export interface HitLimitInfo { limit: number; remaining: number; resetIn: number; resetAt: number; key: string; tier?: string; banned?: boolean; banExpiresAt?: number; violations?: number; group?: string; cost?: number; policy?: string; fallback?: true; }",
+    "HitLimitOptions": "export interface HitLimitOptions<TRequest = any> { limit?: number; window?: string | number; key?: KeyGenerator<TRequest>; tiers?: Record<string, TierConfig>; tier?: TierResolver<TRequest>; response?: ResponseConfig | ResponseFormatter; headers?: HeadersConfig; store?: HitLimitStore; onStoreError?: StoreErrorHandler<TRequest>; skip?: SkipFunction<TRequest>; logger?: HitLimitLogger; ban?: BanConfig; group?: string | GroupIdResolver<TRequest>; trustProxy?: TrustProxy; ipv6Subnet?: number | false; cost?: number | CostFunction<TRequest>; limits?: LimitRule[]; algorithm?: Algorithm; burst?: number; skipSuccessfulRequests?: boolean; skipFailedRequests?: boolean; isFailure?: (status: number) => boolean; fallback?: boolean | 'memory' | HitLimitStore; fallbackRetry?: string | number; queue?: boolean | QueueOptions; }",
+    "HitLimitResult": "export interface HitLimitResult { allowed: boolean; info: HitLimitInfo; headers: Record<string, string>; body: Record<string, any>; }",
+    "HitLimitStore": "export interface HitLimitStore { isSync?: boolean; hit(key: string, windowMs: number, limit: number, cost?: number): Promise<StoreResult> | StoreResult; peek?(key: string): Promise<StoreResult | null> | StoreResult | null; supportsCost?: boolean; hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult; hitSliding?(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> | SlidingResult; reset(key: string): Promise<void> | void; shutdown?(): Promise<void> | void; isBanned?(key: string): Promise<boolean> | boolean; banExpiresAt?(key: string): Promise<number | null> | number | null; ban?(key: string, durationMs: number): Promise<void> | void; recordViolation?(key: string, windowMs: number): Promise<number> | number; hitWithBan?(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> | HitWithBanResult; }",
+    "StoreResult": "export interface StoreResult { count: number; resetAt: number; }",
+    "WebHitLimitDecision": "export interface WebHitLimitDecision { response: Response | null; headers: Record<string, string>; info: HitLimitInfo | null; }",
+    "WebHitLimitOptions": "export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request> extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost'> { key?: (request: TRequest, context: TContext) => string | Promise<string>; skip?: (request: TRequest, context: TContext) => boolean | Promise<boolean>; tier?: (request: TRequest, context: TContext) => string | Promise<string>; group?: string | ((request: TRequest, context: TContext) => string | Promise<string>); onStoreError?: (error: Error, request: TRequest, context: TContext) => 'allow' | 'deny' | Promise<'allow' | 'deny'>; cost?: number | ((request: TRequest, context: TContext) => number | Promise<number>); }",
+    "WebHitLimiter": "export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Request> { check(request: TRequest, ...context: ContextArg<TContext>): Response | null | Promise<Response | null>; limit(request: TRequest, ...context: ContextArg<TContext>): WebHitLimitDecision | Promise<WebHitLimitDecision>; get(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<HitLimitInfo | null>; reset(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<void> | void; refund(request: TRequest, status?: number): Promise<void>; }",
+    "createHitLimit": "<TContext = unknown, TRequest extends Request = Request>(options?: WebHitLimitOptions<TContext, TRequest>) => WebHitLimiter<TContext, TRequest>",
+    "memoryStore": "(options?: MemoryStoreOptions) => HitLimitStore",
+    "withHitLimit": "<TRequest extends Request = Request, TArgs extends unknown[] = unknown[]>(options: WebHitLimitOptions<TArgs[0], TRequest>, handler: (request: TRequest, ...rest: TArgs) => Response | Promise<Response>) => (request: TRequest, ...rest: TArgs) => Response | Promise<Response>"
+  }
+}
