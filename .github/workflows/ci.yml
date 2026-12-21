@@ -392,6 +392,12 @@ jobs:
       - name: Build documentation
         run: pnpm docs:build
 
+      - name: Install Chromium for the docs checks
+        run: pnpm --filter ./docs exec playwright install --with-deps chromium
+
+      - name: Check docs pages and runtime switch
+        run: pnpm --filter ./docs check
+
       - name: Verify build output
         run: |
           if [ ! -d "docs/dist" ]; then

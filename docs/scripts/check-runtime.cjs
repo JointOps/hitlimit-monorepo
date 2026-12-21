@@ -1,25 +1,22 @@
-// Runtime-mode check for the built docs. Usage: node check.cjs [port] [urlFilterRegex]
+// Runtime-mode check for the built docs. Usage: node check-runtime.cjs <dist-directory> [urlFilterRegex]
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { resolveDist, startServer, sitemapPaths, launchOptions } = require('./serve-dist.cjs');
 
-const PORT = process.argv[2] || '4400';
+const DIST = resolveDist(process.argv[2]);
 const FILTER = process.argv[3] ? new RegExp(process.argv[3]) : null;
-const DIST = '/tmp/claude-0/s/292273626569/scratchpad/dist-rt';
-const BASE = `http://localhost:${PORT}`;
+let BASE;
 const KEY = 'hitlimit-runtime';
 
 // classification straight from the config file
-const navSrc = fs.readFileSync('/home/user/hitlimit-monorepo/docs/src/config/navigation.ts', 'utf8');
+const navSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'config', 'navigation.ts'), 'utf8');
 const tbl = navSrc.slice(navSrc.indexOf('export const pageRuntimes'), navSrc.indexOf('const nodeToBunPages'));
 const pageRuntimes = {};
 for (const m of tbl.matchAll(/'(\/docs[^']*)':\s*'(node|bun|shared)'/g)) pageRuntimes[m[1]] = m[2];
 const norm = (p) => p.replace(/[#?].*$/, '').replace(/\/+$/, '') || '/';
 
-const urls = [];
-for (const f of fs.readdirSync(DIST).filter((f) => /^sitemap-\d+\.xml$/.test(f))) {
-  for (const m of fs.readFileSync(path.join(DIST, f), 'utf8').matchAll(/<loc>([^<]+)<\/loc>/g)) urls.push(new URL(m[1]).pathname);
-}
+const urls = sitemapPaths(DIST);
 
 const HARD = {
   node: [/hitlimit-bun/i, /bun add/i, /Bun\.serve/, /Elysia/i, /bun:sqlite/i, /bunx?\s+(run|install|test)\b/i],
@@ -51,7 +48,9 @@ function collect() {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const { server, base } = await startServer(DIST);
+  BASE = base;
+  const browser = await chromium.launch(launchOptions());
   const report = { known: new Map(), hard: new Map(), soft: new Map(), links: new Map(), overflow: [], mode: [], functional: [] };
   const add = (map, key, where) => { if (!map.has(key)) map.set(key, new Set()); map.get(key).add(where); };
   let loads = 0;
@@ -193,6 +192,7 @@ function collect() {
     await ctx.close();
   }
   await browser.close();
+  server.close();
 
   const dump = (title, map) => {
     console.log(`\n== ${title}: ${map.size} ==`);
@@ -208,4 +208,7 @@ function collect() {
   report.functional.forEach((x) => { if (process.env.VERBOSE || x.startsWith('FAIL')) console.log('  ' + x); });
   if (process.env.SOFT) dump('SOFT (review) hits', report.soft);
   else console.log(`\nSOFT (review) hits: ${report.soft.size} (set SOFT=1 to list)`);
+  // soft hits and known exceptions are informational; everything else is a finding
+  const findings = report.hard.size + report.links.size + report.mode.length + report.overflow.length + report.functional.filter((x) => x.startsWith('FAIL')).length;
+  if (findings) { console.error(`\n${findings} finding(s)`); process.exit(1); }
 })().catch((e) => { console.error(e); process.exit(1); });

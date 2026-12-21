@@ -1,9 +1,9 @@
 const { chromium } = require('playwright')
-const fs = require('fs')
-const base='http://localhost:4321'
-const xml=fs.readFileSync(process.argv[2]+'/sitemap-0.xml','utf8')
-const urls=[...xml.matchAll(/<loc>https?:\/\/[^/]+([^<]*)<\/loc>/g)].map(m=>m[1]);
-(async()=>{ const b=await chromium.launch(); const out=[]
+const { resolveDist, startServer, sitemapPaths, launchOptions } = require('./serve-dist.cjs')
+// Usage: node check-pages.cjs <dist-directory>
+const dist=resolveDist(process.argv[2])
+const urls=sitemapPaths(dist);
+(async()=>{ const { server, base } = await startServer(dist); const b=await chromium.launch(launchOptions()); const out=[]
 for (const vp of [{width:1440,height:900},{width:390,height:844}]) {
   const p=await b.newPage({viewport:vp})
   for (const u of urls) {
@@ -22,4 +22,5 @@ for (const vp of [{width:1440,height:900},{width:390,height:844}]) {
   await p.close()
 }
 console.log(urls.length+' urls'); console.log(out.join('\n'))
-await b.close() })()
+await b.close(); server.close()
+if (out.length) { console.error(out.length+' page(s) with findings'); process.exit(1) } })().catch(e=>{ console.error(e); process.exit(1) })
