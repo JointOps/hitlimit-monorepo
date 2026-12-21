@@ -1,6 +1,6 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
-import { postgresStatements, slidingState, sendHitWithBan } from './postgres.js'
+import { postgresStatements, slidingState, sendHitWithBan, creatingTables } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
 import { mysqlStatements, bucketValues, convertMySQLKeyColumns, checkMySQLKey } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
@@ -157,6 +157,8 @@ function bucketResult(tokens: number, allowed: boolean, capacity: number, refill
 /** The statements every dialect has in the same shape: [key, now] for the reads, [key] for reset. */
 interface Common {
   ddl: string[]
+  /** Postgres: taken before `ddl`, in one transaction with it. */
+  ddlLock?: string
   peek: string
   isBanned: string
   banExpiresAt: string
@@ -199,8 +201,30 @@ abstract class BaseSqlStore {
   }
 
   private async createTables(): Promise<void> {
-    for (const ddl of this.common.ddl) await this.q(ddl, [])
+    await this.createSchema()
     await this.afterCreate()
+  }
+
+  // Each statement on its own, but for Postgres (`ddlLock`). There, stores that start
+  // together (several processes, a new database) would all find no table and all create
+  // it, and all but one would fail on the system catalog's unique index. So the tables are
+  // created in one transaction that first takes an advisory lock on the prefix (only while
+  // a table is missing: a store made later locks nothing). The stores create in turn, and
+  // each one after the first finds the tables there. Nothing fails, which matters inside a
+  // caller's transaction (`nested`), where the lock is held until that transaction ends and
+  // an error would have had to be rolled back. A store that creates without the lock (the
+  // driver stores, hitlimit 2.0.0) can still win the race: that error rolled the
+  // transaction (or the executor's savepoint) back, and the creation runs again.
+  private async createSchema(): Promise<void> {
+    const { ddl, ddlLock } = this.common
+    if (ddlLock === undefined) {
+      for (const text of ddl) await this.q(text, [])
+      return
+    }
+    await creatingTables(() => this.tx(async tx => {
+      await tx.query(ddlLock, [])
+      for (const text of ddl) await tx.query(text, [])
+    }))
   }
 
   /** Runs once the tables are there, before the store is ready. */

@@ -39,6 +39,13 @@ describe('postgres statements', () => {
     expect([...seen].sort()).toEqual([...fixture.postgres].sort())
   })
 
+  // Added after 2.0.0, and sent only by the generic SQL store (Drizzle, Prisma) before it
+  // creates its tables: the driver store's statements, pinned above, do not include it.
+  it('the lock taken before the tables are created is the captured text', () => {
+    expect([postgresStatements('hl').ddlLock]).toEqual(fixture.postgresSetup)
+    expect(allStatements('hl')).not.toContain(postgresStatements('hl').ddlLock)
+  })
+
   it('rejects a prefix that is not a plain identifier', () => {
     for (const bad of ['', 'a b', 'a;drop', '1a', 'a-b', 'a"b']) expect(() => postgresStatements(bad)).toThrow(ConfigError)
   })

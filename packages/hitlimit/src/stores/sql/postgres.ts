@@ -8,6 +8,13 @@ export const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
 export interface PostgresStatements {
   /** hits, bans, violations, buckets, sliding */
   ddl: string[]
+  /**
+   * Sent before `ddl`, in one transaction with it, by the stores that have a transaction
+   * (see `creatingTables`): while any of the tables is missing, it takes an advisory lock on
+   * this prefix in the current schema, held until that transaction ends, so stores that
+   * start together create the tables in turn. With the tables there it locks nothing.
+   */
+  ddlLock: string
   hit: string
   hitCost: string
   refund: string
@@ -96,6 +103,13 @@ export function postgresStatements(tablePrefix: string): PostgresStatements {
     `,
       `CREATE TABLE IF NOT EXISTS ${t}_sliding (key TEXT PRIMARY KEY, win BIGINT NOT NULL, ms BIGINT NOT NULL, curr INTEGER NOT NULL, prev INTEGER NOT NULL, ts BIGINT NOT NULL, expires_at BIGINT NOT NULL, allowed BOOLEAN NOT NULL DEFAULT TRUE)`
     ],
+    // Taken only while a table is missing: once they are all there nothing is locked, so
+    // stores made in two callers' transactions never wait for each other's transaction.
+    // CASE evaluates its condition first. Two keys: the first is this library's ('hlit' in
+    // ASCII), so the lock is not one an application takes with the one-key form; the second
+    // names the tables. An unquoted identifier is folded to lower case, so the prefix is
+    // too. A hash shared with another prefix only makes two creations wait for each other.
+    ddlLock: `SELECT CASE WHEN ${['hits', 'bans', 'violations', 'buckets', 'sliding'].map(n => `to_regclass(quote_ident(current_schema()) || '.${t.toLowerCase()}_${n}') IS NULL`).join(' OR ')} THEN pg_advisory_xact_lock(1751935348, hashtext(current_schema() || '.${t.toLowerCase()}'))::text END AS locked`,
     hit: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`,
     // a positive cost other than 1: the same upsert, adding $4 instead of 1.
     hitCost: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, $4, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN $4 ELSE ${t}_hits.count + $4 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`,
@@ -193,6 +207,66 @@ export async function sendHitWithBan(send: () => Promise<any[]>, banExpiresAt: n
     if (row == null || row.retry == null) return decodeHitWithBan(row, banExpiresAt)
     if (attempt >= HIT_WITH_BAN_ATTEMPTS) {
       throw new StoreError(`hitWithBan could not read the ban row of the key in ${HIT_WITH_BAN_ATTEMPTS} attempts`)
+    }
+  }
+}
+
+/** The error and the errors it wraps (`cause`), as ORMs wrap the driver's error. */
+function causes(err: unknown): any[] {
+  const errors: any[] = []
+  let e: any = err
+  while (e !== null && typeof e === 'object' && !errors.includes(e) && errors.length < 10) {
+    errors.push(e)
+    e = e.cause
+  }
+  return errors
+}
+
+/**
+ * Whether a `CREATE TABLE IF NOT EXISTS` failed only because another session created the
+ * same table at the same time. IF NOT EXISTS looks for the table before it creates it, and
+ * two sessions can both find nothing: the one that commits second then fails on a unique
+ * index of the system catalog (SQLSTATE 23505 on pg_type_typname_nsp_index or
+ * pg_class_relname_nsp_index), or, when the other session commits while this statement is
+ * between its checks, with duplicate_table (42P07) or with duplicate_object for the table's
+ * row type (42710, `type "..." already exists`). In each case the other session's table is
+ * committed by the time the error is raised.
+ *
+ * The SQLSTATE is `code` in node-postgres and what Prisma reports, `errno` in Bun's client.
+ */
+export function isConcurrentCreateError(err: unknown): boolean {
+  return causes(err).some(e => {
+    const states = [e.code, e.errno, e.meta?.code].filter(c => c != null).map(String)
+    const message = typeof e.message === 'string' ? e.message : ''
+    if (states.includes('42P07')) return true
+    if (states.includes('42710')) return /^type "/.test(message)
+    if (!states.includes('23505')) return false
+    return /\bpg_[a-z_]+_index\b/.test(`${typeof e.constraint === 'string' ? e.constraint : ''} ${message}`)
+  })
+}
+
+/**
+ * How many times the table creation is sent before its error is thrown. Each lost race
+ * means one more table is there, so a run can lose once per table (five) and no more.
+ */
+export const CREATE_TABLES_ATTEMPTS = 10
+
+/**
+ * Runs `create` (every CREATE TABLE IF NOT EXISTS of a store, each of which does nothing
+ * once its table is there) and runs it again when it lost a race with another session that
+ * was creating the same tables: by then that session's tables are committed, so the second
+ * run finds them and creates what is still missing. The run that succeeds is the check
+ * that the tables exist; any other error is thrown as it is.
+ *
+ * `create` must leave no open transaction behind when it rejects: a statement on its own
+ * (autocommit), or a transaction or savepoint that was rolled back.
+ */
+export async function creatingTables(create: () => Promise<void>): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await create()
+    } catch (err) {
+      if (attempt >= CREATE_TABLES_ATTEMPTS || !isConcurrentCreateError(err)) throw err
     }
   }
 }
