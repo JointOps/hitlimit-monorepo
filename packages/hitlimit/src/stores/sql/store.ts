@@ -455,9 +455,13 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
     return this.run(key, async () => {
       // A ban already there is found with a plain read, before anything is locked or written:
       // a banned key's requests then touch no row. The transaction below is the authority,
-      // for a ban set since (or hidden by the executor's snapshot).
-      const known = (await this.q(this.s.banExpiresAt, [key, Date.now()]))[0]
-      if (known !== undefined) return bannedUntil(Number(known.expires_at))
+      // for a ban set since (or hidden by the executor's snapshot). Not inside a caller's
+      // transaction (`nested`): there the plain read uses the caller's snapshot, which can
+      // still hold a ban deleted since; the locking read in the transaction is enough.
+      if (this.ex.nested !== true) {
+        const known = (await this.q(this.s.banExpiresAt, [key, Date.now()]))[0]
+        if (known !== undefined) return bannedUntil(Number(known.expires_at))
+      }
 
       return this.tx(async tx => {
         const now = Date.now()

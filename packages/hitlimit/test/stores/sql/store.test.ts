@@ -1152,3 +1152,24 @@ for (const d of dialects) {
     })
   })
 }
+
+describe('sqlStore(mysql) inside a caller\'s transaction (nested)', () => {
+  it('hitWithBan sends no ban read outside its transaction: the caller\'s snapshot may hold a ban deleted since', async () => {
+    const outside: string[] = []
+    const inside: string[] = []
+    const store = sqlStore('mysql', {
+      nested: true,
+      query: async text => { outside.push(text); return [{ expires_at: Date.now() + 60_000 }] },
+      transaction: fn => fn({
+        query: async text => {
+          inside.push(text)
+          return /^\s*SELECT LAST_INSERT_ID\(\) = 0 AS restarted/.test(text) ? [{ restarted: 1, count: 1, reset_at: Date.now() + 60_000 }] : []
+        }
+      })
+    }, { skipTableCreation: true, cleanupInterval: 1e9 })
+    expect(await store.hitWithBan!('k', 60_000, 10, 3, 60_000)).toMatchObject({ count: 1, banned: false, violations: 0 })
+    expect(outside).toEqual([])
+    expect(inside.some(text => /FOR UPDATE/.test(text))).toBe(true)
+    store.shutdown?.()
+  })
+})
