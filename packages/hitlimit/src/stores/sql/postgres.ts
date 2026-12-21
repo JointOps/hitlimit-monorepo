@@ -1,0 +1,174 @@
+import type { HitWithBanResult, SlidingResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
+
+// tablePrefix is interpolated into SQL as an identifier, so it must be a plain one.
+export const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** Every statement the Postgres store sends, for one table prefix. Parameters are $1, $2, ... */
+export interface PostgresStatements {
+  /** hits, bans, violations, buckets, sliding */
+  ddl: string[]
+  hit: string
+  hitCost: string
+  refund: string
+  peek: string
+  bucket: { write: string; read: string }
+  sliding: { write: string; read: string; refund: string }
+  hitWithBan: string
+  isBanned: string
+  banExpiresAt: string
+  ban: string
+  violation: string
+  /** hits, bans, violations, buckets, sliding (each takes the key) */
+  reset: string[]
+  /** hits, bans, violations take the time; buckets and sliding take nothing */
+  cleanup: string[]
+}
+
+export function postgresStatements(tablePrefix: string): PostgresStatements {
+  if (typeof tablePrefix !== 'string' || !VALID_PREFIX.test(tablePrefix)) {
+    throw new ConfigError(`Invalid tablePrefix: ${tablePrefix}`)
+  }
+  const t = tablePrefix
+
+  // Sliding window statements (server clock). The state row holds the current window's index
+  // (win), length (ms) and count (curr), the previous window's count (prev), and when it was
+  // last written (ts). `allowed` is stored only so RETURNING can report the decision.
+  // Postgres evaluates every SET expression against the old row, so the rolled-over counts
+  // are spelled out in each.
+  const now = 'floor(extract(epoch FROM clock_timestamp()) * 1000)::bigint'
+  // The clock is read before the upsert waits for the row lock, so a request can get the
+  // row after another one, whose clock was later, has rolled it over. The time used on an
+  // update is therefore the later of the stored and the new one: the window never moves
+  // backwards, and a late request is counted in the window the row is already in.
+  const at = '(CASE WHEN s.ms = EXCLUDED.ms THEN GREATEST(s.ts, EXCLUDED.ts) ELSE EXCLUDED.ts END)'
+  const win = `(${at} / EXCLUDED.ms)`
+  const same = `(s.ms = EXCLUDED.ms AND s.win = ${win})`
+  const next = `(s.ms = EXCLUDED.ms AND s.win = ${win} - 1)`
+  const curr = `(CASE WHEN ${same} THEN s.curr ELSE 0 END)`
+  const prev = `(CASE WHEN ${same} THEN s.prev WHEN ${next} THEN s.curr ELSE 0 END)`
+  const elapsed = `(${at} - ${win} * EXCLUDED.ms)`
+  const ok = `(floor(${prev}::float8 * (1 - ${elapsed}::float8 / EXCLUDED.ms::float8) + (${curr} + $4::int)::float8) <= $3::int)`
+
+  // Token bucket: one upsert does the refill, the decision and the take, using the
+  // server's clock. `allowed` is stored with the row only so RETURNING can report the
+  // decision. A row whose expires_at has passed is a full bucket; cleanup deletes it.
+  const cap = '$2::float8'
+  const rate = '$3::float8'
+  const cost = '$4::float8'
+  const avail = `LEAST(${cap}, b.tokens + GREATEST(0, EXCLUDED.updated_at - b.updated_at) * ${rate})`
+  const taken = `CASE WHEN ${avail} >= ${cost} THEN LEAST(${cap}, ${avail} - ${cost}) ELSE ${avail} END`
+  const fresh = `CASE WHEN ${cap} >= ${cost} THEN LEAST(${cap}, ${cap} - ${cost}) ELSE ${cap} END`
+  const bucketText = `WITH c AS (SELECT (extract(epoch FROM clock_timestamp()) * 1000)::float8 AS now) INSERT INTO ${t}_buckets AS b (key, tokens, updated_at, expires_at, allowed) SELECT $1::text, ${fresh}, c.now, ceil(c.now + (${cap} - ${fresh}) / ${rate})::bigint, ${cap} >= ${cost} FROM c ON CONFLICT (key) DO UPDATE SET tokens = ${taken}, updated_at = GREATEST(b.updated_at, EXCLUDED.updated_at), expires_at = ceil(EXCLUDED.updated_at + (${cap} - ${taken}) / ${rate})::bigint, allowed = ${avail} >= ${cost} RETURNING tokens, allowed`
+  // cost 0: read with the same refill, writing nothing.
+  const bucketReadText = `SELECT LEAST($2::float8, tokens + GREATEST(0, (extract(epoch FROM clock_timestamp()) * 1000)::float8 - updated_at) * $3::float8) AS tokens FROM ${t}_buckets WHERE key = $1::text`
+
+  return {
+    ddl: [
+      `
+      CREATE TABLE IF NOT EXISTS ${t}_hits (
+        key TEXT PRIMARY KEY,
+        count INTEGER NOT NULL DEFAULT 1,
+        reset_at BIGINT NOT NULL
+      )
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS ${t}_bans (
+        key TEXT PRIMARY KEY,
+        expires_at BIGINT NOT NULL
+      )
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS ${t}_violations (
+        key TEXT PRIMARY KEY,
+        count INTEGER NOT NULL DEFAULT 1,
+        reset_at BIGINT NOT NULL
+      )
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS ${t}_buckets (
+        key TEXT PRIMARY KEY,
+        tokens DOUBLE PRECISION NOT NULL,
+        updated_at DOUBLE PRECISION NOT NULL,
+        expires_at BIGINT NOT NULL,
+        allowed BOOLEAN NOT NULL DEFAULT TRUE
+      )
+    `,
+      `CREATE TABLE IF NOT EXISTS ${t}_sliding (key TEXT PRIMARY KEY, win BIGINT NOT NULL, ms BIGINT NOT NULL, curr INTEGER NOT NULL, prev INTEGER NOT NULL, ts BIGINT NOT NULL, expires_at BIGINT NOT NULL, allowed BOOLEAN NOT NULL DEFAULT TRUE)`
+    ],
+    hit: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`,
+    // a positive cost other than 1: the same upsert, adding $4 instead of 1.
+    hitCost: `INSERT INTO ${t}_hits (key, count, reset_at) VALUES ($1, $4, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3 THEN $4 ELSE ${t}_hits.count + $4 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3 THEN $2 ELSE ${t}_hits.reset_at END RETURNING count, reset_at`,
+    // cost < 0 (a refund): only a live window changes, and never below 0.
+    refund: `UPDATE ${t}_hits SET count = GREATEST(count + $2, 0) WHERE key = $1 AND reset_at > $3 RETURNING count, reset_at`,
+    // peek, and cost 0: read a live window.
+    peek: `SELECT count, reset_at FROM ${t}_hits WHERE key = $1 AND reset_at > $2`,
+    bucket: { write: bucketText, read: bucketReadText },
+    sliding: {
+      // cost > 0: roll over, decide and count in one upsert
+      write: `WITH c AS (SELECT ${now} AS now) INSERT INTO ${t}_sliding AS s (key, win, ms, curr, prev, ts, expires_at, allowed) SELECT $1::text, c.now / $2::bigint, $2::bigint, CASE WHEN $4::int <= $3::int THEN $4::int ELSE 0 END, 0, c.now, (c.now / $2::bigint + 2) * $2::bigint, $4::int <= $3::int FROM c ON CONFLICT (key) DO UPDATE SET curr = CASE WHEN ${ok} THEN ${curr} + $4::int ELSE ${curr} END, prev = ${prev}, win = ${win}, ms = EXCLUDED.ms, ts = ${at}, expires_at = (${win} + 2) * EXCLUDED.ms, allowed = ${ok} RETURNING win, curr, prev, ts, allowed`,
+      // cost 0: read, with the server's clock even for an unknown key
+      read: `SELECT c.now, s.win, s.ms, s.curr, s.prev FROM (SELECT ${now} AS now) c LEFT JOIN ${t}_sliding s ON s.key = $1::text`,
+      // cost < 0: refund the window the request was counted in ($4, default the current one)
+      refund: `WITH c AS (SELECT ${now} AS now) UPDATE ${t}_sliding AS s SET curr = CASE WHEN s.win = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.curr + $3::int) ELSE s.curr END, prev = CASE WHEN s.win - 1 = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.prev + $3::int) ELSE s.prev END FROM c WHERE s.key = $1::text AND s.ms = $2::bigint RETURNING s.win, s.curr, s.prev, c.now`
+    },
+    // Ban check, hit, violation count and ban in one statement and one round
+    // trip. Each step is a CTE that only runs when the one before it says so:
+    // no hit while banned, no violation unless over the limit, no ban unless
+    // the threshold is reached.
+    hitWithBan: `WITH b AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND expires_at > $3::bigint), h AS (INSERT INTO ${t}_hits (key, count, reset_at) SELECT $1::text, 1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM b) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN $2::bigint ELSE ${t}_hits.reset_at END RETURNING count, reset_at), v AS (INSERT INTO ${t}_violations (key, count, reset_at) SELECT $1::text, 1, $4::bigint FROM h WHERE h.count > $5::int ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN $4::bigint ELSE ${t}_violations.reset_at END RETURNING count), nb AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, $4::bigint FROM v WHERE v.count >= $6::int ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING expires_at) SELECT (SELECT expires_at FROM b) AS ban_expires_at, (SELECT count FROM h) AS count, (SELECT reset_at FROM h) AS reset_at, (SELECT count FROM v) AS violations, (SELECT 1 FROM nb) AS newly_banned`,
+    isBanned: `SELECT 1 FROM ${t}_bans WHERE key = $1 AND expires_at > $2`,
+    banExpiresAt: `SELECT expires_at FROM ${t}_bans WHERE key = $1 AND expires_at > $2`,
+    ban: `INSERT INTO ${t}_bans (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2`,
+    violation: `INSERT INTO ${t}_violations (key, count, reset_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3 THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3 THEN $2 ELSE ${t}_violations.reset_at END RETURNING count`,
+    reset: [
+      `DELETE FROM ${t}_hits WHERE key = $1`,
+      `DELETE FROM ${t}_bans WHERE key = $1`,
+      `DELETE FROM ${t}_violations WHERE key = $1`,
+      `DELETE FROM ${t}_buckets WHERE key = $1`,
+      `DELETE FROM ${t}_sliding WHERE key = $1`
+    ],
+    cleanup: [
+      `DELETE FROM ${t}_hits WHERE reset_at <= $1`,
+      `DELETE FROM ${t}_bans WHERE expires_at <= $1`,
+      `DELETE FROM ${t}_violations WHERE reset_at <= $1`,
+      `DELETE FROM ${t}_buckets WHERE expires_at <= (extract(epoch FROM clock_timestamp()) * 1000)`,
+      `DELETE FROM ${t}_sliding WHERE expires_at <= (extract(epoch FROM clock_timestamp()) * 1000)`
+    ]
+  }
+}
+
+/** The counts as of `now` for a state row read at `now` (win and the counts may be from an older window). */
+export function slidingState(row: any, windowMs: number, now: number, limit: number, cost: number, allowed?: boolean): SlidingResult {
+  const w = Math.floor(now / windowMs)
+  const elapsedMs = now - w * windowMs
+  let current = 0
+  let previous = 0
+  if (row != null && row.win != null && (row.ms == null || Number(row.ms) === windowMs)) {
+    const win = Number(row.win)
+    if (win === w) {
+      current = Number(row.curr)
+      previous = Number(row.prev)
+    } else if (win === w - 1) {
+      previous = Number(row.curr)
+    }
+  }
+  if (allowed === undefined) allowed = cost < 0 || Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) <= limit
+  return { allowed, current, previous, window: w, elapsedMs }
+}
+
+export function decodeHitWithBan(row: any, banExpiresAt: number): HitWithBanResult {
+  if (row.ban_expires_at != null) {
+    // Already banned: the request is blocked until the ban ends, so that is the reset.
+    const expiresAt = Number(row.ban_expires_at)
+    return { count: 0, resetAt: expiresAt, banned: true, violations: 0, banExpiresAt: expiresAt }
+  }
+  const banned = row.newly_banned != null
+  return {
+    count: Number(row.count),
+    resetAt: Number(row.reset_at),
+    banned,
+    violations: row.violations == null ? 0 : Number(row.violations),
+    banExpiresAt: banned ? banExpiresAt : 0
+  }
+}
