@@ -9,6 +9,9 @@ import highlightCode from './integrations/highlight-code.mjs';
 
 export default defineConfig({
   site: 'https://hitlimit.jointops.dev',
+  // Astro 7 drops a line break between text and an inline element when it compresses
+  // HTML, which glues words together ("limiter forExpress"). Keep the source whitespace.
+  compressHTML: false,
   integrations: [
     expressiveCode({
       themes: ['github-dark'],
