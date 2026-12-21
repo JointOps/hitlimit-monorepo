@@ -117,9 +117,25 @@ function absolute(href) {
   return href
 }
 
+const RUNTIME_NAMES = { node: 'Node.js', bun: 'Bun' }
+
+/** The runtime a block, list item or table row is limited to, if any */
+const runtimeOf = (n) => RUNTIME_NAMES[n.attrs?.['data-runtime-content'] || n.attrs?.['data-runtime-panel']]
+
+/** "(Node.js: a)(Bun: b)" reads better as "(Node.js: a) (Bun: b)" */
+const spaceRuntimeVariants = (s) => s.replace(/\)\((Node\.js|Bun): /g, ') ($1: ')
+
 function inline(n) {
   if (n.type === 'text') return decode(n.text)
   if (isSkipped(n)) return ''
+  // Words shown for one runtime only: keep both versions, each labelled
+  const only = RUNTIME_NAMES[n.attrs['data-runtime-inline']]
+  if (only) {
+    const t = inline({ ...n, attrs: { ...n.attrs, 'data-runtime-inline': undefined } })
+    const core = t.trim()
+    if (!core) return ''
+    return `${/^\s/.test(t) ? ' ' : ''}(${only}: ${core})${/\s$/.test(t) ? ' ' : ''}`
+  }
   const inner = () => n.children.map(inline).join('')
   switch (n.tag) {
     case 'br': return '  \n'
@@ -195,7 +211,7 @@ function blocks(children) {
   const out = []
   let buf = ''
   const flush = () => {
-    const t = buf.replace(/[ \t\r\n]+/g, ' ').replace(/ ?  \n ?/g, '  \n').trim()
+    const t = spaceRuntimeVariants(buf).replace(/[ \t\r\n]+/g, ' ').replace(/ ?  \n ?/g, '  \n').trim()
     if (t) out.push(t)
     buf = ''
   }
@@ -214,7 +230,7 @@ function blocks(children) {
 }
 
 function inlineLine(n) {
-  return n.children.map(inline).join('').replace(/[ \t\r\n]+/g, ' ').trim()
+  return spaceRuntimeVariants(n.children.map(inline).join('')).replace(/[ \t\r\n]+/g, ' ').trim()
 }
 
 function listBlocks(n, ordered) {
@@ -224,6 +240,7 @@ function listBlocks(n, ordered) {
     const pad = ' '.repeat(marker.length)
     const parts = blocks(li.children)
     if (!parts.length) return marker.trim()
+    if (runtimeOf(li)) parts[0] = `**${runtimeOf(li)}:** ${parts[0]}`
     return parts
       .map((p, j) => p.split('\n').map((line, k) => (j === 0 && k === 0 ? marker : line ? pad : '') + line).join('\n'))
       .join('\n\n')
@@ -234,7 +251,11 @@ function tableBlock(n) {
   const rows = findAll(n, (c) => c.tag === 'tr')
   if (!rows.length) return []
   const cell = (c) => inlineLine(c).replace(/\|/g, '\\|') || ' '
-  const grid = rows.map((r) => r.children.filter((c) => c.type === 'el' && (c.tag === 'td' || c.tag === 'th')).map(cell))
+  const grid = rows.map((r) => {
+    const cells = r.children.filter((c) => c.type === 'el' && (c.tag === 'td' || c.tag === 'th')).map(cell)
+    if (runtimeOf(r) && cells.length) cells[0] = `${runtimeOf(r)}: ${cells[0]}`
+    return cells
+  })
   const width = Math.max(...grid.map((r) => r.length))
   const norm = grid.map((r) => [...r, ...Array(width - r.length).fill(' ')])
   const [head, ...body] = norm
@@ -270,11 +291,12 @@ function block(n) {
     const t = inlineLine(n)
     return t ? [`${'#'.repeat(Number(tag[1]))} ${t}`] : []
   }
-  const runtime = n.attrs['data-runtime-content'] || n.attrs['data-runtime-panel']
-  if (runtime === 'node' || runtime === 'bun') {
-    const inner = blocks(n.children)
+  const runtime = runtimeOf(n)
+  if (runtime) {
+    // Render the element itself (it may be a table, a code block or a paragraph), under its label
+    const inner = block({ ...n, attrs: { ...n.attrs, 'data-runtime-content': undefined, 'data-runtime-panel': undefined } })
     if (!inner.length) return []
-    return [`**${runtime === 'bun' ? 'Bun' : 'Node.js'}:**`, ...inner]
+    return [`**${runtime}:**`, ...inner]
   }
   if (hasClass(n, 'tabs-container')) return tabsBlock(n)
   if (hasClass(n, 'code-block') || hasClass(n, 'expressive-code')) return codeBlock(n)

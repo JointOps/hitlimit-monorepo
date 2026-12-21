@@ -16,7 +16,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Main configuration options for the hitlimit function.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HitLimitOptions&lt;TRequest = <span class="kw">any</span>&gt; {"{"}
+    <pre><code><span class="kw">interface</span> HitLimitOptions&lt;TRequest = <span class="kw">any</span>&gt; &#123;
   <span class="cm">/** Maximum requests per window */</span>
   limit?: <span class="kw">number</span>
 
@@ -27,7 +27,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   key?: (req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;
 
   <span class="cm">/** Tiered rate limits by tier name */</span>
-  tiers?: Record&lt;<span class="kw">string</span>, {"{"} limit: <span class="kw">number</span>; window?: <span class="kw">string</span> | <span class="kw">number</span> {"}"}&gt;
+  tiers?: Record&lt;<span class="kw">string</span>, &#123; limit: <span class="kw">number</span>; window?: <span class="kw">string</span> | <span class="kw">number</span> &#125;&gt;
 
   <span class="cm">/** Resolve tier name per request */</span>
   tier?: (req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;
@@ -51,7 +51,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   logger?: HitLimitLogger
 
   <span class="cm">/** Ban configuration */</span>
-  ban?: {"{"} threshold: <span class="kw">number</span>; duration: <span class="kw">string</span> | <span class="kw">number</span> {"}"}
+  ban?: &#123; threshold: <span class="kw">number</span>; duration: <span class="kw">string</span> | <span class="kw">number</span> &#125;
 
   <span class="cm">/** Group identifier for shared rate limits */</span>
   group?: <span class="kw">string</span> | ((req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;)
@@ -91,24 +91,24 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** With fallback: how long a failing store is skipped before it is tried again (default '1s') */</span>
   fallbackRetry?: <span class="kw">string</span> | <span class="kw">number</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> QueueOptions {"{"}
+<span class="kw">interface</span> QueueOptions &#123;
   maxWait?: <span class="kw">string</span> | <span class="kw">number</span>  <span class="cm">// longest wait before a 429 (default '5s')</span>
   maxQueue?: <span class="kw">number</span>           <span class="cm">// most requests waiting per key (default 100)</span>
-{"}"}
+&#125;
 
 <span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span>
 
-<span class="kw">interface</span> LimitRule {"{"}
+<span class="kw">interface</span> LimitRule &#123;
   limit: <span class="kw">number</span>
   window: <span class="kw">string</span> | <span class="kw">number</span>
   name?: <span class="kw">string</span>  <span class="cm">// default: the window as written, e.g. '1s'</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <p>
-    <code>trustProxy</code>: unset or <code>false</code> uses the connection address (unset keeps the framework's <code>req.ip</code> / <code>ctx.ip</code> / <code>getRequestIP</code>; <code>false</code> reads the socket address); a number <em>n</em> uses the <em>n</em>-th
+    <code>trustProxy</code>: unset or <code>false</code> uses the connection address <span data-runtime-inline="node">(unset keeps the framework's <code>req.ip</code> / <code>ctx.ip</code> / <code>getRequestIP</code>; <code>false</code> reads the socket address)</span>; a number <em>n</em> uses the <em>n</em>-th
     <code>X-Forwarded-For</code> entry from the right (<code>true</code> is <code>1</code>); a platform name uses that platform's header.
     A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a proxy</a>.
   </p>
@@ -128,7 +128,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="limiter-controls">LimiterControls</h2>
 
-  <p>The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters (NestJS has <code>HitLimitService</code> instead), and from the Bun Hono adapter; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context), Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="node">The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters; NestJS has <code>HitLimitService</code> instead, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="bun">The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from the Hono adapter, <code>@joint-ops/hitlimit-bun/hono</code>; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context) and Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>). See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
 
   <div class="code-block">
     <pre><code>{`interface LimiterControls<TRequest> {
@@ -142,27 +143,27 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h2 id="logger">HitLimitLogger</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HitLimitLogger {"{"}
+    <pre><code><span class="kw">interface</span> HitLimitLogger &#123;
   <span class="fn">debug</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
   <span class="fn">info</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
   <span class="fn">warn</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
   <span class="fn">error</span>(message: <span class="kw">string</span>, meta?: Record&lt;<span class="kw">string</span>, <span class="kw">any</span>&gt;): <span class="kw">void</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <p>
-    hitlimit calls <code>info('hitlimit: limit exceeded', {"{"} key, limit, resetIn {"}"})</code> on a 429,
-    <code>warn('hitlimit: store error', {"{"} error, action {"}"})</code> when <code>onStoreError</code> decides, and
-    <code>warn('hitlimit: banned', {"{"} key, banExpiresAt {"}"})</code> when a ban is applied. With <code>fallback</code> it also calls
-    <code>warn('hitlimit: store failed, counting on the fallback store', {"{"} error, retryInMs {"}"})</code> and
-    <code>info('hitlimit: store recovered, counting on it again', {"{"}{"}"})</code>, once per switch. Allowed requests are not logged,
+    hitlimit calls <code>info('hitlimit: limit exceeded', &#123; key, limit, resetIn &#125;)</code> on a 429,
+    <code>warn('hitlimit: store error', &#123; error, action &#125;)</code> when <code>onStoreError</code> decides, and
+    <code>warn('hitlimit: banned', &#123; key, banExpiresAt &#125;)</code> when a ban is applied. With <code>fallback</code> it also calls
+    <code>warn('hitlimit: store failed, counting on the fallback store', &#123; error, retryInMs &#125;)</code> and
+    <code>info('hitlimit: store recovered, counting on it again', &#123;&#125;)</code>, once per switch. Allowed requests are not logged,
     and errors thrown by the logger are ignored. See <a href="/docs/configuration/options#logging">Logging</a>.
   </p>
 
   <h2 id="headers-config">HeadersConfig</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HeadersConfig {"{"}
+    <pre><code><span class="kw">interface</span> HeadersConfig &#123;
   <span class="cm">/** IETF RateLimit headers: true (RateLimit-*, Unix reset), a draft name, or false */</span>
   standard?: StandardHeadersMode
 
@@ -171,7 +172,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** Retry-After header on 429 responses */</span>
   retryAfter?: <span class="kw">boolean</span>
-{"}"}
+&#125;
 
 <span class="kw">type</span> StandardHeadersMode = <span class="kw">boolean</span> | <span class="str">'draft-6'</span> | <span class="str">'draft-7'</span> | <span class="str">'draft-8'</span></code></pre>
   </div>
@@ -188,7 +189,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Rate limit state returned with each response.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HitLimitInfo {"{"}
+    <pre><code><span class="kw">interface</span> HitLimitInfo &#123;
   limit: <span class="kw">number</span>
   remaining: <span class="kw">number</span>
   resetIn: <span class="kw">number</span>    <span class="cm">// seconds until window resets (or until the ban expires when banned)</span>
@@ -202,7 +203,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   cost?: <span class="kw">number</span>    <span class="cm">// what this request cost, when the cost option is set</span>
   policy?: <span class="kw">string</span>  <span class="cm">// with limits: the rule these numbers describe</span>
   fallback?: <span class="kw">true</span>   <span class="cm">// decided on the fallback store</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h2 id="store">HitLimitStore</h2>
@@ -210,7 +211,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Interface for rate limit storage backends.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
+    <pre><code><span class="kw">interface</span> HitLimitStore &#123;
   isSync?: <span class="kw">boolean</span>
   <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
   <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
@@ -224,29 +225,29 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">ban</span>?(key: <span class="kw">string</span>, durationMs: <span class="kw">number</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
   <span class="fn">recordViolation</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>): Promise&lt;<span class="kw">number</span>&gt; | <span class="kw">number</span>
   <span class="fn">hitWithBan</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt; | HitWithBanResult
-{"}"}
+&#125;
 
-<span class="kw">interface</span> StoreResult {"{"}
+<span class="kw">interface</span> StoreResult &#123;
   count: <span class="kw">number</span>
   resetAt: <span class="kw">number</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> HitWithBanResult <span class="kw">extends</span> StoreResult {"{"}
+<span class="kw">interface</span> HitWithBanResult <span class="kw">extends</span> StoreResult &#123;
   banned: <span class="kw">boolean</span>
   violations: <span class="kw">number</span>
   banExpiresAt: <span class="kw">number</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> BucketResult {"{"}
+<span class="kw">interface</span> BucketResult &#123;
   <span class="cm">/** True when the bucket held enough tokens and they were taken */</span>
   allowed: <span class="kw">boolean</span>
   <span class="cm">/** Tokens left after the call, unrounded (may be fractional) */</span>
   tokens: <span class="kw">number</span>
   <span class="cm">/** 0 when allowed; otherwise whole ms until enough tokens are back */</span>
   retryAfterMs: <span class="kw">number</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> SlidingResult {"{"}
+<span class="kw">interface</span> SlidingResult &#123;
   <span class="cm">/** True when the request fit and its cost was counted */</span>
   allowed: <span class="kw">boolean</span>
   <span class="cm">/** The current window's count after the call */</span>
@@ -257,7 +258,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   window: <span class="kw">number</span>
   <span class="cm">/** Time since the current window started, in ms */</span>
   elapsedMs: <span class="kw">number</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <p><code>cost</code> is how much a request counts (default <code>1</code>; <code>0</code> reads without counting; a negative cost refunds, never below 0). <code>peek</code> reads a key's live window without counting and returns <code>null</code> when there is none. Every built-in store has both and sets <code>supportsCost: true</code>; see <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules a custom store must follow.</p>
@@ -271,16 +272,16 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h3>SqliteStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> SqliteStoreOptions {"{"}
+    <pre><code><span class="kw">interface</span> SqliteStoreOptions &#123;
   <span class="cm">/** Path to SQLite database file (default: ':memory:') */</span>
   path?: <span class="kw">string</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h3>RedisStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> RedisStoreOptions {"{"}
+    <pre><code><span class="kw">interface</span> RedisStoreOptions &#123;
   <span class="cm">/** Redis connection URL (ignored with client) */</span>
   url?: <span class="kw">string</span>
 
@@ -297,57 +298,75 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   client?: Redis | Cluster
 
   <span class="cm">/** Connect to a Redis Cluster: seed nodes and optional ioredis ClusterOptions. Use instead of url */</span>
-  cluster?: {"{"} nodes: ClusterNode[]; options?: ClusterOptions {"}"}
-{"}"}</code></pre>
+  cluster?: &#123; nodes: ClusterNode[]; options?: ClusterOptions &#125;
+&#125;</code></pre>
   </div>
 
   <h3>PostgresStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> PostgresStoreOptions {"{"}
+    <pre><code><span class="kw">interface</span> PostgresStoreOptions &#123;
   pool: <span class="kw">any</span>                   <span class="cm">// pg.Pool</span>
   tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'; letters, digits and _ only, else ConfigError</span>
   cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
   skipTableCreation?: <span class="kw">boolean</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h3>MongoStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> MongoStoreOptions {"{"}
+    <pre><code><span class="kw">interface</span> MongoStoreOptions &#123;
   db: <span class="kw">any</span>                     <span class="cm">// Db instance from MongoClient.db()</span>
   collectionPrefix?: <span class="kw">string</span>     <span class="cm">// default: 'hitlimit'</span>
   skipIndexCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h3>MySQLStoreOptions</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> MySQLStoreOptions {"{"}
+    <pre><code><span class="kw">interface</span> MySQLStoreOptions &#123;
   pool: <span class="kw">any</span>                   <span class="cm">// mysql2/promise Pool</span>
   tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'; letters, digits and _ only, else ConfigError</span>
   cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
   skipTableCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h2 id="usage">Usage Example</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitOptions, HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitOptions, HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="kw">const</span> options: HitLimitOptions = {"{"}
+<span class="kw">const</span> options: HitLimitOptions = &#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">true</span> {"}"}
-{"}"}
+  headers: &#123; standard: <span class="kw">true</span> &#125;
+&#125;
 
-<span class="kw">const</span> customStore: HitLimitStore = {"{"}
-  <span class="fn">hit</span>(key, windowMs) {"{"} <span class="cm">/* ... */</span> <span class="kw">return</span> {"{"} count: <span class="num">1</span>, resetAt: Date.<span class="fn">now</span>() + windowMs {"}"} {"}"},
-  <span class="fn">reset</span>(key) {"{"} <span class="cm">/* ... */</span> {"}"}
-{"}"}</code></pre>
+<span class="kw">const</span> customStore: HitLimitStore = &#123;
+  <span class="fn">hit</span>(key, windowMs) &#123; <span class="cm">/* ... */</span> <span class="kw">return</span> &#123; count: <span class="num">1</span>, resetAt: Date.<span class="fn">now</span>() + windowMs &#125; &#125;,
+  <span class="fn">reset</span>(key) &#123; <span class="cm">/* ... */</span> &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitOptions, HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="kw">const</span> options: HitLimitOptions = &#123;
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  headers: &#123; standard: <span class="kw">true</span> &#125;
+&#125;
+
+<span class="kw">const</span> customStore: HitLimitStore = &#123;
+  <span class="fn">hit</span>(key, windowMs) &#123; <span class="cm">/* ... */</span> <span class="kw">return</span> &#123; count: <span class="num">1</span>, resetAt: Date.<span class="fn">now</span>() + windowMs &#125; &#125;,
+  <span class="fn">reset</span>(key) &#123; <span class="cm">/* ... */</span> &#125;
+&#125;</code></pre>
+  </div>
   </div>
 </DocsLayout>
 

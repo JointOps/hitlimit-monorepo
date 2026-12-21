@@ -1,30 +1,37 @@
 ---
-const footerLinks = {
+/** `rt` marks a link that belongs to one runtime; it is hidden while the other is active. */
+type Link = { label: string; href: string; rt?: 'node' | 'bun' };
+
+const footerLinks: Record<'product' | 'resources' | 'integrations', Link[]> = {
   product: [
     { label: 'Documentation', href: '/docs' },
-    { label: 'Quick Start', href: '/docs/quick-start' },
-    { label: 'API Reference', href: '/docs/api/hitlimit' },
-    { label: 'Examples', href: '/docs/examples' },
+    { label: 'Quick Start', href: '/docs/quick-start', rt: 'node' },
+    { label: 'Quick Start', href: '/docs/bun/quick-start', rt: 'bun' },
+    { label: 'API Reference', href: '/docs/api/hitlimit', rt: 'node' },
+    { label: 'API Reference', href: '/docs/bun/api/hitlimit', rt: 'bun' },
+    { label: 'Examples', href: '/docs/examples', rt: 'node' },
+    { label: 'Examples', href: '/docs/bun/examples', rt: 'bun' },
     { label: 'Evaluating hitlimit', href: '/docs/why-hitlimit' },
     { label: 'Comparison', href: '/docs/comparison' },
     { label: 'Benchmarks', href: '/docs/benchmarks' },
   ],
   resources: [
     { label: 'GitHub', href: 'https://github.com/JointOps/hitlimit-monorepo' },
-    { label: 'npm', href: 'https://www.npmjs.com/package/@joint-ops/hitlimit' },
+    { label: 'npm', href: 'https://www.npmjs.com/package/@joint-ops/hitlimit', rt: 'node' },
+    { label: 'npm', href: 'https://www.npmjs.com/package/@joint-ops/hitlimit-bun', rt: 'bun' },
     { label: 'Changelog', href: 'https://github.com/JointOps/hitlimit-monorepo/releases' },
   ],
   integrations: [
-    { label: 'Express.js', href: '/docs/adapters/express' },
-    { label: 'Fastify', href: '/docs/adapters/fastify' },
+    { label: 'Express', href: '/docs/adapters/express', rt: 'node' },
+    { label: 'Fastify', href: '/docs/adapters/fastify', rt: 'node' },
+    { label: 'NestJS', href: '/docs/adapters/nestjs', rt: 'node' },
+    { label: 'Koa', href: '/docs/adapters/koa', rt: 'node' },
+    { label: 'h3', href: '/docs/adapters/h3', rt: 'node' },
+    { label: 'Node.js HTTP', href: '/docs/adapters/node', rt: 'node' },
+    { label: 'Web (Request/Response)', href: '/docs/adapters/web', rt: 'node' },
+    { label: 'Bun.serve', href: '/docs/bun/bun-serve', rt: 'bun' },
+    { label: 'Elysia', href: '/docs/bun/elysia', rt: 'bun' },
     { label: 'Hono', href: '/docs/adapters/hono' },
-    { label: 'Bun', href: '/docs/bun/quick-start' },
-    { label: 'NestJS', href: '/docs/adapters/nestjs' },
-    { label: 'Node.js', href: '/docs/adapters/node' },
-    { label: 'Koa', href: '/docs/adapters/koa' },
-    { label: 'h3', href: '/docs/adapters/h3' },
-    { label: 'Web (Request/Response)', href: '/docs/adapters/web' },
-    { label: 'Elysia', href: '/docs/bun/elysia' },
   ],
 };
 ---
@@ -75,7 +82,7 @@ const footerLinks = {
         <h4 class="font-semibold text-white mb-4">Product</h4>
         <ul class="space-y-3">
           {footerLinks.product.map((link) => (
-            <li>
+            <li data-runtime-content={link.rt}>
               <a href={link.href} class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">
                 {link.label}
               </a>
@@ -88,7 +95,7 @@ const footerLinks = {
         <h4 class="font-semibold text-white mb-4">Resources</h4>
         <ul class="space-y-3">
           {footerLinks.resources.map((link) => (
-            <li>
+            <li data-runtime-content={link.rt}>
               <a href={link.href} target={link.href.startsWith('http') ? '_blank' : undefined} class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">
                 {link.label}
               </a>
@@ -101,7 +108,7 @@ const footerLinks = {
         <h4 class="font-semibold text-white mb-4">Integrations</h4>
         <ul class="space-y-3">
           {footerLinks.integrations.map((link) => (
-            <li>
+            <li data-runtime-content={link.rt}>
               <a href={link.href} class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">
                 {link.label}
               </a>
@@ -114,12 +121,9 @@ const footerLinks = {
     <!-- Bottom -->
     <div class="mt-16 pt-8 border-t border-[var(--color-border)] flex flex-col sm:flex-row items-center justify-between gap-4">
       <p class="text-sm text-[var(--color-text-muted)]">
-        © 2025-2026 hitlimit. All rights reserved.
+        © 2025-2026 hitlimit contributors.
       </p>
-      <div class="flex items-center gap-6">
-        <a href="#" class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">Privacy</a>
-        <a href="#" class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">Terms</a>
-      </div>
+<a href="https://github.com/JointOps/hitlimit-monorepo/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="text-sm text-[var(--color-text-muted)] hover:text-white transition-colors">MIT License</a>
     </div>
   </div>
 </footer>

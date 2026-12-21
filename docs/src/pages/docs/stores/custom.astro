@@ -14,7 +14,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h2 id="store-interface">Store Interface</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
+    <pre><code><span class="kw">interface</span> HitLimitStore &#123;
   <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
@@ -36,26 +36,26 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
   <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt; | HitWithBanResult
-{"}"}
+&#125;
 
-<span class="kw">interface</span> StoreResult {"{"}
+<span class="kw">interface</span> StoreResult &#123;
   count: <span class="str">number</span>
   resetAt: <span class="str">number</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> BucketResult {"{"}
+<span class="kw">interface</span> BucketResult &#123;
   allowed: <span class="str">boolean</span>
   tokens: <span class="str">number</span>        <span class="cm">// left after the call, unrounded</span>
   retryAfterMs: <span class="str">number</span>  <span class="cm">// 0 when allowed</span>
-{"}"}
+&#125;
 
-<span class="kw">interface</span> SlidingResult {"{"}
+<span class="kw">interface</span> SlidingResult &#123;
   allowed: <span class="str">boolean</span>
   current: <span class="str">number</span>    <span class="cm">// the current window's count after the call</span>
   previous: <span class="str">number</span>   <span class="cm">// the previous window's count</span>
   window: <span class="str">number</span>     <span class="cm">// floor(now / windowMs)</span>
   elapsedMs: <span class="str">number</span>  <span class="cm">// now - window * windowMs</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> throws a <code>ConfigError</code> at start-up (<code>hitWithBan()</code> alone is enough only for the default fixed window: <code>ban</code> together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code> needs <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code>). Add <code>banExpiresAt(key)</code> too (the ms timestamp the ban ends, or <code>null</code>): hitlimit then calls it instead of <code>isBanned()</code>, so a request that arrives while the key is banned gets the time left as its <code>Retry-After</code>. Without it, hitlimit reports the full ban duration, the latest the ban can end. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
@@ -68,56 +68,96 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li><strong><code>supportsCost: true</code></strong> — set it when <code>hit()</code> honours its 4th argument, <code>cost</code> (an integer, default <code>1</code>):
       <ul>
         <li><code>cost &gt; 0</code> adds <code>cost</code>. An unknown or expired key starts a new window with <code>count: cost</code>.</li>
-        <li><code>cost === 0</code> returns the live window's <code>{"{"} count, resetAt {"}"}</code> without changing it.</li>
+        <li><code>cost === 0</code> returns the live window's <code>&#123; count, resetAt &#125;</code> without changing it.</li>
         <li><code>cost &lt; 0</code> is a refund: it subtracts from a live window, never below 0, and keeps its <code>resetAt</code>.</li>
-        <li>For <code>0</code> and negative costs, an unknown or expired key returns <code>{"{"} count: 0, resetAt: now + windowMs {"}"}</code> and creates nothing.</li>
+        <li>For <code>0</code> and negative costs, an unknown or expired key returns <code>&#123; count: 0, resetAt: now + windowMs &#125;</code> and creates nothing.</li>
       </ul>
     </li>
-    <li><strong><code>peek(key)</code></strong> — returns the live window's <code>{"{"} count, resetAt {"}"}</code>, or <code>null</code> when the key was never hit, has expired or was reset. It must never create or change anything.</li>
+    <li><strong><code>peek(key)</code></strong> — returns the live window's <code>&#123; count, resetAt &#125;</code>, or <code>null</code> when the key was never hit, has expired or was reset. It must never create or change anything.</li>
   </ul>
 
   <p>A store written for 1.x has neither and keeps working for everything it did before. If you turn on a feature that needs one of them, hitlimit throws a <code>ConfigError</code> at start-up that names the feature and what to add to your store — it never miscounts at request time. Make both atomic, like <code>hit()</code>: a refund that races a hit must not lose either update.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore {"{"}
-  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} count: <span class="str">number</span>; resetAt: <span class="str">number</span> {"}"}&gt;()
-  <span class="kw">const</span> live = (key: <span class="str">string</span>) =&gt; {"{"}
+<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore &#123;
+  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, &#123; count: <span class="str">number</span>; resetAt: <span class="str">number</span> &#125;&gt;()
+  <span class="kw">const</span> live = (key: <span class="str">string</span>) =&gt; &#123;
     <span class="kw">const</span> entry = data.<span class="fn">get</span>(key)
     <span class="kw">return</span> entry &amp;&amp; Date.<span class="fn">now</span>() &lt; entry.resetAt ? entry : <span class="kw">undefined</span>
-  {"}"}
+  &#125;
 
-  <span class="kw">return</span> {"{"}
+  <span class="kw">return</span> &#123;
     supportsCost: <span class="kw">true</span>,
 
-    <span class="fn">hit</span>(key, windowMs, _limit, cost = <span class="num">1</span>) {"{"}
+    <span class="fn">hit</span>(key, windowMs, _limit, cost = <span class="num">1</span>) &#123;
       <span class="kw">const</span> entry = <span class="fn">live</span>(key)
-      <span class="kw">if</span> (entry) {"{"}
+      <span class="kw">if</span> (entry) &#123;
         entry.count = Math.<span class="fn">max</span>(<span class="num">0</span>, entry.count + cost)
-        <span class="kw">return</span> {"{"} count: entry.count, resetAt: entry.resetAt {"}"}
-      {"}"}
+        <span class="kw">return</span> &#123; count: entry.count, resetAt: entry.resetAt &#125;
+      &#125;
       <span class="kw">const</span> resetAt = Date.<span class="fn">now</span>() + windowMs
-      <span class="kw">if</span> (cost &lt;= <span class="num">0</span>) <span class="kw">return</span> {"{"} count: <span class="num">0</span>, resetAt {"}"}  <span class="cm">// read or refund: start nothing</span>
-      data.<span class="fn">set</span>(key, {"{"} count: cost, resetAt {"}"})
-      <span class="kw">return</span> {"{"} count: cost, resetAt {"}"}
-    {"}"},
+      <span class="kw">if</span> (cost &lt;= <span class="num">0</span>) <span class="kw">return</span> &#123; count: <span class="num">0</span>, resetAt &#125;  <span class="cm">// read or refund: start nothing</span>
+      data.<span class="fn">set</span>(key, &#123; count: cost, resetAt &#125;)
+      <span class="kw">return</span> &#123; count: cost, resetAt &#125;
+    &#125;,
 
-    <span class="fn">peek</span>(key) {"{"}
+    <span class="fn">peek</span>(key) &#123;
       <span class="kw">const</span> entry = <span class="fn">live</span>(key)
-      <span class="kw">return</span> entry ? {"{"} count: entry.count, resetAt: entry.resetAt {"}"} : <span class="kw">null</span>
-    {"}"},
+      <span class="kw">return</span> entry ? &#123; count: entry.count, resetAt: entry.resetAt &#125; : <span class="kw">null</span>
+    &#125;,
 
-    <span class="fn">reset</span>(key) {"{"}
+    <span class="fn">reset</span>(key) &#123;
       data.<span class="fn">delete</span>(key)
-    {"}"}
-  {"}"}
-{"}"}</code></pre>
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore &#123;
+  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, &#123; count: <span class="str">number</span>; resetAt: <span class="str">number</span> &#125;&gt;()
+  <span class="kw">const</span> live = (key: <span class="str">string</span>) =&gt; &#123;
+    <span class="kw">const</span> entry = data.<span class="fn">get</span>(key)
+    <span class="kw">return</span> entry &amp;&amp; Date.<span class="fn">now</span>() &lt; entry.resetAt ? entry : <span class="kw">undefined</span>
+  &#125;
+
+  <span class="kw">return</span> &#123;
+    supportsCost: <span class="kw">true</span>,
+
+    <span class="fn">hit</span>(key, windowMs, _limit, cost = <span class="num">1</span>) &#123;
+      <span class="kw">const</span> entry = <span class="fn">live</span>(key)
+      <span class="kw">if</span> (entry) &#123;
+        entry.count = Math.<span class="fn">max</span>(<span class="num">0</span>, entry.count + cost)
+        <span class="kw">return</span> &#123; count: entry.count, resetAt: entry.resetAt &#125;
+      &#125;
+      <span class="kw">const</span> resetAt = Date.<span class="fn">now</span>() + windowMs
+      <span class="kw">if</span> (cost &lt;= <span class="num">0</span>) <span class="kw">return</span> &#123; count: <span class="num">0</span>, resetAt &#125;  <span class="cm">// read or refund: start nothing</span>
+      data.<span class="fn">set</span>(key, &#123; count: cost, resetAt &#125;)
+      <span class="kw">return</span> &#123; count: cost, resetAt &#125;
+    &#125;,
+
+    <span class="fn">peek</span>(key) &#123;
+      <span class="kw">const</span> entry = <span class="fn">live</span>(key)
+      <span class="kw">return</span> entry ? &#123; count: entry.count, resetAt: entry.resetAt &#125; : <span class="kw">null</span>
+    &#125;,
+
+    <span class="fn">reset</span>(key) &#123;
+      data.<span class="fn">delete</span>(key)
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
   </div>
 
   <h2 id="token-bucket">Token bucket: hitBucket</h2>
 
-  <p>The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>. Every built-in store has it; with a custom store that lacks it, <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. It returns <code>{"{"} allowed, tokens, retryAfterMs {"}"}</code> and must follow these rules:</p>
+  <p>The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>. Every built-in store has it; with a custom store that lacks it, <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. It returns <code>&#123; allowed, tokens, retryAfterMs &#125;</code> and must follow these rules:</p>
 
   <ul>
     <li>A bucket holds at most <code>capacity</code> tokens and starts full. It refills continuously at <code>refillPerMs</code> tokens per millisecond; keep fractional tokens, and never go above <code>capacity</code>.</li>
@@ -132,24 +172,24 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Read, decide and write in one atomic step (a Lua script, a transaction, a single upsert): two requests that race must never both take the last token. Use the database server's clock when every app server shares the store.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> buckets = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} tokens: <span class="str">number</span>; at: <span class="str">number</span> {"}"}&gt;()
+    <pre><code><span class="kw">const</span> buckets = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, &#123; tokens: <span class="str">number</span>; at: <span class="str">number</span> &#125;&gt;()
 
-<span class="fn">hitBucket</span>(key, capacity, refillPerMs, cost) {"{"}
+<span class="fn">hitBucket</span>(key, capacity, refillPerMs, cost) &#123;
   <span class="kw">const</span> now = Date.<span class="fn">now</span>()
   <span class="kw">const</span> state = buckets.<span class="fn">get</span>(key)
   <span class="kw">const</span> tokens = state ? Math.<span class="fn">min</span>(capacity, state.tokens + (now - state.at) * refillPerMs) : capacity
-  <span class="kw">if</span> (tokens &lt; cost) {"{"}
+  <span class="kw">if</span> (tokens &lt; cost) &#123;
     <span class="kw">const</span> retryAfterMs = cost &gt; capacity
       ? Math.<span class="fn">ceil</span>(capacity / refillPerMs)
       : Math.<span class="fn">max</span>(<span class="num">1</span>, Math.<span class="fn">ceil</span>((cost - tokens) / refillPerMs))
-    <span class="kw">return</span> {"{"} allowed: <span class="kw">false</span>, tokens, retryAfterMs {"}"}   <span class="cm">// takes nothing</span>
-  {"}"}
-  <span class="kw">if</span> (cost === <span class="num">0</span>) <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens, retryAfterMs: <span class="num">0</span> {"}"}  <span class="cm">// a read</span>
+    <span class="kw">return</span> &#123; allowed: <span class="kw">false</span>, tokens, retryAfterMs &#125;   <span class="cm">// takes nothing</span>
+  &#125;
+  <span class="kw">if</span> (cost === <span class="num">0</span>) <span class="kw">return</span> &#123; allowed: <span class="kw">true</span>, tokens, retryAfterMs: <span class="num">0</span> &#125;  <span class="cm">// a read</span>
   <span class="kw">const</span> left = Math.<span class="fn">min</span>(capacity, tokens - cost)
   <span class="kw">if</span> (left &gt;= capacity) buckets.<span class="fn">delete</span>(key)  <span class="cm">// full again: nothing to keep</span>
-  <span class="kw">else</span> buckets.<span class="fn">set</span>(key, {"{"} tokens: left, at: now {"}"})
-  <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens: left, retryAfterMs: <span class="num">0</span> {"}"}
-{"}"}</code></pre>
+  <span class="kw">else</span> buckets.<span class="fn">set</span>(key, &#123; tokens: left, at: now &#125;)
+  <span class="kw">return</span> &#123; allowed: <span class="kw">true</span>, tokens: left, retryAfterMs: <span class="num">0</span> &#125;
+&#125;</code></pre>
   </div>
 
   <h2 id="sliding-window">Sliding window: hitSliding</h2>
@@ -170,99 +210,199 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p>A simple in-memory store implementation:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore {"{"}
-  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} count: <span class="str">number</span>; resetAt: <span class="str">number</span> {"}"}&gt;()
+<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore &#123;
+  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, &#123; count: <span class="str">number</span>; resetAt: <span class="str">number</span> &#125;&gt;()
 
-  <span class="kw">return</span> {"{"}
-    <span class="fn">hit</span>(key, windowMs) {"{"}
+  <span class="kw">return</span> &#123;
+    <span class="fn">hit</span>(key, windowMs) &#123;
       <span class="kw">const</span> now = Date.<span class="fn">now</span>()
       <span class="kw">const</span> entry = data.<span class="fn">get</span>(key)
 
       <span class="cm">// Reset if window expired</span>
-      <span class="kw">if</span> (!entry || now >= entry.resetAt) {"{"}
-        <span class="kw">const</span> record = {"{"} count: <span class="num">1</span>, resetAt: now + windowMs {"}"}
+      <span class="kw">if</span> (!entry || now >= entry.resetAt) &#123;
+        <span class="kw">const</span> record = &#123; count: <span class="num">1</span>, resetAt: now + windowMs &#125;
         data.<span class="fn">set</span>(key, record)
         <span class="kw">return</span> record
-      {"}"}
+      &#125;
 
       <span class="cm">// Increment existing</span>
       entry.count++
-      <span class="kw">return</span> {"{"} count: entry.count, resetAt: entry.resetAt {"}"}
-    {"}"},
+      <span class="kw">return</span> &#123; count: entry.count, resetAt: entry.resetAt &#125;
+    &#125;,
 
-    <span class="fn">reset</span>(key) {"{"}
+    <span class="fn">reset</span>(key) &#123;
       data.<span class="fn">delete</span>(key)
-    {"}"}
-  {"}"}
-{"}"}</code></pre>
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore &#123;
+  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, &#123; count: <span class="str">number</span>; resetAt: <span class="str">number</span> &#125;&gt;()
+
+  <span class="kw">return</span> &#123;
+    <span class="fn">hit</span>(key, windowMs) &#123;
+      <span class="kw">const</span> now = Date.<span class="fn">now</span>()
+      <span class="kw">const</span> entry = data.<span class="fn">get</span>(key)
+
+      <span class="cm">// Reset if window expired</span>
+      <span class="kw">if</span> (!entry || now >= entry.resetAt) &#123;
+        <span class="kw">const</span> record = &#123; count: <span class="num">1</span>, resetAt: now + windowMs &#125;
+        data.<span class="fn">set</span>(key, record)
+        <span class="kw">return</span> record
+      &#125;
+
+      <span class="cm">// Increment existing</span>
+      entry.count++
+      <span class="kw">return</span> &#123; count: entry.count, resetAt: entry.resetAt &#125;
+    &#125;,
+
+    <span class="fn">reset</span>(key) &#123;
+      data.<span class="fn">delete</span>(key)
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
   </div>
 
   <h2 id="using-custom-store">Using Your Store</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} myStore {"}"} <span class="kw">from</span> <span class="str">'./my-store'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; myStore &#125; <span class="kw">from</span> <span class="str">'./my-store'</span>
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">myStore</span>()
-{"}"}))</code></pre>
+&#125;))</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { myStore } from './my-store'
+
+Bun.serve({
+  fetch: hitlimit({
+    limit: 100,
+    window: '1m',
+    store: myStore()
+  }, (req) => new Response('Hello!'))
+})`}</code></pre>
+  </div>
   </div>
 
   <h2 id="advanced-example">Advanced: Database Store</h2>
 
   <p>Example using a generic database client:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="kw">interface</span> DbStoreOptions {"{"}
+<span class="kw">interface</span> DbStoreOptions &#123;
   client: <span class="str">any</span>
   tableName?: <span class="str">string</span>
-{"}"}
+&#125;
 
-<span class="kw">export function</span> <span class="fn">dbStore</span>(options: DbStoreOptions): HitLimitStore {"{"}
-  <span class="kw">const</span> {"{"} client, tableName = <span class="str">'rate_limits'</span> {"}"} = options
+<span class="kw">export function</span> <span class="fn">dbStore</span>(options: DbStoreOptions): HitLimitStore &#123;
+  <span class="kw">const</span> &#123; client, tableName = <span class="str">'rate_limits'</span> &#125; = options
 
-  <span class="kw">return</span> {"{"}
-    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs) {"{"}
+  <span class="kw">return</span> &#123;
+    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs) &#123;
       <span class="kw">const</span> now = Date.<span class="fn">now</span>()
       <span class="kw">const</span> resetAt = now + windowMs
 
       <span class="cm">// Upsert with atomic increment</span>
       <span class="kw">const</span> result = <span class="kw">await</span> client.<span class="fn">query</span>(<span class="str">`
-        INSERT INTO ${"{"}tableName{"}"} (key, count, reset_at)
+        INSERT INTO $&#123;tableName&#125; (key, count, reset_at)
         VALUES ($1, 1, $2)
         ON CONFLICT (key) DO UPDATE SET
           count = CASE
-            WHEN ${"{"}tableName{"}"}.reset_at <= $3 THEN 1
-            ELSE ${"{"}tableName{"}"}.count + 1
+            WHEN $&#123;tableName&#125;.reset_at <= $3 THEN 1
+            ELSE $&#123;tableName&#125;.count + 1
           END,
           reset_at = CASE
-            WHEN ${"{"}tableName{"}"}.reset_at <= $3 THEN $2
-            ELSE ${"{"}tableName{"}"}.reset_at
+            WHEN $&#123;tableName&#125;.reset_at <= $3 THEN $2
+            ELSE $&#123;tableName&#125;.reset_at
           END
         RETURNING count, reset_at
       `</span>, [key, resetAt, now])
 
-      <span class="kw">return</span> {"{"}
+      <span class="kw">return</span> &#123;
         count: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].count),
         resetAt: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].reset_at)  <span class="cm">// pg returns BIGINT as a string</span>
-      {"}"}
-    {"}"},
+      &#125;
+    &#125;,
 
-    <span class="kw">async</span> <span class="fn">reset</span>(key) {"{"}
+    <span class="kw">async</span> <span class="fn">reset</span>(key) &#123;
       <span class="kw">await</span> client.<span class="fn">query</span>(
-        <span class="str">`DELETE FROM ${"{"}tableName{"}"} WHERE key = $1`</span>,
+        <span class="str">`DELETE FROM $&#123;tableName&#125; WHERE key = $1`</span>,
         [key]
       )
-    {"}"}
-  {"}"}
-{"}"}</code></pre>
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="kw">interface</span> DbStoreOptions &#123;
+  client: <span class="str">any</span>
+  tableName?: <span class="str">string</span>
+&#125;
+
+<span class="kw">export function</span> <span class="fn">dbStore</span>(options: DbStoreOptions): HitLimitStore &#123;
+  <span class="kw">const</span> &#123; client, tableName = <span class="str">'rate_limits'</span> &#125; = options
+
+  <span class="kw">return</span> &#123;
+    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs) &#123;
+      <span class="kw">const</span> now = Date.<span class="fn">now</span>()
+      <span class="kw">const</span> resetAt = now + windowMs
+
+      <span class="cm">// Upsert with atomic increment</span>
+      <span class="kw">const</span> result = <span class="kw">await</span> client.<span class="fn">query</span>(<span class="str">`
+        INSERT INTO $&#123;tableName&#125; (key, count, reset_at)
+        VALUES ($1, 1, $2)
+        ON CONFLICT (key) DO UPDATE SET
+          count = CASE
+            WHEN $&#123;tableName&#125;.reset_at <= $3 THEN 1
+            ELSE $&#123;tableName&#125;.count + 1
+          END,
+          reset_at = CASE
+            WHEN $&#123;tableName&#125;.reset_at <= $3 THEN $2
+            ELSE $&#123;tableName&#125;.reset_at
+          END
+        RETURNING count, reset_at
+      `</span>, [key, resetAt, now])
+
+      <span class="kw">return</span> &#123;
+        count: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].count),
+        resetAt: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].reset_at)  <span class="cm">// pg returns BIGINT as a string</span>
+      &#125;
+    &#125;,
+
+    <span class="kw">async</span> <span class="fn">reset</span>(key) &#123;
+      <span class="kw">await</span> client.<span class="fn">query</span>(
+        <span class="str">`DELETE FROM $&#123;tableName&#125; WHERE key = $1`</span>,
+        [key]
+      )
+    &#125;
+  &#125;
+&#125;</code></pre>
+  </div>
   </div>
 
   <h2 id="best-practices">Best Practices</h2>

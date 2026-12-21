@@ -14,23 +14,41 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p>Every request through this limiter counts 5. With <code>limit: 100</code> that is 20 requests per minute:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">app</span>.<span class="fn">post</span>(<span class="str">'/reports'</span>, <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, cost: <span class="num">5</span> {"}"}), handler)</code></pre>
+    <pre><code><span class="fn">app</span>.<span class="fn">post</span>(<span class="str">'/reports'</span>, <span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, cost: <span class="num">5</span> &#125;), handler)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({ limit: 100, window: '1m', cost: 5 }, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="function">A cost per request</h2>
 
   <p>Pass a function to decide per request. It receives the same request value as <code>key</code> and may return a promise:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   cost: (req) =&gt; req.path === <span class="str">'/export'</span> ? <span class="num">50</span> : <span class="num">1</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 1000,
+  window: '1h',
+  cost: (req) => new URL(req.url).pathname === '/export' ? 50 : 1
+}, handler)`}</code></pre>
+  </div>
   </div>
 
-  <p>The Web adapter (<code>@joint-ops/hitlimit/web</code>) calls it as <code>cost(request, context)</code>, like its <code>key</code>.</p>
+  <p data-runtime-content="node">The Web adapter (<code>@joint-ops/hitlimit/web</code>) calls it as <code>cost(request, context)</code>, like its <code>key</code>.</p>
 
   <h2 id="rules">How cost is counted</h2>
 
@@ -71,13 +89,25 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p><code>info.cost</code> holds what the request cost, so a <a href="/docs/configuration/custom-response">response function</a> can show it:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   cost: (req) =&gt; <span class="fn">Number</span>(req.query.pages ?? <span class="num">1</span>),
-  response: (info) =&gt; ({"{"} error: <span class="str">'quota exceeded'</span>, cost: info.cost, resetIn: info.resetIn {"}"})
-{"}"})</code></pre>
+  response: (info) =&gt; (&#123; error: <span class="str">'quota exceeded'</span>, cost: info.cost, resetIn: info.resetIn &#125;)
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 1000,
+  window: '1h',
+  cost: (req) => Number(new URL(req.url).searchParams.get('pages') ?? 1),
+  response: (info) => ({ error: 'quota exceeded', cost: info.cost, resetIn: info.resetIn })
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <p>A fixed cost keeps the same fast, synchronous path as a limiter without <code>cost</code>. A cost function is called once per request.</p>

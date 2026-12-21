@@ -30,105 +30,105 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/middleware/ecommerce-limits.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> redis = <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"})
+<span class="kw">const</span> redis = <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;)
 
 <span class="cm">// Cart operations - prevent stuffing and manipulation</span>
-<span class="kw">export const</span> addToCartLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> addToCartLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="cm">// Use session ID for guests, user ID for logged in.</span>
     <span class="cm">// Prefix every key: these limiters share one store, and equal keys share a counter.</span>
-    <span class="kw">return</span> <span class="str">`cart:</span>${"{"} req.user?.id || req.sessionID {"}"}<span class="str">`</span>
-  {"}"},
-  response: () => ({"{"}
+    <span class="kw">return</span> <span class="str">`cart:</span>$&#123; req.user?.id || req.sessionID &#125;<span class="str">`</span>
+  &#125;,
+  response: () => (&#123;
     error: <span class="str">'CART_RATE_LIMITED'</span>,
     message: <span class="str">'Too many items added. Please wait a moment.'</span>
-  {"}"})
-{"}"})
+  &#125;)
+&#125;)
 
 <span class="cm">// Checkout - strict limits to prevent abuse</span>
-<span class="kw">export const</span> checkoutLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> checkoutLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">5</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="cm">// Combine user/session with IP for extra protection</span>
     <span class="kw">const</span> userId = req.user?.id || req.sessionID
-    <span class="kw">return</span> <span class="str">`checkout:</span>${"{"} userId {"}"}:<span class="str">`</span> + req.ip
-  {"}"},
-  response: (info) => ({"{"}
+    <span class="kw">return</span> <span class="str">`checkout:</span>$&#123; userId &#125;:<span class="str">`</span> + req.ip
+  &#125;,
+  response: (info) => (&#123;
     error: <span class="str">'CHECKOUT_RATE_LIMITED'</span>,
     message: <span class="str">'Too many checkout attempts. Please try again later.'</span>,
     retryAfter: info.resetIn
-  {"}"}),
+  &#125;),
   onStoreError: () => <span class="str">'deny'</span> <span class="cm">// Fail closed for checkout</span>
-{"}"})
+&#125;)
 
 <span class="cm">// Coupon validation - prevent brute forcing</span>
-<span class="kw">export const</span> couponLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> couponLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`coupon:</span>${"{"} req.user?.id || req.ip {"}"}<span class="str">`</span>,
-  response: () => ({"{"}
+  key: (req) => <span class="str">`coupon:</span>$&#123; req.user?.id || req.ip &#125;<span class="str">`</span>,
+  response: () => (&#123;
     error: <span class="str">'COUPON_RATE_LIMITED'</span>,
     message: <span class="str">'Too many coupon attempts. Please slow down.'</span>
-  {"}"})
-{"}"})
+  &#125;)
+&#125;)
 
 <span class="cm">// Inventory check - prevent stock monitoring bots</span>
-<span class="kw">export const</span> inventoryLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> inventoryLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">60</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`inventory:</span>${"{"} req.ip {"}"}<span class="str">`</span>,
-  response: () => ({"{"}
+  key: (req) => <span class="str">`inventory:</span>$&#123; req.ip &#125;<span class="str">`</span>,
+  response: () => (&#123;
     error: <span class="str">'INVENTORY_RATE_LIMITED'</span>,
     message: <span class="str">'Too many requests. Please try again shortly.'</span>
-  {"}"})
-{"}"})
+  &#125;)
+&#125;)
 
 <span class="cm">// Product search - prevent catalog scraping</span>
-<span class="kw">export const</span> searchLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> searchLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`search:</span>${"{"} req.user?.id || req.ip {"}"}<span class="str">`</span>,
-  response: () => ({"{"}
+  key: (req) => <span class="str">`search:</span>$&#123; req.user?.id || req.ip &#125;<span class="str">`</span>,
+  response: () => (&#123;
     error: <span class="str">'SEARCH_RATE_LIMITED'</span>,
     message: <span class="str">'Too many searches. Please wait a moment.'</span>
-  {"}"})
-{"}"})
+  &#125;)
+&#125;)
 
 <span class="cm">// Flash sale - allow burst but strict overall limit</span>
-<span class="kw">export const</span> flashSaleLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> flashSaleLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">3</span>,
   window: <span class="str">'10s'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="cm">// Strict per-user for flash sales</span>
     <span class="kw">const</span> userId = req.user?.id
     <span class="kw">if</span> (!userId) <span class="kw">return</span> <span class="str">'flash:guest:'</span> + req.ip
-    <span class="kw">return</span> <span class="str">`flash:</span>${"{"} userId {"}"}<span class="str">`</span>
-  {"}"},
-  response: () => ({"{"}
+    <span class="kw">return</span> <span class="str">`flash:</span>$&#123; userId &#125;<span class="str">`</span>
+  &#125;,
+  response: () => (&#123;
     error: <span class="str">'FLASH_SALE_LIMIT'</span>,
     message: <span class="str">'Please wait before trying again.'</span>
-  {"}"}),
+  &#125;),
   onStoreError: () => <span class="str">'deny'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="routes">Route Configuration</h2>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/routes/shop.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Router {"}"} <span class="kw">from</span> <span class="str">'express'</span>
+    <pre><code><span class="kw">import</span> &#123; Router &#125; <span class="kw">from</span> <span class="str">'express'</span>
 <span class="kw">import</span> * <span class="kw">as</span> limits <span class="kw">from</span> <span class="str">'../middleware/ecommerce-limits'</span>
 
 <span class="kw">const</span> router = <span class="fn">Router</span>()
@@ -166,44 +166,44 @@ router.<span class="fn">post</span>(<span class="str">'/flash-sale/:id/buy'</spa
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/middleware/flash-sale-protection.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> redis = <span class="fn">redisStore</span>({"{"}
+<span class="kw">const</span> redis = <span class="fn">redisStore</span>(&#123;
   url: process.env.REDIS_URL,
   keyPrefix: <span class="str">'flash:'</span>
-{"}"})
+&#125;)
 
 <span class="cm">// Per-sale limits (one purchase attempt per user per sale)</span>
 <span class="cm">// Mount behind auth middleware that rejects guests. Do not throw from `key`:</span>
 <span class="cm">// a thrown error is handled like a store error (onStoreError, default 'allow'),</span>
 <span class="cm">// so the guest would get through unlimited.</span>
-<span class="kw">export const</span> createSaleLimit = (saleId: <span class="type">string</span>) => <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> createSaleLimit = (saleId: <span class="type">string</span>) => <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">1</span>,
   window: <span class="str">'24h'</span>, <span class="cm">// Sale duration (counted from the first attempt)</span>
-  key: (req) => <span class="str">`sale:</span>${"{"} saleId {"}"}:<span class="str">user:</span>${"{"} req.user.id {"}"}<span class="str">`</span>,
-  response: () => ({"{"}
+  key: (req) => <span class="str">`sale:</span>$&#123; saleId &#125;:<span class="str">user:</span>$&#123; req.user.id &#125;<span class="str">`</span>,
+  response: () => (&#123;
     error: <span class="str">'ALREADY_ATTEMPTED'</span>,
     message: <span class="str">'You have already made a purchase attempt in this flash sale.'</span>
-  {"}"}),
+  &#125;),
   onStoreError: () => <span class="str">'deny'</span>
-{"}"})
+&#125;)
 
 <span class="cm">// Usage: auth first, so req.user is always set here</span>
 <span class="cm">// router.post('/flash-sale/:id/buy', requireAuth, createSaleLimit('summer-drop'), handler)</span>
 
 <span class="cm">// Global request rate (prevent DDoS during high-traffic sales)</span>
-<span class="kw">export const</span> globalFlashLimit = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">export const</span> globalFlashLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">100</span>,
   window: <span class="str">'1s'</span>,
   key: () => <span class="str">'global:flash'</span>, <span class="cm">// Single key for all requests (this counts all instances together)</span>
-  response: () => ({"{"}
+  response: () => (&#123;
     error: <span class="str">'HIGH_DEMAND'</span>,
     message: <span class="str">'High demand - please refresh and try again.'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="bot-protection">Bot Protection Patterns</h2>

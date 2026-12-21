@@ -51,14 +51,14 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     </thead>
     <tbody>
       <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>DragonflyDB connection URL (uses <code>redis://</code> scheme)</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>&#123;</code> or <code>&#125;</code></td></tr>
       <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>connectTimeout</code> and times commands, unless <code>redisOptions</code> sets <code>connectTimeout</code> / <code>commandTimeout</code>. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
 
-  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. The <code>cluster</code> option (see <a href="/docs/stores/redis#cluster">Redis Cluster</a>) is accepted but has not been tested with DragonflyDB. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:{"{"}&lt;key&gt;{"}"}:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
+  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. The <code>cluster</code> option (see <a href="/docs/stores/redis#cluster">Redis Cluster</a>) is accepted but has not been tested with DragonflyDB. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:&#123;&lt;key&gt;&#125;:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
 
   <h2 id="parallel-lua">Parallel Lua Execution</h2>
 
@@ -73,14 +73,27 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <p>Migrating from <code>redisStore</code> to <code>dragonflyStore</code> requires changing <strong>two lines</strong>:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code><span class="cm">// Before (Redis)</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
-<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)
 
 <span class="cm">// After (DragonflyDB) — same URL scheme, same port, same options</span>
-<span class="kw">import</span> {"{"} dragonflyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/dragonfly'</span>
-<span class="kw">const</span> store = <span class="fn">dragonflyStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})</code></pre>
+<span class="kw">import</span> &#123; dragonflyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/dragonfly'</span>
+<span class="kw">const</span> store = <span class="fn">dragonflyStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="cm">// Before (Redis)</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)
+
+<span class="cm">// After (DragonflyDB) — same URL scheme, same port, same options</span>
+<span class="kw">import</span> &#123; dragonflyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span>
+<span class="kw">const</span> store = <span class="fn">dragonflyStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)</code></pre>
+  </div>
   </div>
 
   <p>The connection URL uses the same <code>redis://</code> scheme. ioredis connects identically to both Redis and DragonflyDB servers.</p>

@@ -14,38 +14,38 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>By default, hitlimit returns this JSON body with status 429:</p>
 
   <div class="code-block">
-    <pre><code>{"{"} <span class="str">"hitlimit"</span>: <span class="kw">true</span>, <span class="str">"message"</span>: <span class="str">"Whoa there! Rate limit exceeded."</span>, <span class="str">"limit"</span>: <span class="num">100</span>, <span class="str">"remaining"</span>: <span class="num">0</span>, <span class="str">"resetIn"</span>: <span class="num">42</span> {"}"}</code></pre>
+    <pre><code>&#123; <span class="str">"hitlimit"</span>: <span class="kw">true</span>, <span class="str">"message"</span>: <span class="str">"Whoa there! Rate limit exceeded."</span>, <span class="str">"limit"</span>: <span class="num">100</span>, <span class="str">"remaining"</span>: <span class="num">0</span>, <span class="str">"resetIn"</span>: <span class="num">42</span> &#125;</code></pre>
   </div>
 
   <h2 id="static-response">Static Response Object</h2>
   <p>Provide a custom object to return when rate limited. hitlimit adds <code>limit</code>, <code>remaining</code> and <code>resetIn</code> to your fields.</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: {"{"}
+  response: &#123;
     error: <span class="str">'Rate limit exceeded'</span>,
     code: <span class="str">'RATE_LIMITED'</span>,
     retryAfter: <span class="num">60</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="dynamic-response">Dynamic Response Function</h2>
   <p>Use a function to build the body from the rate limit info. The function receives only the info object, not the request; its return value is sent as-is.</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) => ({"{"}
+  response: (info) => (&#123;
     error: <span class="str">'Too many requests'</span>,
     limit: info.limit,
     remaining: info.remaining,
     resetAt: info.resetAt
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="response-info">Response Info Object</h2>

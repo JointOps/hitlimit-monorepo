@@ -10,7 +10,6 @@
  */
 import {
   bench,
-  environmentText,
   methodText,
   RUN_COMMAND,
   RUN_ALL_COMMAND,
@@ -27,6 +26,8 @@ interface Props {
 
 const { variant = 'full', hidePageLink = false, class: className = '' } = Astro.props;
 const version = bench.hitlimitVersion.node ?? bench.hitlimitVersion.bun ?? bench.version;
+// The docs show one runtime at a time, so each runtime's version is marked for its own mode
+const { nodeVersion, bunVersion } = bench.environment;
 ---
 
 {variant === 'compact' ? (
@@ -38,7 +39,7 @@ const version = bench.hitlimitVersion.node ?? bench.hitlimitVersion.bun ?? bench
   <aside class:list={['bench-note', className]} aria-label="About these benchmark numbers">
     <p class="bench-note-title">About these numbers</p>
     <p>
-      Measured on {bench.date} on one machine ({environmentText}), {methodText}, with hitlimit {version}.
+      Measured on {bench.date} on one machine ({bench.environment.machine}{nodeVersion && <span data-runtime-inline="node">; Node.js {nodeVersion}</span>}{bunVersion && <span data-runtime-inline="bun">; Bun {bunVersion}</span>}), {methodText}, with hitlimit {version}.
       We work hard to keep these benchmarks fair and accurate, but results vary with hardware, runtime versions and
       workload. Treat them as a guide, run them yourself, and trust your own numbers.
     </p>

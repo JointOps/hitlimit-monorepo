@@ -20,7 +20,7 @@ import {
 
 interface Props {
   store: string;
-  /** Limit to one runtime (default: both, where measured) */
+  /** Limit to one runtime (default: one version per runtime; the docs show the active runtime's) */
   runtime?: Runtime;
 }
 
@@ -42,6 +42,12 @@ const parts = runtimes
 const missing = runtimes.filter((r) => !storeResult(r, store));
 ---
 
+{!runtime ? (
+  (['node', 'bun'] as Runtime[]).map((r) => (
+    <span data-runtime-inline={r}><Astro.self store={store} runtime={r} /></span>
+  ))
+) : (
+<>
 {info?.network && <>Network-bound: throughput depends on the round-trip to the server. </>}
 {parts.length > 0 ? (
   <>
@@ -52,3 +58,5 @@ const missing = runtimes.filter((r) => !storeResult(r, store));
   <>Benchmark results: {notMeasuredText(store, runtimes[0]).toLowerCase()}.</>
 )}
 {' '}<a href={BENCH_PAGE}>Benchmarks</a>
+</>
+)}

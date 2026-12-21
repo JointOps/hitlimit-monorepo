@@ -11,12 +11,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Often one limit is not enough: you want to stop bursts <em>and</em> cap the total. <code>limits</code> takes a list of rules, and a request must fit in every one of them.</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limits: [
-    {"{"} limit: <span class="num">5</span>, window: <span class="str">'1s'</span> {"}"},                    <span class="cm">// no more than 5 a second</span>
-    {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, name: <span class="str">'minute'</span> {"}"} <span class="cm">// and 100 a minute</span>
+    &#123; limit: <span class="num">5</span>, window: <span class="str">'1s'</span> &#125;,                    <span class="cm">// no more than 5 a second</span>
+    &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, name: <span class="str">'minute'</span> &#125; <span class="cm">// and 100 a minute</span>
   ]
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="rule">LimitRule</h2>
@@ -46,7 +46,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>The headers describe the rule with the least left (on a 429, the rule that blocked). With the example above, the first request of a second gets:</p>
 
   <div class="code-block">
-    <pre><code><span class="cm">// headers: {"{"} standard: 'draft-8' {"}"}</span>
+    <pre><code><span class="cm">// headers: &#123; standard: 'draft-8' &#125;</span>
 <span class="cm">// RateLimit: "1s";r=4;t=1</span>
 <span class="cm">// RateLimit-Policy: "1s";q=5;w=1</span>
 
@@ -72,7 +72,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li><strong><a href="/docs/configuration/algorithm">algorithm</a></strong>: each rule uses it. With <code>'token-bucket'</code> each rule is its own bucket (<code>limit</code> tokens, refilled over <code>window</code>); <code>burst</code> cannot be combined with <code>limits</code>.</li>
     <li><strong>ban</strong>: a request blocked by any rule is a violation.</li>
     <li><strong>tiers</strong>: not combinable. Use one limiter per plan, or tiers with a single limit.</li>
-    <li><strong>NestJS</strong>: <code>@HitLimit({"{"} limits: [...] {"}"})</code> on a route replaces the module's <code>limit</code> / <code>window</code> / <code>tiers</code> for that route.</li>
+    <li data-runtime-content="node"><strong>NestJS</strong>: <code>@HitLimit(&#123; limits: [...] &#125;)</code> on a route replaces the module's <code>limit</code> / <code>window</code> / <code>tiers</code> for that route.</li>
   </ul>
 
   <p>Each rule is stored under the key plus its window in milliseconds (<code>1.2.3.4:1000</code>, <code>1.2.3.4:60000</code>), so reordering or renaming rules keeps their counts. <code>reset(key)</code> on <code>createHitLimit()</code> clears every rule.</p>

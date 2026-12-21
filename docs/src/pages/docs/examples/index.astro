@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
@@ -9,11 +8,6 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   keywords="rate limit examples, express rate limit example, fastify rate limit example, fastify rate limiter example, nestjs rate limit example, api rate limiting patterns, production rate limiting, saas rate limit, ecommerce rate limit, hono"
 >
   <h1>Real-World Examples</h1>
-  <RuntimeBanner
-    currentRuntime="node"
-    counterpartHref="/docs/bun/examples"
-    counterpartLabel="Bun Examples"
-  />
 
   <p>
     Production-ready rate limiting patterns for common use cases. Each example includes complete,
@@ -26,39 +20,30 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Express - One Liner</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 app.<span class="fn">use</span>(<span class="fn">hitlimit</span>()) <span class="cm">// 100 requests per minute per IP</span></code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Fastify - One Liner</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/fastify'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/fastify'</span>
 
-<span class="kw">await</span> app.<span class="fn">register</span>(hitlimit, {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}) <span class="cm">// 100 req/min per IP</span></code></pre>
+<span class="kw">await</span> app.<span class="fn">register</span>(hitlimit, &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;) <span class="cm">// 100 req/min per IP</span></code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">NestJS - One Liner</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Module {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
-<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; Module &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; APP_GUARD &#125; <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> &#123; HitLimitModule, HitLimitGuard &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
-<span class="kw">@Module</span>({"{"}
-  imports: [<span class="fn">HitLimitModule</span>.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})],
+<span class="kw">@Module</span>(&#123;
+  imports: [<span class="fn">HitLimitModule</span>.<span class="fn">register</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)],
   <span class="cm">// register() only provides the guard; apply it globally (or use @UseGuards(HitLimitGuard))</span>
-  providers: [{"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}]
-{"}"})
-<span class="kw">export class</span> AppModule {"{}"}</code></pre>
-  </div>
-
-  <div class="code-block">
-    <div class="code-header"><span class="code-label">Bun - One Liner</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-
-Bun.<span class="fn">serve</span>({"{"}
-  fetch: <span class="fn">hitlimit</span>({"{}"}, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello!'</span>))
-{"}"})</code></pre>
+  providers: [&#123; provide: APP_GUARD, useClass: HitLimitGuard &#125;]
+&#125;)
+<span class="kw">export class</span> AppModule &#123;&#125;</code></pre>
   </div>
 
   <h2 id="industry-examples">Industry Examples</h2>
@@ -161,57 +146,57 @@ Bun.<span class="fn">serve</span>({"{"}
   <h3>Tiered Rate Limits</h3>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-    pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-    enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-  {"}"},
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">100</span>, window: <span class="str">'1h'</span> &#125;,
+    pro: &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+    enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+  &#125;,
   tier: (req) => req.user?.plan || <span class="str">'free'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h3>Rate Limit by Workspace (Not User)</h3>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  key: (req) => {"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  key: (req) => &#123;
     <span class="cm">// All users in same workspace share limits</span>
-    <span class="kw">return</span> <span class="str">`workspace:</span>${"{"}req.user?.workspaceId{"}"}<span class="str">`</span>
-  {"}"}
-{"}"})</code></pre>
+    <span class="kw">return</span> <span class="str">`workspace:</span>$&#123;req.user?.workspaceId&#125;<span class="str">`</span>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h3>Fail Open vs Fail Closed</h3>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  onStoreError: (error, req) => {"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  onStoreError: (error, req) => &#123;
     <span class="cm">// Critical endpoints should fail closed (deny)</span>
     <span class="kw">if</span> (req.path.includes(<span class="str">'/billing'</span>)) <span class="kw">return</span> <span class="str">'deny'</span>
 
     <span class="cm">// Non-critical endpoints can fail open (allow)</span>
     <span class="kw">return</span> <span class="str">'allow'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h3>Skip Internal Services</h3>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  skip: (req) => {"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  skip: (req) => &#123;
     <span class="cm">// Skip health checks</span>
     <span class="kw">if</span> (req.path === <span class="str">'/health'</span>) <span class="kw">return</span> <span class="kw">true</span>
 
     <span class="cm">// Skip internal service calls</span>
-    <span class="kw">if</span> (req.headers[<span class="str">'x-internal-service'</span>] === process.env.SECRET) {"{"}
+    <span class="kw">if</span> (req.headers[<span class="str">'x-internal-service'</span>] === process.env.SECRET) &#123;
       <span class="kw">return</span> <span class="kw">true</span>
-    {"}"}
+    &#125;
 
     <span class="kw">return</span> <span class="kw">false</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
 </DocsLayout>

@@ -3,7 +3,16 @@ import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 import DocsSidebar from '../components/DocsSidebar.astro';
-import { getPageNavigation } from '../config/navigation';
+import {
+  getPageNavigation,
+  getPageRuntime,
+  getSwitchTarget,
+  isPageInRuntime,
+  RUNTIMES,
+  RUNTIME_LABELS,
+  RUNTIME_PACKAGES,
+  RUNTIME_STORAGE_KEY,
+} from '../config/navigation';
 import SpeedInsights from '@vercel/speed-insights/astro';
 
 export interface FaqItem {
@@ -37,12 +46,24 @@ const canonical = `${siteUrl}${Astro.url.pathname}`;
 const markdownPath = `${Astro.url.pathname.replace(/\/+$/, '')}.md`;
 const markdownUrl = `${siteUrl}${markdownPath}`;
 
-// Detect runtime from URL path for server-side rendering
+// Which runtime this page documents: 'node', 'bun' or 'shared' (src/config/navigation.ts)
 const currentPath = Astro.url.pathname;
-const runtime = currentPath.startsWith('/docs/bun') ? 'bun' : 'node';
+const pageRuntime = getPageRuntime(currentPath);
 
-// Get prev/next navigation
-const { prev, next, current } = getPageNavigation(Astro.url.pathname, runtime as 'node' | 'bun');
+// Prev/next links, one set per runtime this page is valid for. On a shared
+// page both sets are rendered and CSS shows the one for the active runtime.
+const pageNavs = RUNTIMES
+  .filter((rt) => isPageInRuntime(currentPath, rt))
+  .map((rt) => ({ runtime: rt, ...getPageNavigation(currentPath, rt) }));
+const current = pageNavs[0]?.current ?? null;
+
+// Where each switcher button goes from this page ('' = stay and swap in place)
+const switchTargets = Object.fromEntries(RUNTIMES.map((rt) => [rt, getSwitchTarget(currentPath, rt) ?? '']));
+
+const runtimeIcons = {
+  node: 'M11.998 24c-.321 0-.641-.084-.922-.247l-2.936-1.737c-.438-.245-.224-.332-.08-.383.585-.203.703-.25 1.328-.604.065-.037.151-.023.218.017l2.256 1.339c.082.045.197.045.272 0l8.795-5.076c.082-.047.134-.141.134-.238V6.921c0-.099-.053-.192-.137-.242l-8.791-5.072c-.081-.047-.189-.047-.271 0L3.075 6.68c-.084.049-.137.142-.137.24v10.15c0 .097.054.189.139.235l2.409 1.392c1.307.654 2.108-.116 2.108-.89V7.787c0-.142.114-.253.256-.253h1.115c.139 0 .255.112.255.253v10.021c0 1.745-.95 2.745-2.604 2.745-.508 0-.909 0-2.026-.551L2.28 18.675c-.57-.329-.922-.945-.922-1.604V6.921c0-.659.353-1.275.922-1.603l8.795-5.082c.557-.315 1.296-.315 1.848 0l8.794 5.082c.57.329.924.944.924 1.603v10.15c0 .659-.354 1.273-.924 1.604l-8.794 5.078C12.643 23.916 12.324 24 11.998 24zM19.099 13.993c0-1.9-1.284-2.406-3.987-2.763-2.731-.361-3.009-.548-3.009-1.187 0-.528.235-1.233 2.258-1.233 1.807 0 2.473.389 2.747 1.607.024.115.129.199.247.199h1.141c.071 0 .138-.031.186-.081.048-.054.074-.123.067-.196-.177-2.098-1.571-3.076-4.388-3.076-2.508 0-4.004 1.058-4.004 2.833 0 1.925 1.488 2.457 3.895 2.695 2.88.282 3.103.703 3.103 1.269 0 .983-.789 1.402-2.642 1.402-2.327 0-2.839-.584-3.011-1.742-.02-.124-.126-.215-.253-.215h-1.137c-.141 0-.254.112-.254.253 0 1.482.806 3.248 4.655 3.248 2.855 0 4.453-1.097 4.453-2.98z',
+  bun: 'M12 22.596c6.628 0 12-4.338 12-9.688 0-3.318-2.057-6.248-5.219-7.986-1.286-.715-2.297-1.357-3.139-1.89C14.058 2.025 13.08 1.404 12 1.404c-1.097 0-2.334.785-3.966 1.821a49.92 49.92 0 0 1-2.816 1.697C2.057 6.66 0 9.59 0 12.908c0 5.35 5.372 9.687 12 9.687v.001ZM10.599 4.715c.334-.759.503-1.58.498-2.409 0-.145.202-.187.23-.029.658 2.783-.902 4.162-2.057 4.624-.124.048-.199-.121-.103-.209a5.763 5.763 0 0 0 1.432-1.977Zm2.058-.102a5.82 5.82 0 0 0-.782-2.306v-.016c-.069-.123.086-.263.185-.172 1.962 2.111 1.307 4.067.556 5.051-.082.103-.23-.003-.189-.126a5.85 5.85 0 0 0 .23-2.431Zm1.776-.561a5.727 5.727 0 0 0-1.612-1.806v-.014c-.112-.085-.024-.274.114-.218 2.595 1.087 2.774 3.18 2.459 4.407a.116.116 0 0 1-.049.071.11.11 0 0 1-.153-.026.122.122 0 0 1-.022-.083 5.891 5.891 0 0 0-.737-2.331Zm-5.087.561c-.617.546-1.282.76-2.063 1-.117 0-.195-.078-.156-.181 1.752-.909 2.376-1.649 2.999-2.778 0 0 .155-.118.188.085 0 .304-.349 1.329-.968 1.874Zm4.945 11.237a2.957 2.957 0 0 1-.937 1.553c-.346.346-.8.565-1.286.62a2.178 2.178 0 0 1-1.327-.62 2.955 2.955 0 0 1-.925-1.553.244.244 0 0 1 .064-.198.234.234 0 0 1 .193-.069h3.965a.226.226 0 0 1 .19.07c.05.053.073.125.063.197Zm-5.458-2.176a1.862 1.862 0 0 1-2.384-.245 1.98 1.98 0 0 1-.233-2.447c.207-.319.503-.566.848-.713a1.84 1.84 0 0 1 1.092-.11c.366.075.703.261.967.531a1.98 1.98 0 0 1 .408 2.114 1.931 1.931 0 0 1-.698.869v.001Zm8.495.005a1.86 1.86 0 0 1-2.381-.253 1.964 1.964 0 0 1-.547-1.366c0-.384.11-.76.32-1.079.207-.319.503-.567.849-.713a1.844 1.844 0 0 1 1.093-.108c.367.076.704.262.968.534a1.98 1.98 0 0 1 .4 2.117 1.932 1.932 0 0 1-.702.868Z',
+};
 
 // Page name for structured data: the title without the " | hitlimit" suffix
 const pageName = title.replace(/\s*\|\s*hitlimit\s*$/i, '').trim();
@@ -64,19 +85,47 @@ const breadcrumbs = [
 ---
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-page-runtime={pageRuntime}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
-    <script is:inline>
-      document.documentElement.dataset.runtime = localStorage.getItem('hitlimit-runtime') || 'node';
+    <!-- Runtime mode, set before first paint so the wrong runtime never flashes.
+         A shared page keeps the stored mode. A runtime-specific page forces its
+         own runtime and stores it, so the sidebar and the content always agree. -->
+    <script is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
+      (function () {
+        var root = document.documentElement;
+        var page = root.dataset.pageRuntime;
+        var stored = null;
+        try { stored = localStorage.getItem(storageKey); } catch (e) {}
+        if (stored !== 'node' && stored !== 'bun') stored = null;
+        var mode = page === 'node' || page === 'bun' ? page : stored || 'node';
+        if (stored !== mode && page !== 'shared') {
+          if (stored) root.dataset.runtimeSwitchedFrom = stored;
+          try { localStorage.setItem(storageKey, mode); } catch (e) {}
+        }
+        root.dataset.runtime = mode;
+      })();
     </script>
+    <!-- Without JavaScript there is no mode: every runtime block is shown, each
+         with a label, and the switchers are hidden. -->
     <noscript>
       <style>
         [data-runtime-nav] { display: flex !important; }
-        .runtime-tab-content { display: block !important; }
-        .runtime-switcher-container { display: none !important; }
+        [data-runtime-nav]::before { display: block; padding: 0 0.625rem 0.5rem; font-size: 0.75rem; font-weight: 600; color: var(--color-text-secondary); }
+        [data-runtime-nav="node"]::before { content: "Node.js docs"; }
+        [data-runtime-nav="bun"]::before { content: "Bun docs"; }
+        .runtime-switcher-container, .runtime-topbar, .runtime-tabs-label { display: none !important; }
         .runtime-tabs-header { display: none !important; }
+        :is(div, section, aside, p, ul, ol, table, nav, li, tr)[data-runtime-content="node"]::before,
+        [data-runtime-panel="node"]::before { content: "Node.js"; }
+        :is(div, section, aside, p, ul, ol, table, nav, li, tr)[data-runtime-content="bun"]::before,
+        [data-runtime-panel="bun"]::before { content: "Bun"; }
+        :is(div, section, aside, p, ul, ol, table, nav)[data-runtime-content]::before,
+        [data-runtime-panel]::before { display: block; margin: 1rem 0 0.25rem; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: var(--color-text-muted); }
+        :is(li, tr)[data-runtime-content]::before { font-size: 0.75rem; font-weight: 600; color: var(--color-text-muted); margin-right: 0.375rem; }
+        [data-runtime-inline="node"]::before { content: "[Node.js] "; color: var(--color-text-muted); }
+        [data-runtime-inline="bun"]::before { content: "[Bun] "; color: var(--color-text-muted); }
       </style>
     </noscript>
     <meta name="description" content={description} />
@@ -208,6 +257,20 @@ const breadcrumbs = [
       </aside>
     </div>
 
+    <!-- Active runtime, always visible below desktop width (the sidebar
+         switcher is inside the drawer there) -->
+    <div class="runtime-topbar lg:hidden" data-md-skip>
+      <span class="runtime-topbar-label">Docs for</span>
+      <div class="runtime-switcher runtime-switcher--compact" role="group" aria-label="Runtime the docs are shown for">
+        {RUNTIMES.map((rt) => (
+          <button type="button" class="runtime-switch-btn" data-runtime-switch={rt} data-switch-href={switchTargets[rt]} aria-pressed="false">
+            <svg class="runtime-switch-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={runtimeIcons[rt]} /></svg>
+            {RUNTIME_LABELS[rt]}
+          </button>
+        ))}
+      </div>
+    </div>
+
     <div class="flex pt-24">
       <!-- Sidebar (desktop) -->
       <aside class="hidden lg:block w-72 flex-shrink-0">
@@ -224,12 +287,27 @@ const breadcrumbs = [
           <nav id="mobile-toc" class="px-4 pb-4 text-sm space-y-1"></nav>
         </details>
 
+        {pageRuntime !== 'shared' && (
+          <div class="page-runtime-row">
+            <span class={`page-runtime-badge page-runtime-badge--${pageRuntime}`}>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d={runtimeIcons[pageRuntime]} /></svg>
+              {RUNTIME_LABELS[pageRuntime]}
+              <span class="page-runtime-badge-pkg">{RUNTIME_PACKAGES[pageRuntime]}</span>
+            </span>
+            {/* Shown once, when opening this page changed the mode (set by the head script) */}
+            <p class="page-runtime-notice" data-runtime-notice role="status">
+              This page is only in the {RUNTIME_LABELS[pageRuntime]} docs, so the docs are now set to {RUNTIME_LABELS[pageRuntime]}.
+            </p>
+          </div>
+        )}
+
         <article class="prose prose-invert prose-lg max-w-none">
           <slot />
         </article>
 
-        <!-- Pagination -->
-        <nav class="mt-16 pt-8 border-t border-[var(--color-border)]" aria-label="Documentation pages">
+        <!-- Pagination: one set per runtime, the active one is shown by CSS -->
+        {pageNavs.map(({ runtime: rt, prev, next }) => (
+        <nav class="docs-pagination mt-16 pt-8 border-t border-[var(--color-border)]" aria-label={pageNavs.length > 1 ? `${RUNTIME_LABELS[rt]} documentation pages` : 'Documentation pages'} data-runtime-content={pageNavs.length > 1 ? rt : undefined}>
           <div class="flex flex-col sm:flex-row items-stretch justify-between gap-4">
             {prev ? (
               <a href={prev.href} class="group flex-1 flex flex-col gap-1 p-4 rounded-lg border border-[var(--color-border)] hover:border-[var(--color-primary)] hover:bg-[var(--color-primary)]/5 transition-all">
@@ -261,6 +339,7 @@ const breadcrumbs = [
             )}
           </div>
         </nav>
+        ))}
 
         <p class="mt-8 text-sm text-[var(--color-text-muted)] break-words">
           This page is also available as <a href={markdownPath} class="underline hover:text-white" type="text/markdown">Markdown</a>.
@@ -304,11 +383,195 @@ const breadcrumbs = [
 </html>
 
 <style is:global>
-  /* Runtime content switching — any page can use data-runtime-content="node|bun" */
-  [data-runtime-content] { display: none; }
-  html[data-runtime="node"] [data-runtime-content="node"],
-  html[data-runtime="bun"] [data-runtime-content="bun"] { display: block; }
-  html:not([data-runtime]) [data-runtime-content="node"] { display: block; }
+  /* ── Runtime mode ──────────────────────────────────────────────────────
+     <html data-runtime="node|bun"> is the one mode for the whole page. Anything
+     marked for the other runtime is hidden; everything else keeps its natural
+     display, so the same attributes work on blocks, table rows, cells, list
+     items and inline spans:
+
+       data-runtime-content="node|bun"   blocks, <tr>, <li>, <td>, whole sections
+       data-runtime-inline="node|bun"    a span inside a sentence
+       data-runtime-panel / -filename    RuntimeCodeTabs internals
+
+     Without JavaScript <html> has no data-runtime and nothing is hidden. */
+  html[data-runtime="node"] :is([data-runtime-content="bun"], [data-runtime-inline="bun"], [data-runtime-panel="bun"], [data-runtime-filename="bun"], [data-runtime-label="bun"]),
+  html[data-runtime="bun"] :is([data-runtime-content="node"], [data-runtime-inline="node"], [data-runtime-panel="node"], [data-runtime-filename="node"], [data-runtime-label="node"]) {
+    display: none !important;
+  }
+
+  /* The top navigation is shared with the marketing pages and links to each
+     runtime's quick start. Inside the docs only the active runtime's link stays. */
+  html[data-runtime="node"] body > header a[href^="/docs/bun"],
+  html[data-runtime="bun"] body > header a[href="/docs/quick-start"] {
+    display: none !important;
+  }
+
+  /* Runtime switcher (sidebar and mobile top bar). State comes from
+     html[data-runtime], so it is right on first paint. */
+  .runtime-switcher {
+    display: flex;
+    padding: 3px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--color-border);
+    border-radius: 0.625rem;
+    gap: 3px;
+  }
+
+  .runtime-switch-btn {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--color-text-muted);
+    font-family: inherit;
+    white-space: nowrap;
+  }
+
+  .runtime-switch-icon {
+    width: 0.875rem;
+    height: 0.875rem;
+    flex-shrink: 0;
+  }
+
+  .runtime-switch-btn:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--color-text-secondary);
+  }
+
+  html[data-runtime="node"] .runtime-switch-btn[data-runtime-switch="node"] {
+    background: var(--color-runtime-node-bg);
+    color: var(--color-runtime-node);
+    border-color: var(--color-runtime-node-border);
+    box-shadow: 0 0 12px rgba(34, 197, 94, 0.15);
+    font-weight: 600;
+  }
+
+  html[data-runtime="bun"] .runtime-switch-btn[data-runtime-switch="bun"] {
+    background: var(--color-runtime-bun-bg);
+    color: var(--color-runtime-bun);
+    border-color: var(--color-runtime-bun-border);
+    box-shadow: 0 0 12px rgba(245, 158, 11, 0.15);
+    font-weight: 600;
+  }
+
+  /* Mobile/tablet top bar: sits under the fixed site nav and stays visible */
+  .runtime-topbar {
+    position: fixed;
+    top: 5.75rem;
+    left: 0.75rem;
+    right: 0.75rem;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 0.25rem 0.25rem 0.875rem;
+    border: 1px solid var(--color-border);
+    border-radius: 0.875rem;
+    background: rgba(10, 10, 10, 0.88);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+
+  @media (min-width: 640px) {
+    .runtime-topbar { left: 1rem; right: 1rem; }
+  }
+
+  @media (min-width: 1024px) {
+    .runtime-topbar { display: none; }
+  }
+
+  /* Make room for the bar above the content */
+  @media (max-width: 1023px) {
+    .runtime-topbar ~ .flex > main { padding-top: 3.75rem; }
+  }
+
+  .runtime-topbar-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
+  .runtime-switcher--compact .runtime-switch-btn {
+    flex: 0 0 auto;
+    min-height: 2rem;
+    padding: 0.25rem 0.75rem;
+  }
+
+  /* Badge above the title of a runtime-specific page */
+  .page-runtime-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin-bottom: 1rem;
+  }
+
+  .page-runtime-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.75rem;
+    border-radius: 9999px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.2;
+    border: 1px solid;
+    max-width: 100%;
+  }
+
+  .page-runtime-badge svg {
+    width: 0.875rem;
+    height: 0.875rem;
+    flex-shrink: 0;
+  }
+
+  .page-runtime-badge-pkg {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    font-size: 0.6875rem;
+    opacity: 0.75;
+    padding-left: 0.5rem;
+    margin-left: 0.125rem;
+    border-left: 1px solid currentColor;
+    overflow-wrap: anywhere;
+  }
+
+  .page-runtime-badge--node {
+    color: var(--color-runtime-node);
+    background: var(--color-runtime-node-bg);
+    border-color: var(--color-runtime-node-border);
+  }
+
+  .page-runtime-badge--bun {
+    color: var(--color-runtime-bun);
+    background: var(--color-runtime-bun-bg);
+    border-color: var(--color-runtime-bun-border);
+  }
+
+  .page-runtime-notice {
+    display: none;
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+  }
+
+  html[data-runtime-switched-from] .page-runtime-notice {
+    display: block;
+  }
 
   /* Prose overrides for docs */
   .prose {
@@ -622,22 +885,20 @@ const breadcrumbs = [
     -webkit-overflow-scrolling: touch;
   }
 
-  /* Wide tables: below desktop width, every docs table becomes its own
+  /* Wide tables: every docs table becomes its own
      horizontal scroller instead of pushing the page wider than the screen.
      !important is needed to beat the per-page scoped `.options-table`,
      `.benchmark-table`, etc. rules (which set width:100% / overflow:hidden).
      width:max-content + max-width:100% keeps narrow tables hugging their
      content and caps wide ones at the column width. */
-  @media (max-width: 1023px) {
-    article.prose table {
-      display: block !important;
-      width: max-content !important;
-      max-width: 100% !important;
-      overflow-x: auto !important;
-      overflow-y: hidden !important;
-      overscroll-behavior-x: contain;
-      -webkit-overflow-scrolling: touch;
-    }
+  article.prose table {
+    display: block !important;
+    width: max-content !important;
+    max-width: 100% !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
   }
 
   /* Mobile drawer: one scroll area (the nav list) instead of the drawer and
@@ -715,6 +976,29 @@ const breadcrumbs = [
     });
   }
 
+  // Headings must clear the fixed site nav, and below desktop width the runtime bar too
+  function scrollOffset(): number {
+    return window.innerWidth < 1024 ? 150 : 100;
+  }
+
+  // A heading's text for the TOC. Words that belong to one runtime keep their marker,
+  // so the entry reads the same as the heading in either mode.
+  function headingLabel(heading: Element): DocumentFragment {
+    const label = document.createDocumentFragment();
+    heading.childNodes.forEach((node) => {
+      const inline = node instanceof HTMLElement ? node.dataset.runtimeInline : undefined;
+      if (inline) {
+        const span = document.createElement('span');
+        span.dataset.runtimeInline = inline;
+        span.textContent = node.textContent;
+        label.append(span);
+      } else {
+        label.append(node.textContent ?? '');
+      }
+    });
+    return label;
+  }
+
   function initTOC() {
     const article = document.querySelector('article');
     const toc = document.getElementById('toc');
@@ -739,6 +1023,7 @@ const breadcrumbs = [
     headings.forEach((heading, index) => {
       const id = heading.id || `heading-${index}`;
       heading.id = id;
+      const headingRuntime = heading.closest<HTMLElement>('[data-runtime-content]')?.dataset.runtimeContent;
 
       // Desktop TOC link
       if (toc) {
@@ -746,16 +1031,20 @@ const breadcrumbs = [
         link.href = `#${id}`;
         link.className = `toc-link ${heading.tagName.toLowerCase()}`;
         link.dataset.target = id;
-        link.innerHTML = `
-          <span class="toc-link-indicator"></span>
-          <span class="toc-link-text">${heading.textContent}</span>
-        `;
+        // A heading inside a runtime-only block gets a runtime-only TOC entry
+        if (headingRuntime) link.dataset.runtimeContent = headingRuntime;
+        const indicator = document.createElement('span');
+        indicator.className = 'toc-link-indicator';
+        const text = document.createElement('span');
+        text.className = 'toc-link-text';
+        text.append(headingLabel(heading));
+        link.append(indicator, text);
 
         link.addEventListener('click', (e) => {
           e.preventDefault();
           const target = document.getElementById(id);
           if (target) {
-            const offset = 100;
+            const offset = scrollOffset();
             const top = target.getBoundingClientRect().top + window.scrollY - offset;
             window.scrollTo({ top, behavior: 'smooth' });
             history.pushState(null, '', `#${id}`);
@@ -770,14 +1059,15 @@ const breadcrumbs = [
         const mLink = document.createElement('a');
         mLink.href = `#${id}`;
         mLink.className = `mobile-toc-link ${heading.tagName.toLowerCase()}`;
-        mLink.textContent = heading.textContent;
+        mLink.append(headingLabel(heading));
+        if (headingRuntime) mLink.dataset.runtimeContent = headingRuntime;
         mLink.addEventListener('click', (e) => {
           e.preventDefault();
           const details = document.getElementById('mobile-toc-details') as HTMLDetailsElement;
           if (details) details.open = false;
           const target = document.getElementById(id);
           if (target) {
-            const offset = 100;
+            const offset = scrollOffset();
             const top = target.getBoundingClientRect().top + window.scrollY - offset;
             window.scrollTo({ top, behavior: 'smooth' });
             history.pushState(null, '', `#${id}`);
@@ -800,7 +1090,8 @@ const breadcrumbs = [
 
       // Find the current active heading
       headings.forEach((heading, index) => {
-        if (heading.offsetTop <= scrollPosition) {
+        // offsetParent is null for a heading hidden with the other runtime's content
+        if ((heading as HTMLElement).offsetParent !== null && (heading as HTMLElement).offsetTop <= scrollPosition) {
           activeIndex = index;
         }
       });
@@ -809,6 +1100,7 @@ const breadcrumbs = [
       if (isNearBottom && headings.length > 0) {
         // Find the last heading that's visible in the viewport
         for (let i = headings.length - 1; i >= 0; i--) {
+          if ((headings[i] as HTMLElement).offsetParent === null) continue;
           const rect = headings[i].getBoundingClientRect();
           if (rect.top < windowHeight) {
             activeIndex = i;
@@ -869,7 +1161,7 @@ const breadcrumbs = [
       const target = document.getElementById(targetId);
       if (target) {
         setTimeout(() => {
-          const offset = 100;
+          const offset = scrollOffset();
           const top = target.getBoundingClientRect().top + window.scrollY - offset;
           window.scrollTo({ top, behavior: 'smooth' });
         }, 100);

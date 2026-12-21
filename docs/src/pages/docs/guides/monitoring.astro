@@ -14,9 +14,10 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p class="note">
     <strong>No built-in metrics or event hooks:</strong> hitlimit does not emit events or metrics itself, and has no
     <code>onRateLimit</code> or <code>onRequest</code> option. The <a href="/docs/configuration/options#logging"><code>logger</code> option</a>
-    logs blocked requests, store errors and bans; for anything else, the code on this page uses four building blocks:
-    the <code>response</code> formatter (runs on every 429), a wrapper around the store (sees every check), the rate limit
-    headers (readable downstream), and <code>createHitLimit().check()</code> from <code>@joint-ops/hitlimit/node</code> (returns the full result).
+    logs blocked requests, store errors and bans; for anything else, the code on this page uses <span data-runtime-inline="node">four</span><span data-runtime-inline="bun">three</span> building blocks:
+    the <code>response</code> formatter (runs on every 429), a wrapper around the store (sees every check)<span data-runtime-inline="node">, the rate limit
+    headers (readable downstream), and <code>createHitLimit().check()</code> from <code>@joint-ops/hitlimit/node</code> (returns the full result)</span><span data-runtime-inline="bun"> and the rate limit
+    headers (readable on the response the limiter returns)</span>.
   </p>
 
   <h2 id="events">Rate Limit Events</h2>
@@ -30,20 +31,39 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     and its return value is sent as the 429 body as-is:
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) => {"{"}
-    console.<span class="fn">log</span>(<span class="str">`Rate limited: </span>${"{"}info.key{"}"}<span class="str">`</span>, {"{"}
+  response: (info) => &#123;
+    console.<span class="fn">log</span>(<span class="str">`Rate limited: </span>$&#123;info.key&#125;<span class="str">`</span>, &#123;
       limit: info.limit,
       resetAt: info.resetAt
-    {"}"})
-    <span class="kw">return</span> {"{"} message: <span class="str">'Rate limit exceeded'</span>, resetIn: info.resetIn {"}"}
-  {"}"}
-{"}"})</code></pre>
+    &#125;)
+    <span class="kw">return</span> &#123; message: <span class="str">'Rate limit exceeded'</span>, resetIn: info.resetIn &#125;
+  &#125;
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+
+const limited = hitlimit({
+  limit: 100,
+  window: '1m',
+  response: (info) => {
+    console.log(\`Rate limited: \${info.key}\`, {
+      limit: info.limit,
+      resetAt: info.resetAt
+    })
+    return { message: 'Rate limit exceeded', resetIn: info.resetIn }
+  }
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h3>Every check: wrap the store</h3>
@@ -53,30 +73,59 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <code>count</code> is greater than <code>limit</code>. A store that delegates to another store can therefore count and time every check:
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> type {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> type &#123; HitLimitStore, StoreResult &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="kw">export function</span> <span class="fn">instrumentStore</span>(
   store: HitLimitStore,
-  onCheck: (event: {"{"} key: <span class="kw">string</span>; allowed: <span class="kw">boolean</span>; durationMs: <span class="kw">number</span> {"}"}) => <span class="kw">void</span>,
+  onCheck: (event: &#123; key: <span class="kw">string</span>; allowed: <span class="kw">boolean</span>; durationMs: <span class="kw">number</span> &#125;) => <span class="kw">void</span>,
   onError?: (error: <span class="kw">unknown</span>) => <span class="kw">void</span>
-): HitLimitStore {"{"}
-  <span class="kw">return</span> {"{"}
-    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs, limit): Promise&lt;StoreResult&gt; {"{"}
+): HitLimitStore &#123;
+  <span class="kw">return</span> &#123;
+    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs, limit): Promise&lt;StoreResult&gt; &#123;
       <span class="kw">const</span> start = performance.<span class="fn">now</span>()
-      <span class="kw">try</span> {"{"}
+      <span class="kw">try</span> &#123;
         <span class="kw">const</span> result = <span class="kw">await</span> store.<span class="fn">hit</span>(key, windowMs, limit)
-        <span class="fn">onCheck</span>({"{"} key, allowed: result.count &lt;= limit, durationMs: performance.<span class="fn">now</span>() - start {"}"})
+        <span class="fn">onCheck</span>(&#123; key, allowed: result.count &lt;= limit, durationMs: performance.<span class="fn">now</span>() - start &#125;)
         <span class="kw">return</span> result
-      {"}"} <span class="kw">catch</span> (error) {"{"}
+      &#125; <span class="kw">catch</span> (error) &#123;
         onError?.(error)
         <span class="kw">throw</span> error  <span class="cm">// still handled by onStoreError</span>
-      {"}"}
-    {"}"},
+      &#125;
+    &#125;,
     <span class="fn">reset</span>: (key) => store.<span class="fn">reset</span>(key),
     <span class="fn">shutdown</span>: () => store.<span class="fn">shutdown</span>?.()
-  {"}"}
-{"}"}</code></pre>
+  &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> type &#123; HitLimitStore, StoreResult &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="kw">export function</span> <span class="fn">instrumentStore</span>(
+  store: HitLimitStore,
+  onCheck: (event: &#123; key: <span class="kw">string</span>; allowed: <span class="kw">boolean</span>; durationMs: <span class="kw">number</span> &#125;) => <span class="kw">void</span>,
+  onError?: (error: <span class="kw">unknown</span>) => <span class="kw">void</span>
+): HitLimitStore &#123;
+  <span class="kw">return</span> &#123;
+    <span class="kw">async</span> <span class="fn">hit</span>(key, windowMs, limit): Promise&lt;StoreResult&gt; &#123;
+      <span class="kw">const</span> start = performance.<span class="fn">now</span>()
+      <span class="kw">try</span> &#123;
+        <span class="kw">const</span> result = <span class="kw">await</span> store.<span class="fn">hit</span>(key, windowMs, limit)
+        <span class="fn">onCheck</span>(&#123; key, allowed: result.count &lt;= limit, durationMs: performance.<span class="fn">now</span>() - start &#125;)
+        <span class="kw">return</span> result
+      &#125; <span class="kw">catch</span> (error) &#123;
+        onError?.(error)
+        <span class="kw">throw</span> error  <span class="cm">// still handled by onStoreError</span>
+      &#125;
+    &#125;,
+    <span class="fn">reset</span>: (key) => store.<span class="fn">reset</span>(key),
+    <span class="fn">shutdown</span>: () => store.<span class="fn">shutdown</span>?.()
+  &#125;
+&#125;</code></pre>
+  </div>
   </div>
 
   <p class="note">
@@ -88,154 +137,276 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="prometheus">Prometheus Integration</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} Counter, Histogram {"}"} <span class="kw">from</span> <span class="str">'prom-client'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
-<span class="kw">import</span> {"{"} instrumentStore {"}"} <span class="kw">from</span> <span class="str">'./instrument-store'</span>
+    <pre><code><span class="kw">import</span> &#123; Counter, Histogram &#125; <span class="kw">from</span> <span class="str">'prom-client'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+<span class="kw">import</span> &#123; instrumentStore &#125; <span class="kw">from</span> <span class="str">'./instrument-store'</span>
 
-<span class="kw">const</span> rateLimitHits = <span class="kw">new</span> <span class="fn">Counter</span>({"{"}
+<span class="kw">const</span> rateLimitHits = <span class="kw">new</span> <span class="fn">Counter</span>(&#123;
   name: <span class="str">'ratelimit_hits_total'</span>,
   help: <span class="str">'Rate limit checks by outcome'</span>,
   labelNames: [<span class="str">'status'</span>]
-{"}"})
+&#125;)
 
-<span class="kw">const</span> rateLimitDuration = <span class="kw">new</span> <span class="fn">Histogram</span>({"{"}
+<span class="kw">const</span> rateLimitDuration = <span class="kw">new</span> <span class="fn">Histogram</span>(&#123;
   name: <span class="str">'ratelimit_check_duration_seconds'</span>,
   help: <span class="str">'Time spent in store.hit()'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> rateLimitErrors = <span class="kw">new</span> <span class="fn">Counter</span>({"{"}
+<span class="kw">const</span> rateLimitErrors = <span class="kw">new</span> <span class="fn">Counter</span>(&#123;
   name: <span class="str">'ratelimit_store_errors_total'</span>,
   help: <span class="str">'Store errors (handled by onStoreError)'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">instrumentStore</span>(
-    <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
-    ({"{"} allowed, durationMs {"}"}) => {"{"}
-      rateLimitHits.<span class="fn">inc</span>({"{"} status: allowed ? <span class="str">'allowed'</span> : <span class="str">'limited'</span> {"}"})
+    <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;),
+    (&#123; allowed, durationMs &#125;) => &#123;
+      rateLimitHits.<span class="fn">inc</span>(&#123; status: allowed ? <span class="str">'allowed'</span> : <span class="str">'limited'</span> &#125;)
       rateLimitDuration.<span class="fn">observe</span>(durationMs / <span class="num">1000</span>)
-    {"}"},
+    &#125;,
     () => rateLimitErrors.<span class="fn">inc</span>()
   )
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { Counter, Histogram } from 'prom-client'
+import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
+import { instrumentStore } from './instrument-store'
+
+const rateLimitHits = new Counter({
+  name: 'ratelimit_hits_total',
+  help: 'Rate limit checks by outcome',
+  labelNames: ['status']
+})
+
+const rateLimitDuration = new Histogram({
+  name: 'ratelimit_check_duration_seconds',
+  help: 'Time spent in store.hit()'
+})
+
+const rateLimitErrors = new Counter({
+  name: 'ratelimit_store_errors_total',
+  help: 'Store errors (handled by onStoreError)'
+})
+
+const limited = hitlimit({
+  limit: 100,
+  window: '1m',
+  store: instrumentStore(
+    redisStore({ url: process.env.REDIS_URL }),
+    ({ allowed, durationMs }) => {
+      rateLimitHits.inc({ status: allowed ? 'allowed' : 'limited' })
+      rateLimitDuration.observe(durationMs / 1000)
+    },
+    () => rateLimitErrors.inc()
+  )
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <p>
-    To record remaining quota per route, read the headers the limiter has already set, in a middleware placed after it
+    To record remaining quota per route, read the headers the limiter has already set, <span data-runtime-inline="node">in a middleware placed after it</span><span data-runtime-inline="bun">on the response its fetch handler returns</span>
     (headers are not set for tiers with an <code>Infinity</code> limit, and there is no <code>RateLimit-Remaining</code> header when <code>headers.standard</code> is <code>false</code>, <code>'draft-7'</code> or <code>'draft-8'</code>):
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">const</span> remainingHistogram = <span class="kw">new</span> <span class="fn">Histogram</span>({"{"}
+    <pre><code><span class="kw">const</span> remainingHistogram = <span class="kw">new</span> <span class="fn">Histogram</span>(&#123;
   name: <span class="str">'ratelimit_remaining'</span>,
   help: <span class="str">'RateLimit-Remaining seen on allowed requests'</span>,
   labelNames: [<span class="str">'route'</span>]
-{"}"})
+&#125;)
 
 app.<span class="fn">use</span>(limiter)
-app.<span class="fn">use</span>((req, res, next) => {"{"}
+app.<span class="fn">use</span>((req, res, next) => &#123;
   <span class="kw">const</span> remaining = <span class="fn">Number</span>(res.<span class="fn">getHeader</span>(<span class="str">'RateLimit-Remaining'</span>))
-  <span class="kw">if</span> (!Number.<span class="fn">isNaN</span>(remaining)) {"{"}
-    remainingHistogram.<span class="fn">observe</span>({"{"} route: req.path {"}"}, remaining)
-  {"}"}
+  <span class="kw">if</span> (!Number.<span class="fn">isNaN</span>(remaining)) &#123;
+    remainingHistogram.<span class="fn">observe</span>(&#123; route: req.path &#125;, remaining)
+  &#125;
   <span class="fn">next</span>()
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`const remainingHistogram = new Histogram({
+  name: 'ratelimit_remaining',
+  help: 'RateLimit-Remaining seen on allowed requests',
+  labelNames: ['route']
+})
+
+const limited = hitlimit({ limit: 100, window: '1m' }, handler)
+
+Bun.serve({
+  async fetch(req, server) {
+    const res = await limited(req, server)
+    const remaining = res.headers.get('RateLimit-Remaining')
+    if (res.status !== 429 && remaining !== null) {
+      remainingHistogram.observe({ route: new URL(req.url).pathname }, Number(remaining))
+    }
+    return res
+  }
+})`}</code></pre>
+  </div>
   </div>
 
   <h2 id="datadog">DataDog Integration</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} StatsD {"}"} <span class="kw">from</span> <span class="str">'hot-shots'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
-<span class="kw">import</span> {"{"} instrumentStore {"}"} <span class="kw">from</span> <span class="str">'./instrument-store'</span>
+    <pre><code><span class="kw">import</span> &#123; StatsD &#125; <span class="kw">from</span> <span class="str">'hot-shots'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+<span class="kw">import</span> &#123; instrumentStore &#125; <span class="kw">from</span> <span class="str">'./instrument-store'</span>
 
-<span class="kw">const</span> dogstatsd = <span class="kw">new</span> <span class="fn">StatsD</span>({"{"}
+<span class="kw">const</span> dogstatsd = <span class="kw">new</span> <span class="fn">StatsD</span>(&#123;
   host: <span class="str">'localhost'</span>,
   port: <span class="num">8125</span>,
   prefix: <span class="str">'api.'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">instrumentStore</span>(
-    <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
-    ({"{"} allowed, durationMs {"}"}) => {"{"}
+    <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;),
+    (&#123; allowed, durationMs &#125;) => &#123;
       dogstatsd.<span class="fn">increment</span>(allowed ? <span class="str">'ratelimit.allowed'</span> : <span class="str">'ratelimit.blocked'</span>)
       dogstatsd.<span class="fn">timing</span>(<span class="str">'ratelimit.check_ms'</span>, durationMs)
-    {"}"},
+    &#125;,
     () => dogstatsd.<span class="fn">increment</span>(<span class="str">'ratelimit.store_error'</span>)
   )
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { StatsD } from 'hot-shots'
+import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
+import { instrumentStore } from './instrument-store'
+
+const dogstatsd = new StatsD({
+  host: 'localhost',
+  port: 8125,
+  prefix: 'api.'
+})
+
+const limited = hitlimit({
+  limit: 100,
+  window: '1m',
+  store: instrumentStore(
+    redisStore({ url: process.env.REDIS_URL }),
+    ({ allowed, durationMs }) => {
+      dogstatsd.increment(allowed ? 'ratelimit.allowed' : 'ratelimit.blocked')
+      dogstatsd.timing('ratelimit.check_ms', durationMs)
+    },
+    () => dogstatsd.increment('ratelimit.store_error')
+  )
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="logging">Structured Logging</h2>
 
   <p>
-    The quickest way is the <code>logger</code> option: <code>logger: pinoLogger(pino())</code> (from
-    <code>@joint-ops/hitlimit/loggers/pino</code>) logs every 429 with its key, limit and <code>resetIn</code>, every store error
+    The quickest way is the <code>logger</code> option: <span data-runtime-inline="node"><code>logger: pinoLogger(pino())</code> (from
+    <code>@joint-ops/hitlimit/loggers/pino</code>)</span><span data-runtime-inline="bun"><code>logger: consoleLogger()</code> (from
+    <code>@joint-ops/hitlimit-bun/loggers/console</code>)</span> logs every 429 with its key, limit and <code>resetIn</code>, every store error
     with the action taken, and every ban. See <a href="/docs/configuration/options#logging">Logging</a> for the exact events.
   </p>
 
   <p>
     Those events carry the rate limit key, not the request. To log other request details for blocked requests,
-    watch for 429 responses in a middleware registered before the limiter:
+    watch for 429 responses <span data-runtime-inline="node">in a middleware registered before the limiter</span><span data-runtime-inline="bun">around the limiter's fetch handler</span>:
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code><span class="kw">import</span> pino <span class="kw">from</span> <span class="str">'pino'</span>
 
-<span class="kw">const</span> logger = <span class="fn">pino</span>({"{"} level: <span class="str">'info'</span> {"}"})
+<span class="kw">const</span> logger = <span class="fn">pino</span>(&#123; level: <span class="str">'info'</span> &#125;)
 
-app.<span class="fn">use</span>((req, res, next) => {"{"}
-  res.<span class="fn">on</span>(<span class="str">'finish'</span>, () => {"{"}
-    <span class="kw">if</span> (res.statusCode === <span class="num">429</span>) {"{"}
-      logger.<span class="fn">warn</span>({"{"}
+app.<span class="fn">use</span>((req, res, next) => &#123;
+  res.<span class="fn">on</span>(<span class="str">'finish'</span>, () => &#123;
+    <span class="kw">if</span> (res.statusCode === <span class="num">429</span>) &#123;
+      logger.<span class="fn">warn</span>(&#123;
         event: <span class="str">'rate_limit_exceeded'</span>,
         path: req.path,
         ip: req.ip,
         limit: res.<span class="fn">getHeader</span>(<span class="str">'RateLimit-Limit'</span>),
         retryAfter: res.<span class="fn">getHeader</span>(<span class="str">'Retry-After'</span>),
         userAgent: req.headers[<span class="str">'user-agent'</span>]
-      {"}"})
-    {"}"}
-  {"}"})
+      &#125;)
+    &#125;
+  &#125;)
   <span class="fn">next</span>()
-{"}"})
+&#125;)
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))</code></pre>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;))</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import pino from 'pino'
+
+const logger = pino({ level: 'info' })
+const limited = hitlimit({ limit: 100, window: '1m' }, handler)
+
+Bun.serve({
+  async fetch(req, server) {
+    const res = await limited(req, server)
+    if (res.status === 429) {
+      logger.warn({
+        event: 'rate_limit_exceeded',
+        path: new URL(req.url).pathname,
+        ip: server.requestIP(req)?.address,
+        limit: res.headers.get('RateLimit-Limit'),
+        retryAfter: res.headers.get('Retry-After'),
+        userAgent: req.headers.get('user-agent')
+      })
+    }
+    return res
+  }
+})`}</code></pre>
+  </div>
   </div>
 
+  <div data-runtime-content="node">
   <p>
     Without a framework, <code>createHitLimit</code> from <code>@joint-ops/hitlimit/node</code> returns the whole result, so you can
     log or record it before sending the response:
   </p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} createServer {"}"} <span class="kw">from</span> <span class="str">'node:http'</span>
-<span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
+    <pre><code><span class="kw">import</span> &#123; createServer &#125; <span class="kw">from</span> <span class="str">'node:http'</span>
+<span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
 
-<span class="fn">createServer</span>(<span class="kw">async</span> (req, res) => {"{"}
-  <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)  <span class="cm">// {"{"} allowed, info, headers, body {"}"}</span>
+<span class="fn">createServer</span>(<span class="kw">async</span> (req, res) => &#123;
+  <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)  <span class="cm">// &#123; allowed, info, headers, body &#125;</span>
 
   <span class="kw">for</span> (<span class="kw">const</span> [name, value] <span class="kw">of</span> Object.<span class="fn">entries</span>(result.headers)) res.<span class="fn">setHeader</span>(name, value)
 
-  <span class="kw">if</span> (!result.allowed) {"{"}
-    logger.<span class="fn">warn</span>({"{"} event: <span class="str">'rate_limit_exceeded'</span>, key: result.info.key, url: req.url {"}"})
-    res.<span class="fn">writeHead</span>(<span class="num">429</span>, {"{"} <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> {"}"})
+  <span class="kw">if</span> (!result.allowed) &#123;
+    logger.<span class="fn">warn</span>(&#123; event: <span class="str">'rate_limit_exceeded'</span>, key: result.info.key, url: req.url &#125;)
+    res.<span class="fn">writeHead</span>(<span class="num">429</span>, &#123; <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> &#125;)
     res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>(result.body))
     <span class="kw">return</span>
-  {"}"}
+  &#125;
 
   res.<span class="fn">end</span>(<span class="str">'OK'</span>)
-{"}"}).<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
+&#125;).<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
+  </div>
   </div>
 
   <h2 id="alerting">Alerting Rules</h2>
@@ -248,7 +419,7 @@ groups:
   - name: ratelimit
     rules:
       - alert: HighRateLimitRate
-        expr: rate(ratelimit_hits_total{"{"}status=<span class="str">"limited"</span>{"}"}[<span class="num">5</span>m]) > <span class="num">10</span>
+        expr: rate(ratelimit_hits_total&#123;status=<span class="str">"limited"</span>&#125;[<span class="num">5</span>m]) > <span class="num">10</span>
         for: <span class="num">2</span>m
         labels:
           severity: warning
@@ -256,7 +427,7 @@ groups:
           summary: <span class="str">"High rate limit hit rate"</span>
 
       - alert: RateLimitSpike
-        expr: rate(ratelimit_hits_total{"{"}status=<span class="str">"limited"</span>{"}"}[<span class="num">1</span>m]) > <span class="num">100</span>
+        expr: rate(ratelimit_hits_total&#123;status=<span class="str">"limited"</span>&#125;[<span class="num">1</span>m]) > <span class="num">100</span>
         for: <span class="num">1</span>m
         labels:
           severity: critical
@@ -283,33 +454,65 @@ groups:
   <h2 id="health-endpoint">Health Check Endpoint</h2>
 
   <p>
-    The middleware returned by <code>hitlimit()</code> does not expose its store, so keep your own reference to the store
+    The <span data-runtime-inline="node">middleware</span><span data-runtime-inline="bun">fetch handler</span> returned by <code>hitlimit()</code> does not expose its store, so keep your own reference to the store
     and probe it directly. While Redis is unreachable, a command fails only after the store's <code>timeout</code> (2 s by default; ioredis's own settings with <code>timeout: 0</code> or a <code>client</code> you pass in), so give the
     probe its own, shorter timeout:
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"})
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"}))
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;)
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store &#125;))
 
 <span class="kw">const</span> <span class="fn">withTimeout</span> = (promise, ms) => Promise.<span class="fn">race</span>([
   promise,
   <span class="kw">new</span> <span class="fn">Promise</span>((_, reject) => <span class="fn">setTimeout</span>(() => <span class="fn">reject</span>(<span class="kw">new</span> <span class="fn">Error</span>(<span class="str">'timeout'</span>)), ms))
 ])
 
-app.<span class="fn">get</span>(<span class="str">'/health/ratelimit'</span>, <span class="kw">async</span> (req, res) => {"{"}
-  <span class="kw">try</span> {"{"}
+app.<span class="fn">get</span>(<span class="str">'/health/ratelimit'</span>, <span class="kw">async</span> (req, res) => &#123;
+  <span class="kw">try</span> &#123;
     <span class="cm">// Round-trip a throwaway key through the store, then remove it</span>
     <span class="kw">await</span> <span class="fn">withTimeout</span>(store.<span class="fn">hit</span>(<span class="str">'__health__'</span>, <span class="num">1000</span>, <span class="num">1</span>), <span class="num">1000</span>)
     <span class="kw">await</span> <span class="fn">withTimeout</span>(store.<span class="fn">reset</span>(<span class="str">'__health__'</span>), <span class="num">1000</span>)
-    res.<span class="fn">json</span>({"{"} status: <span class="str">'healthy'</span> {"}"})
-  {"}"} <span class="kw">catch</span> {"{"}
-    res.<span class="fn">status</span>(<span class="num">503</span>).<span class="fn">json</span>({"{"} status: <span class="str">'unhealthy'</span> {"}"})
-  {"}"}
-{"}"})</code></pre>
+    res.<span class="fn">json</span>(&#123; status: <span class="str">'healthy'</span> &#125;)
+  &#125; <span class="kw">catch</span> &#123;
+    res.<span class="fn">status</span>(<span class="num">503</span>).<span class="fn">json</span>(&#123; status: <span class="str">'unhealthy'</span> &#125;)
+  &#125;
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
+
+const store = redisStore({ url: process.env.REDIS_URL })
+const limited = hitlimit({ limit: 100, window: '1m', store }, handler)
+
+const withTimeout = (promise, ms) => Promise.race([
+  promise,
+  new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+])
+
+Bun.serve({
+  async fetch(req, server) {
+    if (new URL(req.url).pathname === '/health/ratelimit') {
+      try {
+        // Round-trip a throwaway key through the store, then remove it
+        await withTimeout(store.hit('__health__', 1000, 1), 1000)
+        await withTimeout(store.reset('__health__'), 1000)
+        return Response.json({ status: 'healthy' })
+      } catch {
+        return Response.json({ status: 'unhealthy' }, { status: 503 })
+      }
+    }
+    return limited(req, server)
+  }
+})`}</code></pre>
+  </div>
   </div>
 </DocsLayout>
 

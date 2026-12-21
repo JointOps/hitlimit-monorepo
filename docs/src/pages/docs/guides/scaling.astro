@@ -54,7 +54,7 @@ const rows = (runtime: Runtime) =>
 
   <p>
     Point all instances at the same Redis (or Valkey / Dragonfly / KiviDB) server, or at one Redis Cluster: pass
-    <code>cluster: {"{"} nodes {"}"}</code> to <code>redisStore</code> (or an ioredis <code>Cluster</code> as <code>client</code>).
+    <code>cluster: &#123; nodes &#125;</code> to <code>redisStore</code> (or an ioredis <code>Cluster</code> as <code>client</code>).
     Every key the store writes for one client shares a hash tag, so its scripts stay on one slot. Cluster mode is tested on
     a Redis 7 cluster (the repository has no Valkey cluster setup, so Valkey cluster mode is untested); DragonflyDB and KiviDB cluster modes and Sentinel are untested. See
     <a href="/docs/stores/redis#cluster">Redis Cluster</a>.
@@ -69,29 +69,57 @@ const rows = (runtime: Runtime) =>
 
   <p>Apply different limits to different routes:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code><span class="cm">// Global: 1000 requests per minute</span>
-<span class="kw">const</span> globalLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> globalLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">1000</span>,
   window: <span class="str">'1m'</span>,
   store
-{"}"})
+&#125;)
 
 <span class="cm">// Strict: 10 requests per minute for auth</span>
-<span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   store,
-  key: (req) => <span class="str">`auth:</span>${"{"}req.ip{"}"}<span class="str">`</span>
-{"}"})
+  key: (req) => <span class="str">`auth:</span>$&#123;req.ip&#125;<span class="str">`</span>
+&#125;)
 
 <span class="cm">// Relaxed: 5000 requests per minute for reads</span>
-<span class="kw">const</span> readLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> readLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">5000</span>,
   window: <span class="str">'1m'</span>,
   store,
-  key: (req) => <span class="str">`read:</span>${"{"}req.ip{"}"}<span class="str">`</span>
-{"}"})</code></pre>
+  key: (req) => <span class="str">`read:</span>$&#123;req.ip&#125;<span class="str">`</span>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`// Global: 1000 requests per minute
+const globalLimiter = hitlimit({
+  limit: 1000,
+  window: '1m',
+  store
+}, handler)
+
+// Strict: 10 requests per minute for auth
+const authLimiter = hitlimit({
+  limit: 10,
+  window: '1m',
+  store,
+  group: 'auth'   // keys are stored as group:auth:<client IP>
+}, authHandler)
+
+// Relaxed: 5000 requests per minute for reads
+const readLimiter = hitlimit({
+  limit: 5000,
+  window: '1m',
+  store,
+  group: 'read'
+}, readHandler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="performance">Performance by Store</h2>
@@ -135,16 +163,16 @@ const rows = (runtime: Runtime) =>
 <span class="kw">const</span> store = <span class="fn">memoryStore</span>()
 
 <span class="cm">// Stage 2: Add persistence (survives restarts)</span>
-<span class="cm">// const store = sqliteStore({"{"} path: './data/rate-limits.db' {"}"})</span>
+<span class="cm">// const store = sqliteStore(&#123; path: './data/rate-limits.db' &#125;)</span>
 
 <span class="cm">// Stage 3: Go distributed (shared state across instances)</span>
-<span class="cm">// const store = redisStore({"{"} url: process.env.REDIS_URL {"}"})</span>
+<span class="cm">// const store = redisStore(&#123; url: process.env.REDIS_URL &#125;)</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="tips">Optimization Tips</h2>
@@ -154,7 +182,7 @@ const rows = (runtime: Runtime) =>
     <li><strong>Keep keys short</strong> — Shorter keys reduce memory and storage overhead.</li>
     <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters, or pass an ioredis client your app already has as <code>client</code>.</li>
     <li><strong>Skip health checks</strong> — Exclude <code>/health</code> and monitoring endpoints from rate limiting.</li>
-    <li><strong>Set <code>keyPrefix</code> per service</strong> — When multiple services share Redis, use distinct <code>keyPrefix</code> values to avoid key collisions. Limiters that share one store must also use different keys (for example <code>auth:</code> / <code>read:</code> as above), or they share a counter.</li>
+    <li><strong>Set <code>keyPrefix</code> per service</strong> — When multiple services share Redis, use distinct <code>keyPrefix</code> values to avoid key collisions. Limiters that share one store must also use different keys <span data-runtime-inline="node">(for example <code>auth:</code> / <code>read:</code> as above)</span><span data-runtime-inline="bun">(for example the <code>auth</code> / <code>read</code> groups above)</span>, or they share a counter.</li>
     <li><strong>Fail open in production</strong> — <code>onStoreError</code> defaults to <code>'allow'</code>, so a Redis outage doesn't block all requests. While Redis is unreachable, each check waits at most about the store's <code>timeout</code> (default 2000 ms; <code>commandTimeout</code> and <code>connectTimeout</code> in <code>redisOptions</code> take precedence) before <code>onStoreError</code> runs. With <code>timeout: 0</code> or a <code>client</code> you pass in, ioredis's own offline queue and retry settings apply.</li>
   </ul>
 </DocsLayout>

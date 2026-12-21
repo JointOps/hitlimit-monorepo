@@ -69,7 +69,7 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
   <ul>
     <li>No header, an empty header, or fewer entries than <code>trustProxy</code>: the connection address.</li>
     <li>An entry that is not an IP address among the ones your proxies wrote: the connection address.</li>
-    <li>No connection address either (the Web adapter, Cloudflare Workers): the key <code>'unknown'</code>, shared by every such request.</li>
+    <li>No connection address either<span data-runtime-inline="node"> (the Web adapter, Cloudflare Workers)</span>: the key <code>'unknown'</code>, shared by every such request.</li>
   </ul>
 
   <p>
@@ -105,18 +105,18 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
       <tr><th>Adapter</th><th><code>trustProxy</code> unset</th><th><code>trustProxy</code> set</th></tr>
     </thead>
     <tbody>
-      <tr><td>Express, NestJS</td><td><code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> still applies</td><td>The header, falling back to the socket address</td></tr>
-      <tr><td>Fastify</td><td><code>request.ip</code>, so Fastify's own <code>trustProxy</code> option still applies</td><td>The header, falling back to the socket address</td></tr>
-      <tr><td>Koa</td><td><code>ctx.ip</code>, so <code>app.proxy</code> still applies</td><td>The header, falling back to the socket address</td></tr>
-      <tr><td>h3</td><td><code>getRequestIP(event)</code> (no <code>X-Forwarded-For</code>)</td><td>The header, falling back to <code>getRequestIP(event)</code></td></tr>
-      <tr><td>Node (<code>@joint-ops/hitlimit/node</code>)</td><td>The socket address</td><td>The header, falling back to the socket address</td></tr>
-      <tr><td>Hono (Node and Bun)</td><td>The connection address (<code>getConnInfo</code>)</td><td>The header, falling back to the connection address</td></tr>
-      <tr><td>Web (<code>@joint-ops/hitlimit/web</code>)</td><td>The first <code>X-Forwarded-For</code> entry, with a warning (see below)</td><td>The header, falling back to <code>'unknown'</code></td></tr>
-      <tr><td>Bun.serve, Elysia</td><td><code>server.requestIP(req)</code></td><td>The header, falling back to <code>server.requestIP(req)</code></td></tr>
+      <tr data-runtime-content="node"><td>Express, NestJS</td><td><code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr data-runtime-content="node"><td>Fastify</td><td><code>request.ip</code>, so Fastify's own <code>trustProxy</code> option still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr data-runtime-content="node"><td>Koa</td><td><code>ctx.ip</code>, so <code>app.proxy</code> still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr data-runtime-content="node"><td>h3</td><td><code>getRequestIP(event)</code> (no <code>X-Forwarded-For</code>)</td><td>The header, falling back to <code>getRequestIP(event)</code></td></tr>
+      <tr data-runtime-content="node"><td>Node (<code>@joint-ops/hitlimit/node</code>)</td><td>The socket address</td><td>The header, falling back to the socket address</td></tr>
+      <tr><td>Hono</td><td>The connection address (<code>getConnInfo</code>)</td><td>The header, falling back to the connection address</td></tr>
+      <tr data-runtime-content="node"><td>Web (<code>@joint-ops/hitlimit/web</code>)</td><td>The first <code>X-Forwarded-For</code> entry, with a warning (see <a href="#web">below</a>)</td><td>The header, falling back to <code>'unknown'</code></td></tr>
+      <tr data-runtime-content="bun"><td>Bun.serve, Elysia</td><td><code>server.requestIP(req)</code></td><td>The header, falling back to <code>server.requestIP(req)</code></td></tr>
     </tbody>
   </table>
 
-  <p class="note">
+  <p class="note" data-runtime-content="node">
     <strong>Express, NestJS, Fastify and Koa:</strong> if you already configure your framework's own proxy setting, you do not need
     <code>trustProxy</code>; hitlimit uses the address the framework resolved. Set <code>trustProxy</code> when you want hitlimit to decide
     on its own, for example with a platform header.
@@ -125,9 +125,9 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
   <h2 id="hono">Hono: Changed in 2.0</h2>
 
   <p>
-    In 1.x the Hono adapters keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, without checking for a
-    proxy, so a client could choose its own key. In 2.0 they use the connection address from the server Hono runs on
-    (<code>@hono/node-server</code>, <code>Bun.serve</code>, <code>Deno.serve</code>) and only read a forwarding header when you set
+    In 1.x the Hono adapter keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, without checking for a
+    proxy, so a client could choose its own key. In 2.0 it uses the connection address from the server Hono runs on
+    (<span data-runtime-inline="node"><code>@hono/node-server</code>, <code>Deno.serve</code></span><span data-runtime-inline="bun"><code>Bun.serve</code></span>) and only reads a forwarding header when you set
     <code>trustProxy</code>. Behind a proxy, add it:
   </p>
 
@@ -141,6 +141,7 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
     <code>trustProxy</code>), the key is <code>'unknown'</code> and hitlimit logs one warning that says what to set.
   </p>
 
+  <div data-runtime-content="node">
   <h2 id="web">Web Adapter</h2>
 
   <p>
@@ -152,12 +153,13 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
   </p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} withHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+    <pre><code><span class="kw">import</span> &#123; withHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
 
 <span class="cm">// Next.js on Vercel</span>
-<span class="kw">export const</span> GET = <span class="fn">withHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> {"}"}, <span class="kw">async</span> () =&gt; {"{"}
-  <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} ok: <span class="kw">true</span> {"}"})
-{"}"})</code></pre>
+<span class="kw">export const</span> GET = <span class="fn">withHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> &#125;, <span class="kw">async</span> () =&gt; &#123;
+  <span class="kw">return</span> Response.<span class="fn">json</span>(&#123; ok: <span class="kw">true</span> &#125;)
+&#125;)</code></pre>
+  </div>
   </div>
 
   <h2 id="warnings">Warnings and Errors</h2>
@@ -173,7 +175,7 @@ curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.
 
   <div class="code-block">
     <pre><code><span class="kw">for</span> i <span class="kw">in</span> $(seq <span class="num">1</span> <span class="num">200</span>); <span class="kw">do</span>
-  curl -s -o /dev/null -w <span class="str">'%{"{"}http_code{"}"}\n'</span> -H <span class="str">"X-Forwarded-For: 10.0.0.$i"</span> https://api.example.com/
+  curl -s -o /dev/null -w <span class="str">'%&#123;http_code&#125;\n'</span> -H <span class="str">"X-Forwarded-For: 10.0.0.$i"</span> https://api.example.com/
 <span class="kw">done</span> | sort | uniq -c
 <span class="cm"># With limit: 100 you should see 429s. All 200s mean the key follows the forged header.</span></code></pre>
   </div>

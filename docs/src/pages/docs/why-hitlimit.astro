@@ -9,6 +9,7 @@ import {
   RUN_ALL_COMMAND,
   BENCH_SOURCE_URL,
   type Pairing,
+  type Runtime,
   type StoreStatus,
 } from '../../data/benchmarks';
 
@@ -17,28 +18,32 @@ const blob = (p: string) => `${REPO}/blob/main/${p}`;
 const tree = (p: string) => `${REPO}/tree/main/${p}`;
 
 // Head-to-head tallies, computed from the generated benchmark data (never typed in)
-const comparisons = [...comparisonsFor('node'), ...comparisonsFor('bun')];
-const serial = comparisons.map((c) => c.serial.multi10k).filter((p): p is Pairing => !!p);
-const inFlight = topConcurrency
-  ? comparisons.map((c) => c.concurrent[String(topConcurrency)]?.multi10k).filter((p): p is Pairing => !!p)
-  : [];
+const statusText: Record<StoreStatus, string> = { measured: 'measured', partial: 'partly measured', 'not-measured': 'not measured' };
+
+// One set per docs runtime: a reader in Node.js mode sees the Node.js pairings only, and the same for Bun
 const tally = (ps: Pairing[]) => ({
   ahead: ps.filter((p) => p.verdict === 'ahead').length,
   tie: ps.filter((p) => p.verdict === 'tie').length,
   behind: ps.filter((p) => p.verdict === 'behind').length,
 });
-const serialTally = tally(serial);
-const inFlightTally = tally(inFlight);
-const version = bench.hitlimitVersion.node ?? bench.version;
-
-const statusText: Record<StoreStatus, string> = { measured: 'measured', partial: 'partly measured', 'not-measured': 'not measured' };
-const notFullyMeasured = bench.stores
-  .filter((s) => s.status.node !== 'measured' || s.status.bun !== 'measured')
-  .map((s) => ({
-    label: s.label,
-    note: s.statusNote,
-    detail: `Node.js: ${statusText[s.status.node]}, Bun: ${statusText[s.status.bun]}`,
-  }));
+const tallies = (['node', 'bun'] as Runtime[]).map((rt) => {
+  const comparisons = comparisonsFor(rt);
+  const serial = comparisons.map((c) => c.serial.multi10k).filter((p): p is Pairing => !!p);
+  const inFlight = topConcurrency
+    ? comparisons.map((c) => c.concurrent[String(topConcurrency)]?.multi10k).filter((p): p is Pairing => !!p)
+    : [];
+  return {
+    rt,
+    version: bench.hitlimitVersion[rt] ?? bench.version,
+    serial,
+    inFlight,
+    serialTally: tally(serial),
+    inFlightTally: tally(inFlight),
+    notFullyMeasured: bench.stores
+      .filter((s) => s.status[rt] !== 'measured')
+      .map((s) => ({ label: s.label, note: s.statusNote, detail: statusText[s.status[rt]] })),
+  };
+});
 
 const swapToHitlimit = `// Before: express-rate-limit
 import { rateLimit } from 'express-rate-limit'
@@ -56,31 +61,33 @@ const failClosed = `hitlimit({
   onStoreError: (error, req) => 'deny'
 })`;
 
-const verifyCommands = `# License, dependencies and optional peers, as published on npm
-npm view @joint-ops/hitlimit license dependencies peerDependenciesMeta
-npm view @joint-ops/hitlimit-bun license dependencies peerDependenciesMeta
+const verifyCommands = (rt: Runtime) => `# License, dependencies and optional peers, as published on npm
+npm view ${rt === 'node' ? '@joint-ops/hitlimit' : '@joint-ops/hitlimit-bun'} license dependencies peerDependenciesMeta
 
-# Clone, start the databases, run every test
+# Clone, start the databases, run the tests
 git clone ${REPO}.git && cd hitlimit-monorepo
 pnpm install
 pnpm docker:up        # Redis, an Upstash-compatible REST proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL
-pnpm test             # Node.js suite (vitest) and Bun suite (bun test)
+${rt === 'node' ? 'pnpm test:node        # vitest' : 'pnpm test:bun         # bun test'}
 
 # Count the test cases yourself
-grep -rE "\\bit\\(" packages/hitlimit/test | wc -l
-grep -rE "\\bit\\(" packages/hitlimit-bun/test | wc -l
+grep -rE "\\bit\\(" ${rt === 'node' ? 'packages/hitlimit/test' : 'packages/hitlimit-bun/test'} | wc -l
 
 # Re-run the benchmarks
 ${RUN_COMMAND}
 ${RUN_ALL_COMMAND}   # adds the network stores (needs Docker)`;
 
-const faq = [
+// `a` is the full answer (also used for the page's structured data). `node` / `bun` replace it
+// on the page where the full answer names both packages; `only` shows a question in one mode.
+const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }[] = [
   {
     q: 'What license is hitlimit released under?',
     a: 'MIT. The license file is in the repository root and in each package, and the "license" field of each package.json is MIT.',
   },
   {
     q: 'Does hitlimit have runtime dependencies?',
+    node: '@joint-ops/hitlimit lists one dependency, @joint-ops/hitlimit-types, the project\'s own type definitions package, which has no dependencies. Framework packages, database drivers and loggers are optional peer dependencies that you install only if you use them.',
+    bun: '@joint-ops/hitlimit-bun lists one dependency, @joint-ops/hitlimit-types, the project\'s own type definitions package, which has no dependencies. Framework packages and database drivers are optional peer dependencies that you install only if you use them.',
     a: '@joint-ops/hitlimit and @joint-ops/hitlimit-bun each list one dependency, @joint-ops/hitlimit-types, the project\'s own type definitions package, which has no dependencies. Framework packages, database drivers and loggers are optional peer dependencies that you install only if you use them.',
   },
   {
@@ -97,6 +104,7 @@ const faq = [
   },
   {
     q: 'Does hitlimit work with Nuxt?',
+    only: 'node',
     a: 'Yes. The h3 adapter works with h3 v1 (from 1.8), which Nuxt 3 and 4 ship, and with h3 v2: export it from a Nitro server/middleware file. Its tests run against both h3 majors; Nuxt itself is not part of the test suite.',
   },
 ];
@@ -106,7 +114,7 @@ const faq = [
   title="Evaluating hitlimit: Is a Young Rate Limiter Worth It?"
   description="A candid checklist for adopting hitlimit: license, dependencies, tests, reproducible benchmarks, failure behaviour, known limits and when not to use it."
   keywords="hitlimit review, evaluate rate limiter, express-rate-limit alternative, node.js rate limiter comparison, bun rate limiter"
-  faq={faq}
+  faq={faq.map(({ q, a }) => ({ q, a }))}
 >
   <h1>Evaluating hitlimit</h1>
 
@@ -134,12 +142,12 @@ const faq = [
       <tr>
         <td>Runtime dependencies</td>
         <td>One: <code>@joint-ops/hitlimit-types</code>, the project's own types package. Everything else is an optional peer.</td>
-        <td><a href={blob('packages/hitlimit/package.json')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/package.json</code></a></td>
+        <td><a data-runtime-inline="node" href={blob('packages/hitlimit/package.json')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/package.json</code></a><a data-runtime-inline="bun" href={blob('packages/hitlimit-bun/package.json')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/package.json</code></a></td>
       </tr>
       <tr>
         <td>Tests</td>
-        <td>About 1,950 test cases: about 1,050 for Node.js, about 900 for Bun</td>
-        <td><a href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a>, <a href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
+        <td><span data-runtime-inline="node">About 1,050 test cases</span><span data-runtime-inline="bun">About 900 test cases</span></td>
+        <td><a data-runtime-inline="node" href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a><a data-runtime-inline="bun" href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
       </tr>
       <tr>
         <td>Benchmarks</td>
@@ -154,7 +162,7 @@ const faq = [
       <tr>
         <td>Store failure</td>
         <td>Fails open by default (<code>onStoreError</code> returns <code>'allow'</code>)</td>
-        <td><a href={blob('packages/hitlimit/src/core/config.ts')} target="_blank" rel="noopener noreferrer"><code>src/core/config.ts</code></a></td>
+        <td><a data-runtime-inline="node" href={blob('packages/hitlimit/src/core/config.ts')} target="_blank" rel="noopener noreferrer"><code>src/core/config.ts</code></a><a data-runtime-inline="bun" href={blob('packages/hitlimit-bun/src/core/config.ts')} target="_blank" rel="noopener noreferrer"><code>src/core/config.ts</code></a></td>
       </tr>
       <tr>
         <td>Algorithm</td>
@@ -167,14 +175,14 @@ const faq = [
   <h2 id="license">1. License</h2>
 
   <p>
-    MIT, for all three packages (<code>@joint-ops/hitlimit</code>, <code>@joint-ops/hitlimit-bun</code> and
-    <code>@joint-ops/hitlimit-types</code>). The <code>LICENSE</code> file is in the repository root and in each
+    MIT, for <span data-runtime-inline="node"><code>@joint-ops/hitlimit</code></span><span data-runtime-inline="bun"><code>@joint-ops/hitlimit-bun</code></span> and the types package it depends on,
+    <code>@joint-ops/hitlimit-types</code>. The <code>LICENSE</code> file is in the repository root and in each
     package directory.
   </p>
 
   <h2 id="dependencies">2. Dependencies</h2>
 
-  <p>
+  <p data-runtime-content="node">
     The <code>dependencies</code> field of <code>@joint-ops/hitlimit</code> has a single entry,
     <code>@joint-ops/hitlimit-types</code>: the type definitions, published from the same repository, with no
     dependencies of its own. Every framework package (Fastify, Hono, NestJS, Koa, h3), database driver
@@ -182,31 +190,33 @@ const faq = [
     logger (<code>pino</code>, <code>winston</code>) is a peer dependency marked optional in
     <code>peerDependenciesMeta</code>: 14 of them, all optional. You install only the ones you use.
   </p>
-  <p>
-    <code>@joint-ops/hitlimit-bun</code> is the same: one dependency on the types package and six optional peers
+  <p data-runtime-content="bun">
+    The <code>dependencies</code> field of <code>@joint-ops/hitlimit-bun</code> has a single entry,
+    <code>@joint-ops/hitlimit-types</code>: the type definitions, published from the same repository, with no
+    dependencies of its own. It has six peer dependencies
     (<code>elysia</code>, <code>hono</code>, <code>ioredis</code>, <code>mongodb</code>, <code>mysql2</code>,
-    <code>pg</code>). Its SQLite store uses <code>bun:sqlite</code>, which is built into Bun.
+    <code>pg</code>), all marked optional in <code>peerDependenciesMeta</code>. You install only the ones you use.
+    Its SQLite store uses <code>bun:sqlite</code>, which is built into Bun.
   </p>
 
   <h2 id="tests">3. Tests</h2>
 
   <p>
-    The Node.js package has about 1,050 test cases (vitest, 74 test files under <code>packages/hitlimit/test</code>) and the
-    Bun package about 900 (<code>bun test</code>, 65 test files under <code>packages/hitlimit-bun/test</code>). They cover
+    <span data-runtime-inline="node">The package has about 1,050 test cases (vitest, 74 test files under <code>packages/hitlimit/test</code>).</span><span data-runtime-inline="bun">The package has about 900 test cases (<code>bun test</code>, 65 test files under <code>packages/hitlimit-bun/test</code>).</span> They cover
     each adapter, the core limiter, headers, error handling, concurrency, tiers, the algorithms, queueing, the fallback
     store, loggers and every store.
   </p>
   <p>
     The store tests run against real servers, not mocks. <code>docker-compose.yml</code> starts Redis, an
     Upstash-compatible REST proxy in front of it, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL
-    (<code>pnpm docker:up</code>), and a three-master Redis Cluster under the <code>cluster</code> profile. The Cloudflare
-    Durable Objects store runs in workerd through Miniflare. One thing to know before you read a
+    (<code>pnpm docker:up</code>), and a three-master Redis Cluster under the <code>cluster</code> profile.<span data-runtime-inline="node"> The Cloudflare
+    Durable Objects store runs in workerd through Miniflare.</span> One thing to know before you read a
     green run as proof: when a database is not reachable, its tests return early and pass. Start the databases first
     if you want the store tests to mean something.
   </p>
   <p>
     CI (<a href={blob('.github/workflows/ci.yml')} target="_blank" rel="noopener noreferrer"><code>.github/workflows/ci.yml</code></a>)
-    runs the Node.js suite on Node.js 18, 20 and 22, and the Bun suite on Bun latest and canary, each with Redis, the
+    runs the suite on <span data-runtime-inline="node">Node.js 18, 20 and 22</span><span data-runtime-inline="bun">Bun latest and canary</span>, with Redis, the
     Upstash-compatible proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL service containers and the
     Redis Cluster. Check the repository's Actions tab for the current status.
   </p>
@@ -224,23 +234,28 @@ const faq = [
   </ul>
   <p>
     The <a href="/docs/benchmarks">benchmarks page</a> shows every pairing, including the ones hitlimit does not win,
-    and the run-to-run spread (±) next to each figure. In the current data (hitlimit {version}, measured {bench.date}),
-    {serial.length} head-to-head pairings at 10,000 keys, one call at a time, come out as: hitlimit ahead in
-    {serialTally.ahead}, within noise in {serialTally.tie}, behind in {serialTally.behind}.
-    {inFlight.length > 0 && (
-      <> With {topConcurrency} calls in flight on the network stores ({inFlight.length} pairings): ahead in
-      {' '}{inFlightTally.ahead}, within noise in {inFlightTally.tie}, behind in {inFlightTally.behind}.</>
-    )}
+    and the run-to-run spread (±) next to each figure.
+    {tallies.map((t) => (
+      <span data-runtime-inline={t.rt}>
+        {' '}In the current data (hitlimit {t.version}, measured {bench.date}),
+        {' '}{t.serial.length} head-to-head pairings at 10,000 keys, one call at a time, come out as: hitlimit ahead in
+        {' '}{t.serialTally.ahead}, within noise in {t.serialTally.tie}, behind in {t.serialTally.behind}.
+        {t.inFlight.length > 0 && (
+          <> With {topConcurrency} calls in flight on the network stores ({t.inFlight.length} pairings): ahead in
+          {' '}{t.inFlightTally.ahead}, within noise in {t.inFlightTally.tie}, behind in {t.inFlightTally.behind}.</>
+        )}
+      </span>
+    ))}
     {' '}These are microbenchmarks of the limiter (alone, or inside the framework), not end-to-end HTTP throughput.
   </p>
-  {notFullyMeasured.length > 0 && (
-    <p>
+  {tallies.map((t) => t.notFullyMeasured.length > 0 && (
+    <p data-runtime-content={t.rt}>
       Not every store is measured in the current run:
-      {notFullyMeasured.map((s, i) => (
+      {t.notFullyMeasured.map((s, i) => (
         <>{i > 0 ? '; ' : ' '}<strong>{s.label}</strong> ({s.note ? `${s.note}; ` : ''}{s.detail})</>
       ))}.
     </p>
-  )}
+  ))}
 
   <BenchmarkNote />
 
@@ -248,8 +263,8 @@ const faq = [
 
   <p>
     The packages are written in TypeScript and ship their declarations (<code>"types": "./dist/index.d.ts"</code>).
-    Option, store and result types live in <code>@joint-ops/hitlimit-types</code> and are re-exported from both
-    packages. See <a href="/docs/api/types">TypeScript Types</a>.
+    Option, store and result types live in <code>@joint-ops/hitlimit-types</code> and are re-exported from
+    <span data-runtime-inline="node"><code>@joint-ops/hitlimit</code></span><span data-runtime-inline="bun"><code>@joint-ops/hitlimit-bun</code></span>. See <a href="/docs/api/types">TypeScript Types</a>.
   </p>
 
   <h2 id="store-failure">6. What happens when the store fails</h2>
@@ -263,10 +278,10 @@ const faq = [
   </p>
   <p>
     If a request that cannot be counted should be rejected (for example on a login endpoint), return
-    <code>'deny'</code>; hitlimit then answers 429 with <code>{'{'} hitlimit: true, message: 'Rate limit error' {'}'}</code>:
+    <code>'deny'</code>; hitlimit then answers 429 with <code>&#123; hitlimit: true, message: 'Rate limit error' &#125;</code>:
   </p>
   <div class="code-block"><pre><code>{failClosed}</code></pre></div>
-  <p>
+  <p data-runtime-content="node">
     This default differs from express-rate-limit, whose <code>passOnStoreError</code> defaults to <code>false</code>
     (block traffic when the store is unavailable). Keep that in mind if you switch in either direction.
   </p>
@@ -274,26 +289,30 @@ const faq = [
   <h2 id="small-api">7. Small API, easy to remove</h2>
 
   <p>
-    Most adapters are a single function (NestJS is a module with a guard and decorators). The core options are <code>limit</code>, <code>window</code>, <code>key</code>,
+    Most adapters are a single function<span data-runtime-inline="node"> (NestJS is a module with a guard and decorators)</span>. The core options are <code>limit</code>, <code>window</code>, <code>key</code>,
     <code>skip</code>, <code>tiers</code>, <code>tier</code>, <code>ban</code>, <code>group</code>,
     <code>response</code>, <code>headers</code>, <code>store</code>, <code>onStoreError</code> and
     <code>logger</code>; 2.0 adds opt-in <code>algorithm</code>, <code>cost</code>, <code>limits</code>,
     <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>queue</code>, <code>fallback</code> and
-    <code>trustProxy</code>, plus <code>ipv6Subnet</code>, which is on by default (IPv6 clients are counted per /56 network) (<a href="/docs/configuration/options">all options and defaults</a>). For a basic Express
-    limiter, moving between express-rate-limit and hitlimit is a two-line change in either direction:
+    <code>trustProxy</code>, plus <code>ipv6Subnet</code>, which is on by default (IPv6 clients are counted per /56 network) (<a href="/docs/configuration/options">all options and defaults</a>).
+  </p>
+  <div data-runtime-content="node">
+  <p>
+    For a basic Express limiter, moving between express-rate-limit and hitlimit is a two-line change in either direction:
   </p>
   <div class="code-block"><pre><code>{swapToHitlimit}</code></pre></div>
   <p>What changes when you swap, beyond those lines:</p>
   <ul>
     <li><code>windowMs</code> (milliseconds) becomes <code>window</code>, which takes <code>'15m'</code>-style strings or milliseconds.</li>
     <li><code>keyGenerator</code> becomes <code>key</code>; <code>skip</code> keeps its name.</li>
-    <li>The 429 body differs: hitlimit sends JSON (<code>{'{'} hitlimit: true, message, limit, remaining, resetIn {'}'}</code> by default; see <a href="/docs/configuration/custom-response">Custom Response</a>).</li>
+    <li>The 429 body differs: hitlimit sends JSON (<code>&#123; hitlimit: true, message, limit, remaining, resetIn &#125;</code> by default; see <a href="/docs/configuration/custom-response">Custom Response</a>).</li>
     <li>hitlimit sends <code>RateLimit-*</code>, <code>X-RateLimit-*</code> and <code>Retry-After</code> by default (<a href="/docs/configuration/headers">Headers</a>).</li>
     <li>Store failure: fail open by default in hitlimit, fail closed in express-rate-limit (above).</li>
     <li>Stores are not interchangeable: each library has its own store interface.</li>
     <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code> keep their names (<a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>); <code>resetKey(key)</code> becomes <code>reset(key)</code> on the middleware.</li>
     <li>express-rate-limit options with no hitlimit equivalent: a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
   </ul>
+  </div>
 
   <h2 id="limitations">8. Known limitations</h2>
 
@@ -305,18 +324,18 @@ const faq = [
     </li>
     <li><strong>Redis Cluster is tested on Redis 7 only.</strong> Valkey, DragonflyDB and KiviDB cluster modes and Redis Sentinel setups have not been tested. (<a href="/docs/stores/redis#cluster">Redis Cluster</a>)</li>
     <li><strong>Queueing and the in-memory fallback are per process.</strong> With <code>queue</code>, each process keeps its own line of waiting requests (the count stays in your store); with <code>fallback: true</code>, each process counts on its own during a store outage, so a client can get up to <code>limit</code> per process until the store is back. (<a href="/docs/configuration/queue">Request Queueing</a>, <a href="/docs/configuration/fallback">Fallback Store</a>)</li>
-    <li><strong>Nuxt and Nitro are not in the test suite.</strong> The h3 adapter is tested against h3 v1 and v2; use inside Nuxt 3/4 (Nitro 2) or Nitro 3 server middleware is not tested in place. (<a href="/docs/adapters/nuxt">Nuxt and Nitro</a>)</li>
-    <li>
+    <li data-runtime-content="node"><strong>Nuxt and Nitro are not in the test suite.</strong> The h3 adapter is tested against h3 v1 and v2; use inside Nuxt 3/4 (Nitro 2) or Nitro 3 server middleware is not tested in place. (<a href="/docs/adapters/nuxt">Nuxt and Nitro</a>)</li>
+    <li data-runtime-content="node">
       <strong>The Web adapter's default key trusts a request header.</strong> A Web <code>Request</code> has no connection
       address, so without <code>trustProxy</code> or <code>key</code> the Web adapter keys on the first <code>X-Forwarded-For</code>
       entry, then <code>X-Real-IP</code>, and logs a warning once. Clients can send those headers themselves, so set
       <code>trustProxy</code> or a <code>key</code>. Requests that resolve to <code>'unknown'</code> share one counter.
       (<a href="/docs/adapters/web">Web adapter</a>, <a href="/docs/guides/proxies">Behind a Proxy</a>)
     </li>
-    <li><strong>Edge runtimes are mostly not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers. The Upstash and Cloudflare Durable Objects stores are tested in workerd through Miniflare, not on Cloudflare or against Upstash's hosted service; the other network store drivers have not been tested on edge platforms.</li>
-    <li><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
+    <li data-runtime-content="node"><strong>Edge runtimes are mostly not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers. The Upstash and Cloudflare Durable Objects stores are tested in workerd through Miniflare, not on Cloudflare or against Upstash's hosted service; the other network store drivers have not been tested on edge platforms.</li>
+    <li data-runtime-content="bun"><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
     <li><strong>The memory store is per process.</strong> Counts reset on restart and are not shared between instances. (<a href="/docs/stores/memory">Memory Store</a>)</li>
-    <li><strong>Koa</strong> is tested on Koa 3; the peer range allows Koa 2 and up.</li>
+    <li data-runtime-content="node"><strong>Koa</strong> is tested on Koa 3; the peer range allows Koa 2 and up.</li>
     <li><strong>Benchmark coverage is incomplete.</strong> See the list of stores not measured in the current run, above.</li>
     <li><strong>Upgrading from 1.x resets Redis counters.</strong> The Redis-family key names changed in 2.0, so counts and bans start over and 1.x and 2.0 instances count separately during a rolling deploy. (<a href="/docs/guides/migrating-to-2">Migrating from 1.x to 2.0</a>)</li>
   </ul>
@@ -328,12 +347,13 @@ const faq = [
     <li>You run a Valkey, DragonflyDB or KiviDB cluster, or Redis behind Sentinel, and cannot test it yourself first.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>
-    <li>You rely on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
+    <li data-runtime-content="node">You rely on skipping <code>@nestjs/throttler</code>'s named throttlers one by one.</li>
   </ul>
 
   <h2 id="verify">Verify it yourself</h2>
 
-  <div class="code-block"><pre><code>{verifyCommands}</code></pre></div>
+  <div class="code-block" data-runtime-content="node"><pre><code>{verifyCommands('node')}</code></pre></div>
+  <div class="code-block" data-runtime-content="bun"><pre><code>{verifyCommands('bun')}</code></pre></div>
 
   <p>
     Questions and bug reports go to <a href={`${REPO}/issues`} target="_blank" rel="noopener noreferrer">GitHub issues</a>
@@ -344,17 +364,21 @@ const faq = [
   <h2 id="faq">FAQ</h2>
 
   {faq.map((f) => (
-    <>
+    <div data-runtime-content={f.only}>
       <h3>{f.q}</h3>
-      <p>{f.a}</p>
-    </>
+      {f.node && f.bun ? (
+        <p><span data-runtime-inline="node">{f.node}</span><span data-runtime-inline="bun">{f.bun}</span></p>
+      ) : (
+        <p>{f.a}</p>
+      )}
+    </div>
   ))}
 
   <h2 id="next-steps">Next Steps</h2>
   <ul>
     <li><a href="/docs/comparison">hitlimit compared with other rate limiters</a></li>
     <li><a href="/docs/benchmarks">Benchmarks and how to re-run them</a></li>
-    <li><a href="/docs/quick-start">Node.js quick start</a> or <a href="/docs/bun/quick-start">Bun quick start</a></li>
+    <li><a data-runtime-inline="node" href="/docs/quick-start">Quick start</a><a data-runtime-inline="bun" href="/docs/bun/quick-start">Quick start</a></li>
   </ul>
 </DocsLayout>
 

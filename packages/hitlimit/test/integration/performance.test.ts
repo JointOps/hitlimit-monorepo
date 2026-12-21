@@ -135,7 +135,7 @@ describe('Performance', () => {
 
     // Log performance metrics (informational only, not asserted)
     console.log(`Memory store - Avg latency: ${avgLatency.toFixed(2)}ms, Errors: ${errors}`)
-  }, { timeout: 15000 })
+  }, 15000)
 
   it('handles sustained load with sqlite store (no errors)', async () => {
     app = express()
@@ -168,7 +168,7 @@ describe('Performance', () => {
 
     // Log performance metrics (informational only, not asserted)
     console.log(`SQLite store - Avg latency: ${avgLatency.toFixed(2)}ms, Errors: ${errors}`)
-  }, { timeout: 20000 })
+  }, 20000)
 
   it('handles sustained load with redis store (no errors)', async () => {
     if (!isRedisAvailable) {
@@ -215,7 +215,7 @@ describe('Performance', () => {
 
     // Log performance metrics (informational only, not asserted)
     console.log(`Redis store - Avg latency: ${avgLatency.toFixed(2)}ms, Errors: ${errors}`)
-  }, { timeout: 30000 })
+  }, 30000)
 
   it('correctly enforces rate limits under load', async () => {
     const limit = 100
@@ -256,7 +256,7 @@ describe('Performance', () => {
     expect(successful + blocked).toBe(totalRequests)
 
     console.log(`Rate limit test - Allowed: ${successful}, Blocked: ${blocked}`)
-  }, { timeout: 10000 })
+  }, 10000)
 
   it('handles multi-key load distribution', async () => {
     const keysCount = 50
@@ -308,5 +308,5 @@ describe('Performance', () => {
     expect(results.length).toBe(totalRequests)
 
     console.log(`Multi-key test - ${keysCount} keys, ${requestsPerKey} req/key, ${successful} successful`)
-  }, { timeout: 10000 })
+  }, 10000)
 })

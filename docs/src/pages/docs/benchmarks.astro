@@ -62,6 +62,20 @@ const cell = (m: Measure | undefined) => (m ? formatOpsMeasured(m) : '—');
 /** "10,000 unique IPs" */
 const keysText = (k: ScenarioKey) => `${bench.scenarios[k].keys.toLocaleString('en-US')} unique ${bench.scenarios[k].keys === 1 ? 'IP' : 'IPs'}`;
 
+/** Test environment block for one runtime: only that runtime's version lines */
+const envText = (rt: { key: Runtime; label: string }) =>
+  [
+    `Machine:    ${env.machine}`,
+    `${`${rt.label}:`.padEnd(12)}${(rt.key === 'node' ? env.nodeVersion : env.bunVersion) ?? 'not measured'}`,
+    `hitlimit:   ${bench.hitlimitVersion[rt.key] ?? '—'}`,
+    `Date:       ${bench.dateRange.from === bench.dateRange.to ? bench.date : `${bench.dateRange.from} to ${bench.dateRange.to}`}`,
+    `Method:     ${methodText}${bench.iterationsPerRun ? `, ${bench.iterationsPerRun.toLocaleString('en-US')} calls per run` : ''}`,
+    '',
+    'Scenarios:',
+    ...allScenarios.map((k) => `- ${bench.scenarios[k].id.padEnd(13)} ${bench.scenarios[k].description}`),
+    ...(levels.length > 0 ? ['', `Network stores: also ${levels.join(' and ')} calls in flight`] : []),
+  ].join('\n');
+
 const partialStores = (runtime: Runtime) => bench.stores.filter((s) => s.status[runtime] === 'partial').map((s) => s.label);
 ---
 
@@ -129,18 +143,12 @@ const partialStores = (runtime: Runtime) => bench.stores.filter((s) => s.status[
 
   <h2 id="methodology">Methodology</h2>
 
-  <div class="code-block">
-    <div class="code-header"><span class="code-label">Test environment (from the result files)</span></div>
-    <pre><code>Machine:    {env.machine}
-Node.js:    {env.nodeVersion ?? 'not measured'}
-Bun:        {env.bunVersion ?? 'not measured'}
-hitlimit:   {bench.hitlimitVersion.node ?? '—'} (Node.js), {bench.hitlimitVersion.bun ?? '—'} (Bun)
-Date:       {bench.dateRange.from === bench.dateRange.to ? bench.date : `${bench.dateRange.from} to ${bench.dateRange.to}`}
-Method:     {methodText}{bench.iterationsPerRun ? `, ${bench.iterationsPerRun.toLocaleString('en-US')} calls per run` : ''}
-
-Scenarios:
-{allScenarios.map((k) => `- ${bench.scenarios[k].id.padEnd(13)} ${bench.scenarios[k].description}`).join('\n')}{levels.length > 0 ? `\n\nNetwork stores: also ${levels.join(' and ')} calls in flight` : ''}</code></pre>
-  </div>
+  {runtimes.map((rt) => (
+    <div class="code-block" data-runtime-content={rt.key}>
+      <div class="code-header"><span class="code-label">Test environment (from the result files)</span></div>
+      <pre><code>{envText(rt)}</code></pre>
+    </div>
+  ))}
 
   <p>
     Calls are timed in batches sized to last at least 100µs, because a single in-memory check takes about as long as reading the clock.
@@ -330,22 +338,23 @@ Scenarios:
   ))}
 
   <h2 id="store-status">Store coverage in this run</h2>
-  <table>
-    <thead><tr><th>Store</th><th>Node.js</th><th>Bun</th></tr></thead>
-    <tbody>
-      {bench.stores.map((s) => (
-        <tr>
-          <td>{s.label}</td>
-          {(['node', 'bun'] as Runtime[]).map((r) => (
-            <td class={s.status[r] === 'measured' ? 'good' : s.status[r] === 'partial' ? 'warn' : 'muted'}>
-              {s.status[r] === 'measured' ? 'Measured' : s.status[r] === 'partial' ? 'Partly measured' : notMeasuredText(s.key, r)}
+  {runtimes.map((rt) => (
+    <table data-runtime-content={rt.key}>
+      <thead><tr><th>Store</th><th>{rt.label}</th></tr></thead>
+      <tbody>
+        {bench.stores.map((s) => (
+          <tr>
+            <td>{storeLabel(rt.key, s.key, s.label)}</td>
+            <td class={s.status[rt.key] === 'measured' ? 'good' : s.status[rt.key] === 'partial' ? 'warn' : 'muted'}>
+              {s.status[rt.key] === 'measured' ? 'Measured' : s.status[rt.key] === 'partial' ? 'Partly measured' : notMeasuredText(s.key, rt.key)}
             </td>
-          ))}
-        </tr>
-      ))}
-    </tbody>
-  </table>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  ))}
 
+  <div data-runtime-content="node">
   <h2 id="store-support">Store support comparison</h2>
 
   <table>
@@ -356,6 +365,7 @@ Scenarios:
       <tr><td>rate-limiter-flexible</td><td class="good">Built-in</td><td class="bad">No</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td></tr>
     </tbody>
   </table>
+  </div>
 
   {bundles.length > 0 && (
     <>
@@ -365,7 +375,7 @@ Scenarios:
         <thead><tr><th>Package</th><th>dist/index.js</th><th>All dist .js files</th></tr></thead>
         <tbody>
           {bundles.map((b) => (
-            <tr>
+            <tr data-runtime-content={b.key}>
               <td><code>{b.size!.package}</code> {b.size!.version}</td>
               <td>{formatBytes(b.size!.indexJs.bytes)} ({formatBytes(b.size!.indexJs.gzipBytes)} gzipped)</td>
               <td>{formatBytes(b.size!.distJs.bytes)} in {b.size!.distJs.files} files ({formatBytes(b.size!.distJs.gzipBytes)} gzipped)</td>

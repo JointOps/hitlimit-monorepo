@@ -21,18 +21,37 @@ import {
  * Performance figures come only from the generated benchmark data.
  */
 
-const libraries = [
+/*
+ * `runtimes` says in which docs mode (Node.js or Bun) a library is shown: the
+ * runtimes where hitlimit covers the same framework. The rest of the page
+ * (intro list, overview rows, benchmark tables) follows it.
+ */
+type Rt = 'node' | 'bun';
+const RTS: Rt[] = ['node', 'bun'];
+const libraries: { name: string; runtimes: Rt[]; version: string; license: string; deps: string; frameworks: string; window: string; stores: string }[] = [
   {
     name: 'hitlimit',
+    runtimes: ['node'],
     version: '2.0',
     license: 'MIT',
     deps: '1 (its own types package)',
-    frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v1 and v2 (Nuxt), Node.js http, Web Request/Response, Bun.serve, Elysia',
+    frameworks: 'Express, Fastify, Hono, NestJS, Koa, h3 v1 and v2 (Nuxt), Node.js http, Web Request/Response',
     window: "window: '15m' string or ms",
-    stores: 'Memory, SQLite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects (built in; Durable Objects on Node.js package only)',
+    stores: 'Memory, SQLite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects (built in)',
+  },
+  {
+    name: 'hitlimit',
+    runtimes: ['bun'],
+    version: '2.0',
+    license: 'MIT',
+    deps: '1 (its own types package)',
+    frameworks: 'Bun.serve, Elysia, Hono',
+    window: "window: '15m' string or ms",
+    stores: 'Memory, bun:sqlite, Redis (including Redis Cluster), Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash (built in)',
   },
   {
     name: 'express-rate-limit',
+    runtimes: ['node'],
     version: '8.7.6',
     license: 'MIT',
     deps: '2 (debug, ip-address)',
@@ -42,6 +61,7 @@ const libraries = [
   },
   {
     name: 'rate-limiter-flexible',
+    runtimes: ['node', 'bun'],
     version: '11.8.0',
     license: 'ISC',
     deps: '0',
@@ -51,6 +71,7 @@ const libraries = [
   },
   {
     name: '@nestjs/throttler',
+    runtimes: ['node'],
     version: '6.8.0',
     license: 'MIT',
     deps: '0',
@@ -60,6 +81,7 @@ const libraries = [
   },
   {
     name: '@fastify/rate-limit',
+    runtimes: ['node'],
     version: '11.3.0',
     license: 'MIT',
     deps: '4 (@lukeed/ms, fastify-plugin, ip-address, toad-cache)',
@@ -69,6 +91,7 @@ const libraries = [
   },
   {
     name: '@upstash/ratelimit',
+    runtimes: ['node', 'bun'],
     version: '2.2.4',
     license: 'MIT',
     deps: '1 (@upstash/core-analytics), plus @upstash/redis as a peer',
@@ -78,6 +101,7 @@ const libraries = [
   },
   {
     name: 'hono-rate-limiter',
+    runtimes: ['node', 'bun'],
     version: '0.5.5',
     license: 'MIT',
     deps: '0 (unstorage is an optional peer)',
@@ -87,6 +111,7 @@ const libraries = [
   },
   {
     name: 'elysia-rate-limit',
+    runtimes: ['bun'],
     version: '4.6.3',
     license: 'MIT',
     deps: '2 (@alloc/quick-lru, debug)',
@@ -124,10 +149,19 @@ function rowsFor(c: Comparison): Row[] {
   return rows;
 }
 
+/** "a, b and c" */
+const listText = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names.join(''));
+const othersFor = (rt: Rt) => libraries.filter((l) => l.name !== 'hitlimit' && l.runtimes.includes(rt)).map((l) => l.name);
+/** One runtime for a row or section shown in one mode only, undefined when shown in both */
+const onlyRuntime = (l: { runtimes: Rt[] }) => (l.runtimes.length === 1 ? l.runtimes[0] : undefined);
+
 const competitorsInData = [...new Set(bench.comparisons.map((c) => c.competitor))];
 const benchByCompetitor = competitorsInData.map((name) => ({
   name,
-  rows: bench.comparisons.filter((c) => c.competitor === name).flatMap(rowsFor),
+  byRuntime: RTS.map((rt) => ({
+    rt,
+    rows: bench.comparisons.filter((c) => c.competitor === name && c.runtime === rt).flatMap(rowsFor),
+  })).filter((g) => g.rows.length > 0),
 }));
 
 const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict === 'behind' ? 'warn' : 'muted');
@@ -141,8 +175,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <h1>hitlimit Compared with Other Rate Limiters</h1>
 
   <p>
-    How hitlimit 2.0 differs from express-rate-limit, rate-limiter-flexible, @nestjs/throttler, @fastify/rate-limit,
-    @upstash/ratelimit, hono-rate-limiter and elysia-rate-limit. The facts about each library come from its own <code>package.json</code>, README and type
+    How hitlimit 2.0 differs from {RTS.map((rt) => <span data-runtime-inline={rt}>{listText(othersFor(rt))}</span>)}. The facts about each library come from its own <code>package.json</code>, README and type
     declarations at the version listed, which is the version our benchmarks install; anything we could not confirm there is left out.
     Later releases may differ. These libraries have larger
     communities than hitlimit, which is young. Each section starts with what the other library does that hitlimit
@@ -160,7 +193,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     </thead>
     <tbody>
       {libraries.map((l) => (
-        <tr>
+        <tr data-runtime-content={onlyRuntime(l)}>
           <td><strong>{l.name}</strong></td>
           <td>{l.version}</td>
           <td>{l.license}</td>
@@ -175,17 +208,18 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
 
   <p>
     "Runtime deps" counts the <code>dependencies</code> in each library's <code>package.json</code> at that version; peer
-    dependencies such as the framework itself are not counted. elysia-rate-limit 4.6.3 is the line for Elysia 1.x, which
-    our benchmarks use; its 5.x releases require Elysia 2.
+    dependencies such as the framework itself are not counted.<span data-runtime-inline="bun"> elysia-rate-limit 4.6.3 is the line for Elysia 1.x, which
+    our benchmarks use; its 5.x releases require Elysia 2.</span>
   </p>
 
   <p>
     All of these count requests per key over a time window. rate-limiter-flexible documents a fixed window that starts at
-    each client's first request (with <code>BurstyRateLimiter</code> for bursts), and express-rate-limit's memory store counts in fixed windows. @upstash/ratelimit offers a fixed window, a sliding window
+    each client's first request (with <code>BurstyRateLimiter</code> for bursts)<span data-runtime-inline="node">, and express-rate-limit's memory store counts in fixed windows</span>. @upstash/ratelimit offers a fixed window, a sliding window
     and a token bucket. hitlimit uses a fixed window by default and also offers a sliding window and a token bucket with
     one option, on every built-in store (<a href="/docs/configuration/algorithm">Algorithms</a>).
   </p>
 
+  <div data-runtime-content="node">
   <h2 id="express-rate-limit">hitlimit vs express-rate-limit</h2>
 
   <p><strong>What express-rate-limit has that hitlimit does not:</strong></p>
@@ -199,7 +233,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </p>
   <p><strong>What hitlimit has that express-rate-limit does not:</strong></p>
   <ul>
-    <li>The same options on nine other frameworks and on Bun.</li>
+    <li>The same options on Fastify, Hono, NestJS, Koa, h3 (Nuxt), Node.js <code>http</code> and Web <code>Request</code>/<code>Response</code> handlers.</li>
     <li>Eleven stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects), and Redis Cluster support in the Redis store.</li>
     <li>Sliding window and token bucket algorithms, weighted requests (<a href="/docs/configuration/cost"><code>cost</code></a>), several limits on one route (<a href="/docs/configuration/limits"><code>limits</code></a>), <a href="/docs/configuration/queue">queueing</a> and a <a href="/docs/configuration/fallback">fallback store</a>.</li>
     <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
@@ -211,12 +245,13 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     defaults to <code>'allow'</code>). The two-line swap in either direction, and what else changes, is in
     <a href="/docs/why-hitlimit#small-api">Evaluating hitlimit</a>. Express setup: <a href="/docs/adapters/express">Express adapter</a>.
   </p>
+  </div>
 
   <h2 id="rate-limiter-flexible">hitlimit vs rate-limiter-flexible</h2>
 
   <p><strong>What rate-limiter-flexible has that hitlimit does not:</strong></p>
   <ul>
-    <li><code>penalty</code>, <code>reward</code>, <code>set</code> and <code>block</code> methods. (Both have weighted requests, rate-limiter-flexible's points and hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>, and both can read and clear a key: its <code>get</code> and <code>delete</code>, hitlimit's <a href="/docs/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a>.)</li>
+    <li><code>penalty</code>, <code>reward</code>, <code>set</code> and <code>block</code> methods. (Both have weighted requests, rate-limiter-flexible's points and hitlimit's <a href="/docs/configuration/cost"><code>cost</code></a>, and both can read and clear a key: its <code>get</code> and <code>delete</code>, hitlimit's <a data-runtime-inline="node" href="/docs/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a><a data-runtime-inline="bun" href="/docs/bun/api/hitlimit#get-reset"><code>get</code> and <code>reset</code></a>.)</li>
     <li>More backends: Memcached, DynamoDB, Prisma, Drizzle, etcd, and Node.js cluster or PM2 without an external store.</li>
     <li><code>BurstyRateLimiter</code>, <code>RateLimiterUnion</code>, and allow/deny-list and timeout wrappers. (Both can queue requests instead of rejecting them, its <code>RateLimiterQueue</code> and hitlimit's <a href="/docs/configuration/queue"><code>queue</code></a>, and both can keep limiting while the store is down, its insurance limiter and hitlimit's <a href="/docs/configuration/fallback"><code>fallback</code></a>.)</li>
     <li>In-memory blocking to avoid store round-trips for blocked keys.</li>
@@ -225,12 +260,13 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that rate-limiter-flexible does not:</strong></p>
   <ul>
     <li>Ready-made middleware for each framework, including the 429 response and the rate limit headers; with rate-limiter-flexible you call <code>consume()</code> and write those yourself.</li>
-    <li>A Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB (both speak the Redis protocol, so its Redis limiter may work with them; we have not tested that), and a dedicated Bun package that uses <code>bun:sqlite</code>. (Both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB and MySQL.)</li>
+    <li><span data-runtime-inline="node">A Cloudflare Durable Objects store and stores</span><span data-runtime-inline="bun">Stores</span> named for DragonflyDB and KiviDB (both speak the Redis protocol, so its Redis limiter may work with them; we have not tested that)<span data-runtime-inline="bun">, and a dedicated Bun package that uses <code>bun:sqlite</code></span>. (Both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB and MySQL.)</li>
     <li>Sliding window and token bucket as an <code>algorithm</code> option.</li>
     <li>Counting only failed or only successful responses as an option (<a href="/docs/configuration/skip-responses"><code>skipSuccessfulRequests</code></a>); with rate-limiter-flexible you give points back yourself with <code>reward</code>.</li>
     <li>Named tiers and <code>'15m'</code>-style windows.</li>
   </ul>
 
+  <div data-runtime-content="node">
   <h2 id="nestjs-throttler">hitlimit vs @nestjs/throttler</h2>
 
   <p><strong>What @nestjs/throttler has that hitlimit does not:</strong></p>
@@ -265,9 +301,10 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li>Built-in stores beyond memory and Redis: SQLite, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, Cloudflare Durable Objects.</li>
     <li>Sliding window and token bucket algorithms, weighted requests, several limits on one route, queueing, a fallback store, and counting only failed or successful responses.</li>
-    <li>Named tiers, and the same configuration on other frameworks and on Bun.</li>
+    <li>Named tiers, and the same configuration on other frameworks.</li>
   </ul>
   <p>Setup and migration: <a href="/docs/adapters/fastify">Fastify adapter</a>.</p>
+  </div>
 
   <h2 id="upstash-ratelimit">hitlimit vs @upstash/ratelimit</h2>
 
@@ -280,12 +317,12 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p>
     (Both offer fixed window, sliding window and token bucket, weighted requests (its <code>rate</code>, hitlimit's <code>cost</code>), waiting instead of
     rejecting (its <code>blockUntilReady</code>, hitlimit's <a href="/docs/configuration/queue"><code>queue</code></a>), and reading or clearing a client's
-    count. Both run on edge runtimes.)
+    count.<span data-runtime-inline="node"> Both run on edge runtimes.</span>)
   </p>
   <p><strong>What hitlimit has that @upstash/ratelimit does not:</strong></p>
   <ul>
     <li>Framework middleware that writes the 429 and the rate limit headers; with @upstash/ratelimit you call <code>limit()</code> and do that yourself.</li>
-    <li>Stores other than Upstash: memory, SQLite, self-hosted Redis or Redis Cluster, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Cloudflare Durable Objects. hitlimit's own <a href="/docs/stores/upstash">Upstash store</a> also talks to Upstash over REST.</li>
+    <li>Stores other than Upstash: memory, SQLite, self-hosted Redis or Redis Cluster, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL<span data-runtime-inline="node">, Cloudflare Durable Objects</span>. hitlimit's own <a href="/docs/stores/upstash">Upstash store</a> also talks to Upstash over REST.</li>
     <li>Tiers, bans after repeated violations, groups, several limits on one route and a fallback store.</li>
   </ul>
 
@@ -299,7 +336,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   </ul>
   <p><strong>What hitlimit has that hono-rate-limiter does not:</strong></p>
   <ul>
-    <li>Dedicated stores for SQLite, Postgres, MongoDB, MySQL and Cloudflare Durable Objects (hono-rate-limiter ships memory, Redis and unstorage stores, and reaches other backends through unstorage drivers).</li>
+    <li>Dedicated stores for <span data-runtime-inline="node">SQLite, Postgres, MongoDB, MySQL and Cloudflare Durable Objects</span><span data-runtime-inline="bun">SQLite, Postgres, MongoDB and MySQL</span> (hono-rate-limiter ships memory, Redis and unstorage stores, and reaches other backends through unstorage drivers).</li>
     <li>Tiers, bans and groups.</li>
     <li>Sliding window and token bucket algorithms, weighted requests, queueing and a fallback store.</li>
   </ul>
@@ -308,6 +345,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     <code>trustProxy</code>, counting from the right. Setup and migration: <a href="/docs/adapters/hono">Hono adapter</a>.
   </p>
 
+  <div data-runtime-content="bun">
   <h2 id="elysia-rate-limit">hitlimit vs elysia-rate-limit</h2>
 
   <p><strong>What elysia-rate-limit has that hitlimit does not:</strong></p>
@@ -321,6 +359,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     <li>Tiers, bans and groups, and sliding window and token bucket algorithms.</li>
   </ul>
   <p>Setup: <a href="/docs/bun/elysia">Elysia plugin</a>.</p>
+  </div>
 
   <h2 id="benchmarks">Benchmarks</h2>
 
@@ -331,29 +370,30 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
     <a href="/docs/benchmarks">Benchmarks</a>.
   </p>
 
-  {benchByCompetitor.map((c) => (
-    <>
-      <h3>vs {c.name}</h3>
-      <table>
-        <thead>
-          <tr><th>Runtime</th><th>Framework</th><th>Store</th><th>Mode</th><th>hitlimit</th><th>{c.name}</th><th>Result</th></tr>
-        </thead>
-        <tbody>
-          {c.rows.map((r) => (
-            <tr>
-              <td>{r.runtime}</td>
-              <td>{r.framework}</td>
-              <td>{r.store}</td>
-              <td>{r.mode}</td>
-              <td>{formatOpsMeasured(r.p.hitlimit)}</td>
-              <td>{formatOpsMeasured(r.p.competitor)}</td>
-              <td class={verdictClass(r.p)}>{verdictText(r.p)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </>
-  ))}
+  {benchByCompetitor.map((c) =>
+    c.byRuntime.map((g) => (
+      <div data-runtime-content={g.rt}>
+        <h3 id={`bench-${g.rt}-${c.name.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '')}`}>vs {c.name}</h3>
+        <table>
+          <thead>
+            <tr><th>Framework</th><th>Store</th><th>Mode</th><th>hitlimit</th><th>{c.name}</th><th>Result</th></tr>
+          </thead>
+          <tbody>
+            {g.rows.map((r) => (
+              <tr>
+                <td>{r.framework}</td>
+                <td>{r.store}</td>
+                <td>{r.mode}</td>
+                <td>{formatOpsMeasured(r.p.hitlimit)}</td>
+                <td>{formatOpsMeasured(r.p.competitor)}</td>
+                <td class={verdictClass(r.p)}>{verdictText(r.p)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    ))
+  )}
 
   <p>ops/sec. Figures marked ~ had a large run-to-run spread and are rounded.</p>
 

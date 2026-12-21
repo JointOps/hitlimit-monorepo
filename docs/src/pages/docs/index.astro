@@ -17,15 +17,19 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
       Fast rate limiting for JavaScript. One API that works everywhere.
     </p>
 
-    <!-- Runtime Picker -->
-    <h2 class="text-2xl font-semibold mb-6">Choose your runtime</h2>
+    <!-- Runtime: one neutral sentence, then only the active runtime's card -->
+    <p class="text-[var(--color-text-secondary)] mb-6">
+      hitlimit supports Node.js and Bun, each with its own package. These docs show one runtime at a time:
+      the <strong class="text-white">Docs for</strong> switcher (in the sidebar, or the bar at the top on small screens) changes which one.
+    </p>
 
-    <div class="grid sm:grid-cols-2 gap-6 mb-12">
+    <div class="mb-12">
       <!-- Node.js Card -->
       <a
         href="/docs/quick-start"
         class="runtime-pick-card group block p-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-300 hover:-translate-y-1 hover:shadow-xl no-underline"
         data-runtime-pick="node"
+        data-runtime-content="node"
       >
         <div class="flex items-center gap-3 mb-4">
           <div class="w-10 h-10 rounded-lg bg-[rgba(34,197,94,0.08)] border border-[rgba(34,197,94,0.25)] flex items-center justify-center group-hover:scale-110 group-hover:shadow-[0_0_20px_rgba(34,197,94,0.3)] transition-all duration-300">
@@ -57,6 +61,7 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
         href="/docs/bun/quick-start"
         class="runtime-pick-card group block p-6 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-300 hover:-translate-y-1 hover:shadow-xl no-underline"
         data-runtime-pick="bun"
+        data-runtime-content="bun"
       >
         <div class="flex items-center gap-3 mb-4">
           <div class="w-10 h-10 rounded-lg bg-[rgba(245,158,11,0.08)] border border-[rgba(245,158,11,0.25)] flex items-center justify-center group-hover:scale-110 group-hover:shadow-[0_0_20px_rgba(245,158,11,0.3)] transition-all duration-300">
@@ -84,11 +89,13 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
       </a>
     </div>
 
-    <p class="text-sm text-[var(--color-text-muted)] text-center mb-12">
-      Not sure? Both share the same options; the entry points differ per runtime. Start with your runtime and switch anytime.
-    </p>
-    {(express || elysia) && (
-      <div class="-mt-8 mb-12 text-center">
+    {express && (
+      <div class="-mt-8 mb-12 text-center" data-runtime-content="node">
+        <BenchmarkNote variant="compact" />
+      </div>
+    )}
+    {elysia && (
+      <div class="-mt-8 mb-12 text-center" data-runtime-content="bun">
         <BenchmarkNote variant="compact" />
       </div>
     )}
@@ -98,13 +105,13 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
     <p class="text-[var(--color-text-secondary)] mb-6">
       hitlimit is a high-performance rate limiting library for JavaScript. It provides
       request throttling with built-in support for tiered limits, multiple storage backends (Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL),
-      and 11 framework adapters across Node.js and Bun. It counts requests in fixed windows by default, or with a sliding window or token bucket.
+      and <span data-runtime-inline="node">adapters for Express, Fastify, Hono, NestJS, Koa, h3, raw Node.js HTTP and Web Request/Response handlers</span><span data-runtime-inline="bun">adapters for Bun.serve, Elysia and Hono</span>. It counts requests in fixed windows by default, or with a sliding window or token bucket.
     </p>
     <p class="text-[var(--color-text-secondary)] mb-6">
       Deciding whether to adopt it? <a href="/docs/why-hitlimit" class="text-[var(--color-accent)] hover:underline">Evaluating hitlimit</a> lists
       what to check, the known limitations and when not to use it, and the
       <a href="/docs/comparison" class="text-[var(--color-accent)] hover:underline">comparison with other rate limiters</a> covers what
-      express-rate-limit, rate-limiter-flexible and others do that hitlimit does not.
+      <span data-runtime-inline="node">express-rate-limit, rate-limiter-flexible and others</span><span data-runtime-inline="bun">other rate limiters</span> do that hitlimit does not.
     </p>
 
     <h3 class="text-lg font-semibold mb-3">Key Features</h3>
@@ -117,9 +124,13 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span><strong class="text-white">Zero config</strong> — one line to start, human-readable time windows</span>
       </li>
-      <li class="flex items-start gap-2">
+      <li class="flex items-start gap-2" data-runtime-content="node">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">11 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects (10 on Bun)</span>
+        <span><strong class="text-white">11 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects</span>
+      </li>
+      <li class="flex items-start gap-2" data-runtime-content="bun">
+        <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span><strong class="text-white">10 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash</span>
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -145,13 +156,13 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
           <span class="code-filename">app.ts</span>
         </div>
         <pre><code><span class="kw">import</span> express <span class="kw">from</span> <span class="str">'express'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="kw">const</span> app = <span class="fn">express</span>()
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;))
 
-app.<span class="fn">get</span>(<span class="str">'/'</span>, (req, res) => res.<span class="fn">json</span>({"{"} message: <span class="str">'Hello!'</span> {"}"}))
+app.<span class="fn">get</span>(<span class="str">'/'</span>, (req, res) => res.<span class="fn">json</span>(&#123; message: <span class="str">'Hello!'</span> &#125;))
 
 app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
       </div>
@@ -191,20 +202,20 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
           </div>
           <span class="code-filename">server.ts</span>
         </div>
-        <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+        <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
     <span class="cm">// Returns a 429 Response if blocked, or null if allowed</span>
     <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
     <span class="kw">if</span> (blocked) <span class="kw">return</span> blocked
 
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello from Bun!'</span>)
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
       </div>
 
       <h3 class="text-lg font-semibold mt-6 mb-3">Supported Frameworks</h3>
@@ -225,18 +236,6 @@ Bun.<span class="fn">serve</span>({"{"}
     </div>
   </div>
 
-  <script>
-    // Set runtime preference when clicking a runtime card
-    document.querySelectorAll('[data-runtime-pick]').forEach(card => {
-      card.addEventListener('click', () => {
-        const runtime = card.getAttribute('data-runtime-pick');
-        if (runtime) {
-          localStorage.setItem('hitlimit-runtime', runtime);
-          document.documentElement.dataset.runtime = runtime;
-        }
-      });
-    });
-  </script>
 
   <style>
     .runtime-pick-card[data-runtime-pick="node"]:hover {

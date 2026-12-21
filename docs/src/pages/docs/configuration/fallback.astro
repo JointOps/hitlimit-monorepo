@@ -10,16 +10,33 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <h1>Fallback Store</h1>
   <p>When the store fails (Redis restarts, the network drops, a command times out), hitlimit asks <code>onStoreError</code>, which lets every request through by default. Set <code>fallback</code> and it keeps limiting instead: requests are counted on a second store, in memory by default, until the first one answers again.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
+  store: <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;),
   fallback: <span class="kw">true</span>   <span class="cm">// count in memory while Redis is unavailable</span>
-{"}"}))</code></pre>
+&#125;))</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
+
+Bun.serve({
+  fetch: hitlimit({
+    limit: 100,
+    window: '1m',
+    store: redisStore({ url: process.env.REDIS_URL }),
+    fallback: true   // count in memory while Redis is unavailable
+  }, handler)
+})`}</code></pre>
+  </div>
   </div>
 
   <h2 id="values">Values</h2>
@@ -51,19 +68,19 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
   <h2 id="signals">What you see</h2>
 
   <ul>
-    <li><code>logger.warn('hitlimit: store failed, counting on the fallback store', {"{"} error, retryInMs {"}"})</code> once when counting moves to the fallback, and <code>logger.info('hitlimit: store recovered, counting on it again', {"{"}{"}"})</code> once when it moves back. Not once per request.</li>
+    <li><code>logger.warn('hitlimit: store failed, counting on the fallback store', &#123; error, retryInMs &#125;)</code> once when counting moves to the fallback, and <code>logger.info('hitlimit: store recovered, counting on it again', &#123;&#125;)</code> once when it moves back. Not once per request.</li>
     <li><code>onStoreError</code> (and its <code>'hitlimit: store error'</code> log) is only used when the fallback fails too.</li>
     <li>Decisions made while the fallback is in use have <code>info.fallback: true</code>: in <code>checkLimit()</code> results and in a <a href="/docs/configuration/custom-response">response function</a>.</li>
   </ul>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  store: <span class="fn">redisStore</span>({"{"} url {"}"}),
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  store: <span class="fn">redisStore</span>(&#123; url &#125;),
   fallback: <span class="kw">true</span>,
   fallbackRetry: <span class="str">'5s'</span>,
   logger: console,
-  response: (info) =&gt; ({"{"} error: <span class="str">'Too many requests'</span>, degraded: info.fallback === <span class="kw">true</span> {"}"})
-{"}"})</code></pre>
+  response: (info) =&gt; (&#123; error: <span class="str">'Too many requests'</span>, degraded: info.fallback === <span class="kw">true</span> &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="limits">Limits during an outage</h2>
@@ -78,7 +95,7 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
 
   <h2 id="controls">get() and reset() during an outage</h2>
 
-  <p><a href="/docs/api/hitlimit"><code>limiter.get()</code></a> reads whichever store is in use, so during an outage it reports the fallback's count. <code>limiter.reset()</code> clears the key on both stores, so counts from an earlier outage cannot come back in the next one, and counts from before an outage cannot come back after it. During an outage it still tries the failing store (outside the circuit breaker, so it does not change which store counts); if that fails, the fallback is still cleared, the call does not throw, and <code>logger.warn('hitlimit: reset failed on the store, cleared on the fallback', {"{"} key, error {"}"})</code> is logged. A store that is down cannot be cleared: reset again once it is back.</p>
+  <p><a href="/docs/api/hitlimit#get-reset" data-runtime-inline="node"><code>limiter.get()</code></a><a href="/docs/bun/api/hitlimit#get-reset" data-runtime-inline="bun"><code>limiter.get()</code></a> reads whichever store is in use, so during an outage it reports the fallback's count. <code>limiter.reset()</code> clears the key on both stores, so counts from an earlier outage cannot come back in the next one, and counts from before an outage cannot come back after it. During an outage it still tries the failing store (outside the circuit breaker, so it does not change which store counts); if that fails, the fallback is still cleared, the call does not throw, and <code>logger.warn('hitlimit: reset failed on the store, cleared on the fallback', &#123; key, error &#125;)</code> is logged. A store that is down cannot be cleared: reset again once it is back.</p>
 
   <h2 id="checks">Start-up checks</h2>
 

@@ -1,12 +1,10 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Hero from '../components/Hero.astro';
-import RuntimeCards from '../components/RuntimeCards.astro';
-import Stats from '../components/Stats.astro';
-import CodeComparison from '../components/CodeComparison.astro';
+import Proof from '../components/Proof.astro';
 import Features from '../components/Features.astro';
 import ComparisonTable from '../components/ComparisonTable.astro';
-import UseCases from '../components/UseCases.astro';
+import { RUNTIME_STORAGE_KEY } from '../config/navigation';
 ---
 
 <BaseLayout
@@ -14,11 +12,54 @@ import UseCases from '../components/UseCases.astro';
   description="Rate limiting middleware for Express, Fastify, Hono, NestJS, Koa, h3, Next.js route handlers, Bun.serve and Elysia. MIT, 11 stores, reproducible benchmarks."
   keywords="rate limiter, node.js rate limit, bun rate limiter, express rate limit, express-rate-limit alternative, nestjs throttler alternative, hono rate limit, redis rate limit"
 >
+  <!-- Same runtime mode as the docs: Node.js unless the reader picked Bun before.
+       Set before the page paints, so only one runtime's content is ever shown. -->
+  <script is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem(storageKey); } catch (e) {}
+      document.documentElement.dataset.runtime = stored === 'bun' ? 'bun' : 'node';
+    })();
+  </script>
+
   <Hero />
-  <RuntimeCards />
-  <Stats />
-  <CodeComparison />
+  <Proof />
   <Features />
   <ComparisonTable />
-  <UseCases />
+
+  <section class="py-20 px-4 section-divider">
+    <div class="max-w-3xl mx-auto text-center">
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">Try it on one route</h2>
+      <p class="text-[var(--color-text-secondary)] mb-8">
+        hitlimit is a young project with a small community. Read what to check before adopting it, run the benchmarks on your own hardware, and decide from there.
+      </p>
+      <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
+        <a href="/docs/quick-start" data-runtime-content="node" class="landing-btn landing-btn-primary">Node.js quick start</a>
+        <a href="/docs/bun/quick-start" data-runtime-content="bun" class="landing-btn landing-btn-primary">Bun quick start</a>
+        <a href="/docs/why-hitlimit" class="landing-btn">What to check first</a>
+        <a href="/docs/guides/migrating-to-2" class="landing-btn">Upgrading from 1.x</a>
+      </div>
+    </div>
+  </section>
 </BaseLayout>
+
+<style>
+  .landing-btn {
+    width: 100%;
+    padding: 0.8rem 1.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--color-border);
+    color: #fff;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s, border-color 0.2s, transform 0.2s;
+  }
+  .landing-btn:hover { background: rgba(255, 255, 255, 0.05); border-color: var(--color-border-hover); }
+  .landing-btn-primary {
+    border: none;
+    color: #000;
+    background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary));
+  }
+  .landing-btn-primary:hover { transform: translateY(-2px); background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary)); }
+  @media (min-width: 640px) { .landing-btn { width: auto; } }
+</style>

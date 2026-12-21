@@ -23,48 +23,48 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <p>Use hitlimit as Hono middleware:</p>
 
-  <p><strong>Default key:</strong> the client's connection address, from the server Hono runs on (<code>@hono/node-server</code>, <code>Bun.serve({"{"} fetch: app.fetch {"}"})</code> or <code>Deno.serve</code>; Deno is not covered by the tests). Behind a proxy or CDN, set <a href="#behind-a-proxy"><code>trustProxy</code></a>.</p>
+  <p><strong>Default key:</strong> the client's connection address, from the server Hono runs on <span data-runtime-inline="node">(<code>@hono/node-server</code> or <code>Deno.serve</code>; Deno is not covered by the tests)</span><span data-runtime-inline="bun">(<code>Bun.serve(&#123; fetch: app.fetch &#125;)</code>)</span>. Behind a proxy or CDN, set <a href="#behind-a-proxy"><code>trustProxy</code></a>.</p>
 
-  <p class="note"><strong>Changed in 2.0 (Node.js and Bun):</strong> 1.x keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, which any client can forge. The Hono adapters now ignore those headers unless you set <code>trustProxy</code>. If you relied on them behind a proxy, add <code>trustProxy: 1</code> (or your platform, such as <code>'cloudflare'</code>). Where Hono exposes no connection address (Cloudflare Workers, <code>app.request()</code> in tests) the key is <code>'unknown'</code> and hitlimit logs one warning saying what to set.</p>
+  <p class="note"><strong>Changed in 2.0:</strong> 1.x keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, which any client can forge. The Hono adapter now ignores those headers unless you set <code>trustProxy</code>. If you relied on them behind a proxy, add <code>trustProxy: 1</code> (or your platform, such as <code>'cloudflare'</code>). Where Hono exposes no connection address (Cloudflare Workers, <code>app.request()</code> in tests) the key is <code>'unknown'</code> and hitlimit logs one warning saying what to set.</p>
 
   <div data-runtime-content="node">
     <div class="code-block">
       <div class="code-header"><span class="code-label">app.ts</span></div>
-      <pre><code><span class="kw">import</span> {"{"} Hono {"}"} <span class="kw">from</span> <span class="str">'hono'</span>
-<span class="kw">import</span> {"{"} serve {"}"} <span class="kw">from</span> <span class="str">'@hono/node-server'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/hono'</span>
+      <pre><code><span class="kw">import</span> &#123; Hono &#125; <span class="kw">from</span> <span class="str">'hono'</span>
+<span class="kw">import</span> &#123; serve &#125; <span class="kw">from</span> <span class="str">'@hono/node-server'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/hono'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Hono</span>()
 
 <span class="cm">// Apply to all routes</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"}))
+&#125;))
 
 app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span class="fn">text</span>(<span class="str">'Hello World'</span>))
 
-<span class="fn">serve</span>({"{"} fetch: app.fetch, port: <span class="num">3000</span> {"}"})</code></pre>
+<span class="fn">serve</span>(&#123; fetch: app.fetch, port: <span class="num">3000</span> &#125;)</code></pre>
     </div>
   </div>
 
   <div data-runtime-content="bun">
     <div class="code-block">
       <div class="code-header"><span class="code-label">app.ts</span></div>
-      <pre><code><span class="kw">import</span> {"{"} Hono {"}"} <span class="kw">from</span> <span class="str">'hono'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/hono'</span>
+      <pre><code><span class="kw">import</span> &#123; Hono &#125; <span class="kw">from</span> <span class="str">'hono'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/hono'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Hono</span>()
 
 <span class="cm">// Apply to all routes</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"}))
+&#125;))
 
 app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span class="fn">text</span>(<span class="str">'Hello Bun + Hono!'</span>))
 
-Bun.<span class="fn">serve</span>({"{"} port: <span class="num">3000</span>, fetch: app.fetch {"}"})</code></pre>
+Bun.<span class="fn">serve</span>(&#123; port: <span class="num">3000</span>, fetch: app.fetch &#125;)</code></pre>
     </div>
   </div>
 
@@ -80,13 +80,13 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
 
 <span class="cm">// Strict limit for auth routes</span>
 <span class="kw">const</span> auth = <span class="kw">new</span> <span class="fn">Hono</span>()
-auth.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"}))
-auth.<span class="fn">post</span>(<span class="str">'/login'</span>, (c) => c.<span class="fn">json</span>({"{"} success: <span class="kw">true</span> {"}"}))
-auth.<span class="fn">post</span>(<span class="str">'/register'</span>, (c) => c.<span class="fn">json</span>({"{"} success: <span class="kw">true</span> {"}"}))
+auth.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'15m'</span> &#125;))
+auth.<span class="fn">post</span>(<span class="str">'/login'</span>, (c) => c.<span class="fn">json</span>(&#123; success: <span class="kw">true</span> &#125;))
+auth.<span class="fn">post</span>(<span class="str">'/register'</span>, (c) => c.<span class="fn">json</span>(&#123; success: <span class="kw">true</span> &#125;))
 
 <span class="cm">// Higher limit for API routes</span>
 <span class="kw">const</span> api = <span class="kw">new</span> <span class="fn">Hono</span>()
-api.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span> {"}"}))
+api.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">1000</span>, window: <span class="str">'1m'</span> &#125;))
 api.<span class="fn">get</span>(<span class="str">'/users'</span>, (c) => c.<span class="fn">json</span>([]))
 api.<span class="fn">get</span>(<span class="str">'/posts'</span>, (c) => c.<span class="fn">json</span>([]))
 
@@ -99,14 +99,14 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
   <p>Rate limit by user ID, API key, or custom identifiers:</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (c) => {"{"}
+  key: (c) => &#123;
     <span class="cm">// Rate limit by custom header</span>
     <span class="kw">return</span> c.req.<span class="fn">header</span>(<span class="str">'x-api-key'</span>) || <span class="str">'anonymous'</span>
-  {"}"}
-{"}"}))</code></pre>
+  &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="behind-a-proxy">Behind a Proxy</h2>
@@ -115,10 +115,10 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
 
   <div class="code-block">
     <pre><code><span class="cm">// One load balancer that appends to X-Forwarded-For: the right-most entry</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;))
 
 <span class="cm">// Cloudflare Workers (or any app behind Cloudflare): CF-Connecting-IP</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}))</code></pre>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> &#125;))</code></pre>
   </div>
 
   <p>Other values: <code>2</code> or more proxies, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
@@ -128,16 +128,16 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p>Apply different limits based on user plan or tier:</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
-    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"},
-    enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-  {"}"},
-  tier: (c) => {"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span> &#125;,
+    pro: &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;,
+    enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+  &#125;,
+  tier: (c) => &#123;
     <span class="kw">return</span> c.req.<span class="fn">header</span>(<span class="str">'x-plan'</span>) || <span class="str">'free'</span>
-  {"}"}
-{"}"}))</code></pre>
+  &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="skip-requests">Skipping Requests</h2>
@@ -145,15 +145,15 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p>Bypass rate limiting for certain requests:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  skip: (c) => {"{"}
+  skip: (c) => &#123;
     <span class="cm">// Skip health checks and internal requests</span>
     <span class="kw">return</span> c.req.path === <span class="str">'/health'</span> ||
            c.req.<span class="fn">header</span>(<span class="str">'x-internal'</span>) === <span class="str">'true'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="raw-response">Handlers That Return a Response</h2>
@@ -165,15 +165,15 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p>Customize the response when rate limit is exceeded:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) => ({"{"}
+  response: (info) => (&#123;
     error: <span class="str">'RATE_LIMIT_EXCEEDED'</span>,
-    message: <span class="str">`Too many requests. Try again in </span>${"{"}info.resetIn{"}"}<span class="str"> seconds.`</span>,
+    message: <span class="str">`Too many requests. Try again in </span>$&#123;info.resetIn&#125;<span class="str"> seconds.`</span>,
     retryAfter: info.resetIn
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="with-stores">Using with Stores</h2>
@@ -187,7 +187,7 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>
 
-  <p>The middleware <code>hitlimit()</code> returns (from <code>@joint-ops/hitlimit/hono</code> and <code>@joint-ops/hitlimit-bun/hono</code>) also has <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code>: pass the Hono <code>Context</code> to reach the middleware's counter, or the string your <code>key</code> returns. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+  <p>The middleware <code>hitlimit()</code> returns (from <code data-runtime-inline="node">@joint-ops/hitlimit/hono</code><code data-runtime-inline="bun">@joint-ops/hitlimit-bun/hono</code>) also has <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code>: pass the Hono <code>Context</code> to reach the middleware's counter, or the string your <code>key</code> returns. See <a href="/docs/api/hitlimit#get-reset" data-runtime-inline="node">get() and reset()</a><a href="/docs/bun/api/hitlimit#get-reset" data-runtime-inline="bun">get() and reset()</a>.</p>
 
   <div class="code-block">
     <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
@@ -208,22 +208,22 @@ app.get('/login/status', async (c) => c.json(await loginLimit.get(c)))`}</code><
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Before (hono-rate-limiter)</span></div>
-    <pre><code><span class="kw">import</span> {"{"} rateLimiter {"}"} <span class="kw">from</span> <span class="str">'hono-rate-limiter'</span>
+    <pre><code><span class="kw">import</span> &#123; rateLimiter &#125; <span class="kw">from</span> <span class="str">'hono-rate-limiter'</span>
 
-app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>(&#123;
   windowMs: <span class="num">60000</span>, <span class="cm">// milliseconds</span>
   limit: <span class="num">100</span>,
   keyGenerator: (c) => c.req.<span class="fn">header</span>(<span class="str">'x-api-key'</span>)
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">After (hitlimit)</span></div>
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   window: <span class="str">'1m'</span>, <span class="cm">// human-readable!</span>
   limit: <span class="num">100</span>,
   key: (c) => c.req.<span class="fn">header</span>(<span class="str">'x-api-key'</span>) || <span class="str">'anonymous'</span>
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <p><strong>Key improvements:</strong></p>
@@ -231,7 +231,7 @@ app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>({"{"}
     <li><strong>Human-readable time windows</strong> — <code>'1m'</code> instead of milliseconds</li>
     <li><strong>Built-in tiered limits</strong> — No manual tier management needed</li>
     <li><strong>No third-party runtime dependencies</strong> — store drivers are optional peer dependencies</li>
-    <li><strong>More stores</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB and MySQL stores ship in the package (install the matching driver, e.g. <code>better-sqlite3</code> or <code>ioredis</code> on Node.js)</li>
+    <li><strong>More stores</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB and MySQL stores ship in the package <span data-runtime-inline="node">(install the matching driver, e.g. <code>better-sqlite3</code> or <code>ioredis</code>)</span><span data-runtime-inline="bun">(SQLite and Postgres use what Bun has built in; for the others install the matching driver, e.g. <code>ioredis</code>)</span></li>
     <li><strong>Better TypeScript</strong> — Full type inference for all options</li>
   </ul>
 </DocsLayout>

@@ -18,6 +18,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="login">Login protection</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <div class="code-header"><span class="code-label">server.ts</span></div>
     <pre><code>{`import express from 'express'
@@ -31,6 +32,22 @@ app.post('/login', hitlimit({
   window: '15m',
   skipSuccessfulRequests: true
 }), loginHandler)`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">server.ts</span></div>
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+
+// 5 failed logins per 15 minutes; successful logins are not counted
+Bun.serve({
+  fetch: hitlimit({
+    limit: 5,
+    window: '15m',
+    skipSuccessfulRequests: true
+  }, loginHandler)
+})`}</code></pre>
+  </div>
   </div>
 
   <p>A client that gets its password right on the third try has used 2 of its 5 attempts, not 3. The 6th failure in the window gets a 429.</p>
@@ -77,20 +94,21 @@ app.post('/login', hitlimit({
   <table class="headers-table">
     <thead><tr><th>Adapter</th><th>Status read from</th></tr></thead>
     <tbody>
-      <tr><td>Express, Koa, NestJS</td><td>The Node.js response when it emits <code>finish</code> (a <code>close</code> without <code>finish</code> is an aborted response). Listeners are removed either way.</td></tr>
-      <tr><td>Fastify</td><td>An <code>onResponse</code> hook, added only when one of the options is set (<code>reply.statusCode</code>).</td></tr>
-      <tr><td>Hono (Node.js and Bun)</td><td><code>c.res.status</code> after <code>await next()</code>; a thrown error by its status, else 500.</td></tr>
-      <tr><td>h3 v2</td><td>The returned <code>Response</code> or <code>event.res.status</code> after the handler; h3 v1 (Nuxt 3/4): the Node.js response.</td></tr>
-      <tr><td>Web <code>withHitLimit</code>, Bun.serve <code>hitlimit()</code></td><td>The <code>Response</code> your handler returns; a thrown error counts as 500 (or its status).</td></tr>
-      <tr><td>Elysia</td><td>An <code>onAfterResponse</code> hook: <code>set.status</code> or the returned <code>Response</code>.</td></tr>
-      <tr><td><code>createHitLimit().check()</code> (Node.js, Web, Bun)</td><td>Nothing: you call <code>limiter.refund(req, status)</code> yourself (below).</td></tr>
+      <tr data-runtime-content="node"><td>Express, Koa, NestJS</td><td>The Node.js response when it emits <code>finish</code> (a <code>close</code> without <code>finish</code> is an aborted response). Listeners are removed either way.</td></tr>
+      <tr data-runtime-content="node"><td>Fastify</td><td>An <code>onResponse</code> hook, added only when one of the options is set (<code>reply.statusCode</code>).</td></tr>
+      <tr><td>Hono</td><td><code>c.res.status</code> after <code>await next()</code>; a thrown error by its status, else 500.</td></tr>
+      <tr data-runtime-content="node"><td>h3 v2</td><td>The returned <code>Response</code> or <code>event.res.status</code> after the handler; h3 v1 (Nuxt 3/4): the Node.js response.</td></tr>
+      <tr><td><span data-runtime-inline="node">Web <code>withHitLimit</code></span><span data-runtime-inline="bun">Bun.serve <code>hitlimit()</code></span></td><td>The <code>Response</code> your handler returns; a thrown error counts as 500 (or its status).</td></tr>
+      <tr data-runtime-content="bun"><td>Elysia</td><td>An <code>onAfterResponse</code> hook: <code>set.status</code> or the returned <code>Response</code>.</td></tr>
+      <tr><td><code>createHitLimit().check()</code><span data-runtime-inline="node"> (Node.js HTTP, Web)</span></td><td>Nothing: you call <code>limiter.refund(req, status)</code> yourself (below).</td></tr>
     </tbody>
   </table>
 
   <h2 id="refund">refund() for check()</h2>
 
-  <p><code>createHitLimit()</code> (Node.js HTTP, Web and Bun) has a <code>check(req)</code> that never sees the response. With one of the options set, report the status when you have it:</p>
+  <p><code>createHitLimit()</code> <span data-runtime-inline="node">(Node.js HTTP and Web) has a <code>check(req)</code></span><span data-runtime-inline="bun">has a <code>check(req, server)</code></span> that never sees the response. With one of the options set, report the status when you have it:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code>{`import { createHitLimit } from '@joint-ops/hitlimit/node'
 
@@ -101,6 +119,25 @@ if (!result.allowed) return send429(res, result)
 
 const status = await handleLogin(req, res)
 await limiter.refund(req, status)   // refunded only if the status is a success`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { createHitLimit } from '@joint-ops/hitlimit-bun'
+
+const limiter = createHitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+Bun.serve({
+  async fetch(req, server) {
+    const blocked = await limiter.check(req, server)
+    if (blocked) return blocked
+
+    const response = await handleLogin(req)
+    await limiter.refund(req, response.status)   // refunded only if the status is a success
+    return response
+  }
+})`}</code></pre>
+  </div>
   </div>
 
   <ul>
@@ -113,8 +150,8 @@ await limiter.refund(req, status)   // refunded only if the status is a success`
 
   <ul>
     <li><a href="/docs/configuration/skip">Skip &amp; Whitelist</a> - let requests through without counting them</li>
-    <li><a href="/docs/api/hitlimit#get-reset">get() and reset()</a> - read or clear a client's count, for example after a successful login</li>
-    <li><a href="/docs/examples/auth">Authentication example</a></li>
+    <li><a href="/docs/api/hitlimit#get-reset" data-runtime-inline="node">get() and reset()</a><a href="/docs/bun/api/hitlimit#get-reset" data-runtime-inline="bun">get() and reset()</a> - read or clear a client's count, for example after a successful login</li>
+    <li><a href="/docs/examples/auth" data-runtime-inline="node">Authentication example</a><a href="/docs/bun/examples/auth" data-runtime-inline="bun">Authentication example</a></li>
   </ul>
 </DocsLayout>
 
