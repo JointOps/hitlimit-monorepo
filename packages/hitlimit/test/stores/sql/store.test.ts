@@ -1,0 +1,491 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import Database from 'better-sqlite3'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { rmSync } from 'node:fs'
+import { ConfigError, StoreError, type HitLimitStore } from '@joint-ops/hitlimit-types'
+import { sqlStore, isTransientError, isMissingTableError, type SqlDialect, type SqlExecutor, type SqlStoreOptions } from '../../../src/stores/sql/store.js'
+import { pgExecutor, mysqlExecutor, sqliteExecutor } from './executors.js'
+import { describeStore } from '../store.suite.js'
+import { describeAlgorithms } from '../algorithms.suite.js'
+import { describeTokenBucket } from '../bucket.suite.js'
+import { describeSliding, describeBanExpiry } from '../sliding.suite.js'
+import { describeCostAndPeek } from '../cost-peek.suite.js'
+import { describeSetupRetry, type SetupState } from '../setup-retry.suite.js'
+
+const t = { describe, it, expect, beforeAll, afterAll }
+const openSqlite = (path = ':memory:') => new Database(path)
+
+// ---------------------------------------------------------------------------------------
+// Everything below this line is the same in the Node and Bun packages.
+// ---------------------------------------------------------------------------------------
+
+const POSTGRES_URL = process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
+const unique = () => `sq_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+type Rows = Record<string, unknown>[]
+
+interface Dialect {
+  dialect: SqlDialect
+  /** A network database: the driver store's cases use a short cleanup interval and active bucket expiry. */
+  server: boolean
+  setup: () => Promise<void>
+  close: () => Promise<void>
+  executor: () => SqlExecutor
+  run: (text: string, values?: unknown[]) => Promise<Rows>
+  tables: (prefix: string) => string[]
+  bucketExpiresSql: (prefix: string) => string
+}
+
+let pgPool: any
+let mysqlPool: any
+let sqliteDb: any
+let sqliteEx: SqlExecutor | undefined
+
+const dialects: Dialect[] = [
+  {
+    dialect: 'postgres',
+    server: true,
+    setup: async () => {
+      if (pgPool) return
+      const pg = await import('pg')
+      const pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 60 })
+      try { await pool.query('SELECT 1') } catch (err) { await pool.end().catch(() => {}); throw err }
+      pgPool = pool
+    },
+    close: async () => { await pgPool?.end() },
+    executor: () => pgExecutor(pgPool),
+    run: async (text, values = []) => (await pgPool.query(text, values)).rows,
+    tables: p => ['hits', 'bans', 'violations', 'buckets', 'sliding'].map(n => `${p}_${n}`),
+    bucketExpiresSql: p => `SELECT expires_at FROM ${p}_buckets WHERE key = $1`
+  },
+  {
+    dialect: 'mysql',
+    server: true,
+    setup: async () => {
+      if (mysqlPool) return
+      const mysql = await import('mysql2/promise')
+      const pool = mysql.default.createPool({
+        host: process.env.MYSQL_HOST || 'localhost',
+        port: parseInt(process.env.MYSQL_PORT || '3306'),
+        user: process.env.MYSQL_USER || 'hitlimit',
+        password: process.env.MYSQL_PASSWORD || 'hitlimit',
+        database: process.env.MYSQL_DATABASE || 'hitlimit_test',
+        waitForConnections: true,
+        connectionLimit: 20
+      })
+      try { await pool.query('SELECT 1') } catch (err) { await pool.end().catch(() => {}); throw err }
+      mysqlPool = pool
+    },
+    close: async () => { await mysqlPool?.end() },
+    executor: () => mysqlExecutor(mysqlPool),
+    run: async (text, values = []) => (await mysqlPool.query(text, values))[0],
+    tables: p => ['hits', 'bans', 'violations', 'buckets'].map(n => `${p}_${n}`),
+    bucketExpiresSql: p => `SELECT expires_at FROM ${p}_buckets WHERE \`key\` = ?`
+  },
+  {
+    dialect: 'sqlite',
+    server: false,
+    setup: async () => { sqliteDb ??= openSqlite() },
+    close: async () => { sqliteDb?.close() },
+    // one connection: every store shares its one queue
+    executor: () => (sqliteEx ??= sqliteExecutor(sqliteDb)),
+    run: async (text, values = []) => (sqliteEx ??= sqliteExecutor(sqliteDb)).query(text, values),
+    tables: p => [p, `${p}_bans`, `${p}_violations`, `${p}_buckets`, `${p}_sliding`],
+    bucketExpiresSql: p => `SELECT expires_at FROM ${p}_buckets WHERE key = ?`
+  }
+]
+
+const prefixes = new Map<HitLimitStore, string>()
+const created: [Dialect, string][] = []
+
+for (const d of dialects) {
+  const name = `sqlStore(${d.dialect})`
+  const create = (options: SqlStoreOptions = {}): HitLimitStore => {
+    const prefix = unique()
+    const store = sqlStore(d.dialect, d.executor(), { tablePrefix: prefix, ...options })
+    prefixes.set(store, prefix)
+    created.push([d, prefix])
+    return store
+  }
+  const destroy = async (store: HitLimitStore) => {
+    for (const table of d.tables(prefixes.get(store)!)) await d.run(`DROP TABLE IF EXISTS ${table}`)
+  }
+
+  // The same suites, with the same case options, as the driver store of the dialect.
+  describeStore(t, { name, setup: d.setup, create: () => create() })
+  describeAlgorithms(t, { name, setup: d.setup, create: () => create(), destroy })
+  describeTokenBucket(t, {
+    name,
+    setup: d.setup,
+    create: () => create(d.server ? { cleanupInterval: 100 } : {}),
+    destroy,
+    bucketExpiresAt: async (store, key) => {
+      const rows = await d.run(d.bucketExpiresSql(prefixes.get(store)!), [key])
+      return rows[0] ? Number(rows[0].expires_at) : null
+    },
+    expiresActively: d.server
+  })
+  // MySQL has no hitSliding (neither has its driver store): only banExpiresAt runs there.
+  if (d.dialect !== 'mysql') describeSliding(t, { name, setup: d.setup, create: () => create(), destroy })
+  describeBanExpiry(t, { name, setup: d.setup, create: () => create(), destroy })
+  describeCostAndPeek(t, { name, setup: d.setup, create: () => create(), destroy })
+  describeSetupRetry(t, { name, stub: state => sqlStore(d.dialect, stubExecutor(state), { cleanupInterval: 3_600_000 }) })
+}
+
+afterAll(async () => {
+  for (const [d, prefix] of created) {
+    for (const table of d.tables(prefix)) await d.run(`DROP TABLE IF EXISTS ${table}`).catch(() => {})
+  }
+  for (const d of dialects) await d.close().catch(() => {})
+})
+
+/** Schema statements fail while the state says the database is down; everything else returns no rows. */
+function stubExecutor(state: SetupState): SqlExecutor {
+  const query = async (text: string): Promise<Rows> => {
+    if (/^\s*CREATE /i.test(text)) {
+      if (state.down) {
+        state.failed++
+        throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' })
+      }
+      state.succeeded++
+    }
+    return []
+  }
+  return { query, transaction: fn => fn({ query }) }
+}
+
+/** Records every statement; answers with `rows`. */
+function recording(rows: Rows = []): SqlExecutor & { texts: string[]; closed: boolean; end(): void; close(): void } {
+  const texts: string[] = []
+  const query = async (text: string): Promise<Rows> => { texts.push(text); return rows }
+  return {
+    texts,
+    closed: false,
+    end() { this.closed = true },
+    close() { this.closed = true },
+    query,
+    transaction: fn => fn({ query })
+  }
+}
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+describe('sqlStore: options and capabilities', () => {
+  for (const dialect of ['postgres', 'mysql', 'sqlite'] as const) {
+    it(`${dialect}: a tablePrefix that is not a plain identifier is a ConfigError before any query`, async () => {
+      for (const bad of ['', 'a b', 'a;drop table x', '1a', 'a-b', 'a"b', 'a`b']) {
+        const ex = recording()
+        expect(() => sqlStore(dialect, ex, { tablePrefix: bad })).toThrow(ConfigError)
+        await sleep(0)
+        expect(ex.texts).toEqual([])
+      }
+    })
+
+    it(`${dialect}: declares the capabilities of the ${dialect} driver store`, () => {
+      const store = sqlStore(dialect, recording(), { skipTableCreation: true, cleanupInterval: 1e9 })
+      expect(store.supportsCost).toBe(true)
+      expect(store.isSync).toBeUndefined()
+      for (const m of ['hit', 'peek', 'hitBucket', 'hitWithBan', 'isBanned', 'banExpiresAt', 'ban', 'recordViolation', 'reset', 'shutdown'] as const) {
+        expect(typeof store[m]).toBe('function')
+      }
+      expect(typeof store.hitSliding).toBe(dialect === 'mysql' ? 'undefined' : 'function')
+      store.shutdown?.()
+    })
+
+    it(`${dialect}: cleanup runs on its interval, the timer does not hold the process open, and shutdown closes nothing of the executor`, async () => {
+      const ex = recording()
+      const store = sqlStore(dialect, ex, { skipTableCreation: true, cleanupInterval: 20 })
+      expect((store as any).cleanupTimer.hasRef()).toBe(false)
+      await sleep(70)
+      const deletes = ex.texts.filter(s => s.startsWith('DELETE'))
+      expect(deletes.length).toBeGreaterThan(0)
+      await store.shutdown?.()
+      const after = ex.texts.length
+      await sleep(60)
+      expect(ex.texts.length).toBe(after)
+      expect(ex.closed).toBe(false)
+    })
+
+    it(`${dialect}: creates its tables from the constructor, unless skipTableCreation`, async () => {
+      const ex = recording()
+      const store = sqlStore(dialect, ex, { tablePrefix: 'hl', cleanupInterval: 1e9 })
+      await store.isBanned!('k')
+      expect(ex.texts.filter(s => /CREATE TABLE/.test(s)).length).toBe(dialect === 'mysql' ? 4 : 5)
+      store.shutdown?.()
+      const skip = recording()
+      const skipped = sqlStore(dialect, skip, { tablePrefix: 'hl', skipTableCreation: true, cleanupInterval: 1e9 })
+      await skipped.isBanned!('k')
+      expect(skip.texts.some(s => /CREATE TABLE/.test(s))).toBe(false)
+      skipped.shutdown?.()
+    })
+  }
+})
+
+describe('sqlStore: error classification', () => {
+  const deadlock = { code: 'ER_LOCK_DEADLOCK', errno: 1213, message: 'Deadlock found when trying to get lock; try restarting transaction' }
+  it('recognises lock conflicts by code, errno and message', () => {
+    for (const err of [
+      deadlock,
+      { errno: 1213 },
+      { errno: 1205 },
+      { code: 'ER_LOCK_WAIT_TIMEOUT' },
+      { message: 'Lock wait timeout exceeded; try restarting transaction' },
+      { code: 'SQLITE_BUSY' },
+      { code: 'SQLITE_BUSY_SNAPSHOT' },
+      { code: 'SQLITE_LOCKED' },
+      { message: 'database is locked' },
+      { message: 'database table is locked' },
+      { code: '40P01' },
+      { code: '40001' },
+      { code: 'P2034', message: 'Transaction failed due to a write conflict or a deadlock. Please retry your transaction' },
+      { code: 'P2010', meta: { code: '1213' } },
+      new Error('SQLITE_BUSY: database is locked')
+    ]) expect(isTransientError(err)).toBe(true)
+  })
+
+  it('looks through wrapping errors (an ORM around the driver)', () => {
+    expect(isTransientError({ message: 'Failed query: INSERT ...', cause: deadlock })).toBe(true)
+    expect(isTransientError(new Error('outer', { cause: new Error('middle', { cause: { errno: 1205 } }) }))).toBe(true)
+    expect(isTransientError({ message: 'x', cause: { message: 'y', cause: { code: 'SQLITE_BUSY' } } })).toBe(true)
+    const cyclic: any = { message: 'a' }
+    cyclic.cause = cyclic
+    expect(isTransientError(cyclic)).toBe(false)
+  })
+
+  it('leaves every other error alone', () => {
+    for (const err of [
+      new Error('boom'),
+      { code: 'ER_DUP_ENTRY', errno: 1062 },
+      { code: 'ECONNREFUSED' },
+      { code: '23505' },
+      { code: 'SQLITE_CONSTRAINT' },
+      { errno: 5 },
+      { code: 'P2002' },
+      null,
+      undefined,
+      'database is locked',
+      42
+    ]) expect(isTransientError(err)).toBe(false)
+  })
+
+  it('recognises a missing table on every dialect, wrapped or not', () => {
+    for (const err of [
+      { code: '42P01', message: 'relation "hl_hits" does not exist' },
+      { code: 'ER_NO_SUCH_TABLE', errno: 1146, message: "Table 'db.hl_hits' doesn't exist" },
+      { errno: 1146 },
+      { message: 'no such table: hl' },
+      { code: 'SQLITE_ERROR', message: 'no such table: hl_bans' },
+      { code: 'P2021', message: 'The table `main.hl_hits` does not exist in the current database.' },
+      { code: 'P2010', meta: { code: '42P01' } },
+      { message: 'Failed query', cause: { code: '42P01' } }
+    ]) expect(isMissingTableError(err)).toBe(true)
+    for (const err of [new Error('boom'), { code: '42703', message: 'column "x" does not exist' }, deadlock, null]) {
+      expect(isMissingTableError(err)).toBe(false)
+    }
+  })
+})
+
+describe('sqlStore: retrying lock conflicts', () => {
+  const busy = () => Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' })
+
+  /** Fails the first `failures` transactions with `error`, then runs them over an in-memory counter. */
+  function flaky(failures: number, error: () => unknown) {
+    let count = 0
+    const state = { attempts: 0, statements: 0 }
+    const query = async (text: string): Promise<Rows> => {
+      state.statements++
+      if (text.trim().startsWith('INSERT')) count++
+      return text.startsWith('SELECT count') ? [{ count: BigInt(count) }] : []
+    }
+    const executor: SqlExecutor = {
+      query,
+      async transaction(fn) {
+        state.attempts++
+        if (state.attempts <= failures) {
+          await fn({ query: async () => [{ count: 0 }] })  // work that the rollback throws away
+          throw error()
+        }
+        return fn({ query })
+      }
+    }
+    return { executor, state }
+  }
+
+  it('retries a transaction that hit a lock conflict, counting the request once', async () => {
+    const { executor, state } = flaky(3, busy)
+    const store = sqlStore('sqlite', executor, { skipTableCreation: true, cleanupInterval: 1e9 })
+    expect(await store.recordViolation!('k', 60_000)).toBe(1)
+    expect(state.attempts).toBe(4)
+    store.shutdown?.()
+  })
+
+  it('gives up after 5 retries with a StoreError that carries the last error', async () => {
+    const { executor, state } = flaky(Infinity, () => ({ message: 'Failed query', cause: { errno: 1213, code: 'ER_LOCK_DEADLOCK' } }))
+    const store = sqlStore('mysql', executor, { skipTableCreation: true, cleanupInterval: 1e9 })
+    const err = await Promise.resolve(store.recordViolation!('k', 60_000)).catch(e => e)
+    expect(err).toBeInstanceOf(StoreError)
+    expect(err.cause).toMatchObject({ message: 'Failed query' })
+    expect(state.attempts).toBe(6)
+    store.shutdown?.()
+  })
+
+  it('does not retry any other error', async () => {
+    const boom = new Error('boom')
+    const { executor, state } = flaky(Infinity, () => boom)
+    const store = sqlStore('sqlite', executor, { skipTableCreation: true, cleanupInterval: 1e9 })
+    await expect(store.recordViolation!('k', 60_000)).rejects.toBe(boom)
+    expect(state.attempts).toBe(1)
+    store.shutdown?.()
+  })
+
+  it('retries a single statement that hit a lock conflict', async () => {
+    let calls = 0
+    const executor: SqlExecutor = {
+      query: async () => { if (++calls <= 2) throw busy(); return [{ 1: 1 }] },
+      transaction: () => { throw new Error('not used') }
+    }
+    const store = sqlStore('sqlite', executor, { skipTableCreation: true, cleanupInterval: 1e9 })
+    expect(await store.isBanned!('k')).toBe(true)
+    expect(calls).toBe(3)
+    store.shutdown?.()
+  })
+
+  it('SQLite: two connections to one file contending for the write lock lose no count', async () => {
+    const path = join(tmpdir(), `${unique()}.db`)
+    const a = openSqlite(path)
+    const b = openSqlite(path)
+    try {
+      for (const db of [a, b]) db.exec('PRAGMA busy_timeout = 0')
+      let conflicts = 0
+      const counting = (ex: SqlExecutor): SqlExecutor => ({
+        query: ex.query,
+        transaction: fn => ex.transaction(fn).catch(err => { if (isTransientError(err)) conflicts++; throw err })
+      })
+      const one = sqlStore('sqlite', counting(sqliteExecutor(a)), { tablePrefix: 'hl', cleanupInterval: 1e9 })
+      await one.isBanned!('k')
+      const two = sqlStore('sqlite', counting(sqliteExecutor(b)), { tablePrefix: 'hl', skipTableCreation: true, cleanupInterval: 1e9 })
+      const results = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? one : two).hit('k', 60_000, 1000)))
+      expect(results.map(r => r.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1))
+      expect(conflicts).toBeGreaterThan(0)
+      one.shutdown?.()
+      two.shutdown?.()
+    } finally {
+      a.close()
+      b.close()
+      rmSync(path, { force: true })
+    }
+  })
+})
+
+/** Every number in every row becomes a bigint, as Prisma returns BIGINT and COUNT columns. */
+const asBigint = (ex: SqlExecutor): SqlExecutor => {
+  const map = (rows: Rows): Rows => rows.map(r => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, typeof x === 'number' ? BigInt(Math.trunc(x)) : x])))
+  return {
+    query: async (text, values) => map(await ex.query(text, values)),
+    transaction: fn => ex.transaction(tx => fn({ query: async (text, values) => map(await tx.query(text, values)) }))
+  }
+}
+
+/** Booleans arrive as 't'/'f' and numbers as strings, as some drivers and ORMs return them. */
+const asText = (ex: SqlExecutor): SqlExecutor => {
+  const map = (rows: Rows): Rows => rows.map(r => Object.fromEntries(Object.entries(r).map(([k, x]) => [k, typeof x === 'boolean' ? (x ? 't' : 'f') : typeof x === 'number' ? String(x) : x])))
+  return {
+    query: async (text, values) => map(await ex.query(text, values)),
+    transaction: fn => ex.transaction(tx => fn({ query: async (text, values) => map(await tx.query(text, values)) }))
+  }
+}
+
+for (const d of dialects) {
+  describe(`sqlStore(${d.dialect}) against the database`, () => {
+    let available = false
+    beforeAll(async () => {
+      try { await d.setup(); available = true } catch { available = false }
+    })
+
+    const allNumbers = (r: object) => {
+      for (const [k, v] of Object.entries(r)) if (typeof v !== 'boolean') expect([k, typeof v]).toEqual([k, 'number'])
+    }
+
+    for (const [label, wrap] of [['bigint', asBigint], ['text', asText]] as const) {
+      it(`every result field is a number, and every flag a boolean, when the driver returns ${label} values`, async () => {
+        if (!available) return
+        const prefix = unique()
+        created.push([d, prefix])
+        const store = sqlStore(d.dialect, wrap(d.executor()), { tablePrefix: prefix, cleanupInterval: 1e9 })
+        const r = await store.hit('k', 60_000, 10)
+        expect(typeof r.count).toBe('number')
+        expect(typeof r.resetAt).toBe('number')
+        expect(r.count).toBe(1)
+        allNumbers(await store.hit('k', 60_000, 10, 3))
+        allNumbers(await store.hit('k', 60_000, 10, -1))
+        allNumbers(await store.hit('k', 60_000, 10, 0))
+        allNumbers((await store.peek!('k'))!)
+        const taken = await store.hitBucket!('b', 1, 0.0001, 1)
+        allNumbers(taken)
+        expect(taken.allowed).toBe(true)
+        const denied = await store.hitBucket!('b', 1, 0.0001, 1)
+        allNumbers(denied)
+        expect(denied.allowed).toBe(false)
+        allNumbers(await store.hitBucket!('b', 1, 0.0001, 0))
+        if (store.hitSliding) {
+          const first = await store.hitSliding('s', 60_000, 1, 1)
+          allNumbers(first)
+          expect(first.allowed).toBe(true)
+          const second = await store.hitSliding('s', 60_000, 1, 1)
+          expect(second.allowed).toBe(false)
+          expect(second.current).toBe(1)
+          allNumbers(await store.hitSliding('s', 60_000, 1, 0))
+          allNumbers(await store.hitSliding('s', 60_000, 1, -1, first.window))
+        }
+        const wb = await store.hitWithBan!('w', 60_000, 0, 1, 60_000)
+        allNumbers(wb)
+        expect(wb.banned).toBe(true)
+        expect(wb.violations).toBe(1)
+        allNumbers(await store.hitWithBan!('w', 60_000, 0, 1, 60_000))
+        expect(typeof await store.recordViolation!('v', 60_000)).toBe('number')
+        expect(typeof await store.banExpiresAt!('w')).toBe('number')
+        expect(await store.isBanned!('w')).toBe(true)
+        store.shutdown?.()
+      })
+    }
+
+    it('200 concurrent requests on one key: exact counts, no over-admission, no lost violation', async () => {
+      if (!available) return
+      const prefix = unique()
+      created.push([d, prefix])
+      const store = sqlStore(d.dialect, d.executor(), { tablePrefix: prefix, cleanupInterval: 1e9 })
+      const N = 200
+      const hits = await Promise.all(Array.from({ length: N }, () => store.hit('k', 60_000, N)))
+      expect(hits.map(r => r.count).sort((a, b) => a - b)).toEqual(Array.from({ length: N }, (_, i) => i + 1))
+      const buckets = await Promise.all(Array.from({ length: N }, () => store.hitBucket!('b', 50, 1e-9, 1)))
+      expect(buckets.filter(r => r.allowed).length).toBe(50)
+      const banned = await Promise.all(Array.from({ length: N }, () => store.hitWithBan!('w', 60_000, 100, 1000, 60_000)))
+      expect(banned.map(r => r.count).sort((a, b) => a - b)).toEqual(Array.from({ length: N }, (_, i) => i + 1))
+      expect(banned.map(r => r.violations).filter(v => v > 0).sort((a, b) => a - b)).toEqual(Array.from({ length: N - 100 }, (_, i) => i + 1))
+      // A ban set in the middle of the burst stops the counting for every request after it.
+      // Not on Postgres: its single hitWithBan statement (the Postgres store's) reads the ban
+      // before it waits for the row lock, so requests already waiting are still counted
+      // (and reported banned).
+      if (d.dialect !== 'postgres') {
+        const burst = await Promise.all(Array.from({ length: N }, () => store.hitWithBan!('x', 60_000, 100, 50, 60_000)))
+        expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
+      }
+      if (store.hitSliding) {
+        const sliding = await Promise.all(Array.from({ length: N }, () => store.hitSliding!('s', 3_600_000, 70, 1)))
+        expect(sliding.filter(r => r.allowed).length).toBe(70)
+      }
+      store.shutdown?.()
+    }, 30_000)
+
+    it('skipTableCreation with no tables fails with a StoreError naming the table and the option', async () => {
+      if (!available) return
+      const store = sqlStore(d.dialect, d.executor(), { tablePrefix: 'hl_missing', skipTableCreation: true, cleanupInterval: 1e9 })
+      const hits = d.tables('hl_missing')[0]
+      const err = await Promise.resolve(store.hit('k', 60_000, 10)).catch(e => e)
+      expect(err).toBeInstanceOf(StoreError)
+      expect(err.message).toMatch(new RegExp(`${hits}\\b.*skipTableCreation`, 's'))
+      await expect(store.isBanned!('k')).rejects.toThrow(/hl_missing_bans.*skipTableCreation/s)
+      store.shutdown?.()
+    })
+  })
+}
