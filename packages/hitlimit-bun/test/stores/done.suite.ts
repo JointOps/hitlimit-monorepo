@@ -29,8 +29,11 @@ export interface DoneCase {
   clientAlive?(): Promise<boolean>
 }
 
-/** The hostile keys, the long one twice: a key cut short must not land on another key's count. */
-export const HOSTILE_KEYS: readonly string[] = ['', 'a'.repeat(1000), 'a'.repeat(999) + 'b', 'a b', 'a\nb', 'a\u0000b', 'a/b#c', 'ключ', 'a']
+/**
+ * The hostile keys, the long one twice: a key cut short must not land on another key's count.
+ * The last ones are pairs that differ only by case, accent or a trailing space.
+ */
+export const HOSTILE_KEYS: readonly string[] = ['', 'a'.repeat(1000), 'a'.repeat(999) + 'b', 'a b', 'a\nb', 'a\u0000b', 'a/b#c', 'ключ', 'a', 'A', 'é', 'e', 'a ']
 
 /** A rejected key's error is a StoreError that says what is wrong with it: the key, its length, a byte or character it cannot hold. */
 export const KEY_PROBLEM = /\bkey\b|too long|length|0x00|\bnul(l)? (byte|character)|invalid byte|encoding|character/i

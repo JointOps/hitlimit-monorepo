@@ -1,8 +1,8 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
-import { postgresStatements, slidingState, decodeHitWithBan } from './postgres.js'
+import { postgresStatements, slidingState, sendHitWithBan } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
-import { mysqlStatements, bucketValues, MYSQL_KEY_LENGTH } from './mysql.js'
+import { mysqlStatements, bucketValues, convertMySQLKeyColumns, checkMySQLKey } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
 import { sqliteStatements, slideStep, bucketStep } from './sqlite.js'
 import type { SqliteStatements } from './sqlite.js'
@@ -200,7 +200,11 @@ abstract class BaseSqlStore {
 
   private async createTables(): Promise<void> {
     for (const ddl of this.common.ddl) await this.q(ddl, [])
+    await this.afterCreate()
   }
+
+  /** Runs once the tables are there, before the store is ready. */
+  protected async afterCreate(): Promise<void> {}
 
   /**
    * Runs a store operation on `key` once the tables are there. Every error leaves as a
@@ -279,7 +283,8 @@ abstract class BaseSqlStore {
 }
 
 // Postgres: every operation is one statement, the same ones the Postgres store sends (its
-// sliding window, token bucket and cleanup use the server's clock).
+// sliding window, token bucket and cleanup use the server's clock). hitWithBan's is sent
+// again when the key had a hits row but no bans row to read: usually the second call for a key.
 class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   constructor(ex: SqlExecutor, private readonly s: PostgresStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, ['hits', 'bans', 'violations', 'buckets', 'sliding'].map(n => `${prefix}_${n}`), skip, interval)
@@ -328,8 +333,8 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
     return this.run(key, async () => {
       const now = Date.now()
       const banExpiresAt = now + banDurationMs
-      const rows = await this.q(this.s.hitWithBan, [key, now + windowMs, now, banExpiresAt, limit, banThreshold])
-      return decodeHitWithBan(rows[0], banExpiresAt)
+      const values = [key, now + windowMs, now, banExpiresAt, limit, banThreshold]
+      return sendHitWithBan(() => this.q(this.s.hitWithBan, values), banExpiresAt)
     })
   }
 
@@ -402,13 +407,15 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
     this.counted = { hits: counted(`${prefix}_hits`), violations: counted(`${prefix}_violations`) }
   }
 
+  // Tables created before 2.1 have a VARCHAR key column: made binary here (never rejects).
+  protected afterCreate(): Promise<void> {
+    return convertMySQLKeyColumns(this.s, text => this.q(text, []))
+  }
+
   // A longer key would be refused by a strict server and cut short (onto another key's row)
   // by a non-strict one: refused here, before anything is sent.
   protected checkKey(key: string): void {
-    const length = [...key].length
-    if (length > MYSQL_KEY_LENGTH) {
-      throw new StoreError(`Key is ${length} characters long; the MySQL key column holds at most ${MYSQL_KEY_LENGTH} (VARCHAR(${MYSQL_KEY_LENGTH}))`)
-    }
+    checkMySQLKey(key)
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {

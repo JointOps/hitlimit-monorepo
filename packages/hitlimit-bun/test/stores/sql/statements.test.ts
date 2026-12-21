@@ -76,8 +76,18 @@ function texts(o: unknown): string[] {
 function mysqlRecorder() {
   const seen = new Set<string>()
   const state = { affected: 1, ban: null as number | null, count: 1 }
+  // The key columns as information_schema would report them: tables 2.0.0 created in a latin1
+  // database, so that createTables() sends both conversion steps for each.
+  const columns = new Map(['hl_hits', 'hl_bans', 'hl_violations', 'hl_buckets'].map(t => [t, 'latin1']))
   const execute = async (sql: any) => {
-    seen.add(typeof sql === 'string' ? sql : sql.sql)
+    const text: string = typeof sql === 'string' ? sql : sql.sql
+    seen.add(text)
+    if (text.includes('information_schema')) return [[...columns].map(([t, cs]) => ({ t, cs, dt: 'varchar', len: 255 })), []]
+    const alter = /^ALTER TABLE (\w+) (CONVERT|MODIFY)/.exec(text)
+    if (alter !== null) {
+      if (alter[2] === 'CONVERT') columns.set(alter[1], 'utf8mb4')
+      else columns.delete(alter[1])
+    }
     const rows: any = [{ count: state.count, reset_at: 1, tokens: 1, allowed: 1, expires_at: 1, ban_expires_at: state.ban }]
     rows.affectedRows = state.affected
     return [rows, []]
@@ -87,7 +97,7 @@ function mysqlRecorder() {
 }
 
 describe('mysql statements', () => {
-  it('mysql statement text is what 2.0.0 sent', () => {
+  it('mysql statement text is what 2.0.0 sent, but for the key column type and the statements that convert it', () => {
     const all = texts(mysqlStatements('hl'))
     for (const text of fixture.mysql) expect(all).toContain(text)
   })
@@ -95,7 +105,10 @@ describe('mysql statements', () => {
   it('the store still sends exactly the captured text', async () => {
     const { seen, state, pool } = mysqlRecorder()
     const s: any = mysqlStore({ pool, tablePrefix: 'hl', skipTableCreation: true, cleanupInterval: 1e9 })
-    await s.createTables()
+    // createTables() converts the recorder's latin1 tables, which is announced with console.warn
+    const warn = console.warn
+    console.warn = () => {}
+    try { await s.createTables() } finally { console.warn = warn }
     await s.hit('k', 1000, 5); await s.hit('k', 1000, 5, 3); await s.hit('k', 1000, 5, 0)
     await s.hit('k', 1000, 5, -1); state.affected = 0; await s.hit('k', 1000, 5, -1); state.affected = 1
     await s.peek('k'); await s.hitBucket('k', 10, 0.01, 1); await s.hitBucket('k', 10, 0.01, 0)
@@ -106,6 +119,64 @@ describe('mysql statements', () => {
     await s.reset('k'); await s.cleanup()
     s.shutdown()
     expect([...seen].sort()).toEqual([...fixture.mysql].sort())
+  })
+
+  it('the key column is the only thing that changed in the table DDL since 2.0.0', () => {
+    const was = [
+      `
+      CREATE TABLE IF NOT EXISTS hl_hits (
+        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        count INT NOT NULL DEFAULT 1,
+        reset_at BIGINT NOT NULL
+      ) ENGINE=InnoDB
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS hl_bans (
+        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        expires_at BIGINT NOT NULL
+      ) ENGINE=InnoDB
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS hl_violations (
+        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        count INT NOT NULL DEFAULT 1,
+        reset_at BIGINT NOT NULL
+      ) ENGINE=InnoDB
+    `,
+      `
+      CREATE TABLE IF NOT EXISTS hl_buckets (
+        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        tokens DOUBLE NOT NULL,
+        updated_at DOUBLE NOT NULL,
+        expires_at BIGINT NOT NULL,
+        allowed BOOLEAN NOT NULL DEFAULT TRUE
+      ) ENGINE=InnoDB
+    `
+    ]
+    const ddl = mysqlStatements('hl').ddl
+    expect(ddl.length).toBe(4)
+    for (const [i, text] of ddl.entries()) {
+      expect(text.split('VARBINARY(1020)').length - 1).toBe(1)
+      expect(text.replace('VARBINARY(1020)', 'VARCHAR(255)')).toBe(was[i])
+    }
+  })
+
+  it('the statements that convert the key column of a 2.0.0 table', () => {
+    const k = mysqlStatements('hl').keyColumns
+    expect(k.tables).toEqual(['hl_hits', 'hl_bans', 'hl_violations', 'hl_buckets'])
+    expect(k.check).toBe("SELECT TABLE_NAME AS t, CHARACTER_SET_NAME AS cs, DATA_TYPE AS dt, CHARACTER_MAXIMUM_LENGTH AS len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('hl_hits', 'hl_bans', 'hl_violations', 'hl_buckets') AND COLUMN_NAME = 'key' AND DATA_TYPE <> 'varbinary'")
+    expect(k.transcode).toEqual([
+      'ALTER TABLE hl_hits CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin',
+      'ALTER TABLE hl_bans CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin',
+      'ALTER TABLE hl_violations CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin',
+      'ALTER TABLE hl_buckets CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
+    ])
+    expect(k.alter).toEqual([
+      'ALTER TABLE hl_hits MODIFY `key` VARBINARY(1020) NOT NULL',
+      'ALTER TABLE hl_bans MODIFY `key` VARBINARY(1020) NOT NULL',
+      'ALTER TABLE hl_violations MODIFY `key` VARBINARY(1020) NOT NULL',
+      'ALTER TABLE hl_buckets MODIFY `key` VARBINARY(1020) NOT NULL'
+    ])
   })
 
   it('the bucket statements also come with positional placeholders, the same text otherwise', () => {

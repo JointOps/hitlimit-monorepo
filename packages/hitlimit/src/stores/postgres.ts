@@ -1,6 +1,6 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
-import { VALID_PREFIX, postgresStatements, slidingState, decodeHitWithBan } from './sql/postgres.js'
+import { VALID_PREFIX, postgresStatements, slidingState, sendHitWithBan } from './sql/postgres.js'
 import type { PostgresStatements } from './sql/postgres.js'
 
 export interface PostgresStoreOptions {
@@ -101,7 +101,7 @@ class PostgresStore implements HitLimitStore {
     }
 
     this.hitWithBanQ = {
-      name: `hl_hitban_${t}`,
+      name: `hl_hitban2_${t}`,
       text: s.hitWithBan
     }
 
@@ -241,12 +241,8 @@ class PostgresStore implements HitLimitStore {
     const now = Date.now()
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
-    const result = await this.pool.query({
-      name: this.hitWithBanQ.name,
-      text: this.hitWithBanQ.text,
-      values: [key, resetAt, now, banExpiresAt, limit, banThreshold]
-    })
-    return decodeHitWithBan(result.rows[0], banExpiresAt)
+    const values = [key, resetAt, now, banExpiresAt, limit, banThreshold]
+    return sendHitWithBan(async () => (await this.pool.query({ name: this.hitWithBanQ.name, text: this.hitWithBanQ.text, values })).rows, banExpiresAt)
   }
 
   async isBanned(key: string): Promise<boolean> {

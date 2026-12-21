@@ -1,13 +1,46 @@
-import { ConfigError } from '@joint-ops/hitlimit-types'
+import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 import { VALID_PREFIX } from './postgres.js'
+import { logSetupWarning } from '../../core/log.js'
 
 // The server's clock in ms since the epoch (UTC_TIMESTAMP is fixed for the whole statement).
 // Not UNIX_TIMESTAMP(NOW()): it reads NOW() back through the session time zone, which maps
 // the repeated hour of a DST fall-back to one epoch. Not UNIX_TIMESTAMP(UTC_TIMESTAMP())
 // either: that is off by the zone's offset. The difference between two UTC datetimes
 // involves no time zone.
-/** The length of the key column, in characters: `key` VARCHAR(MYSQL_KEY_LENGTH) in every table. */
+/** The widest VARCHAR/CHAR key column, in characters, that `convertMySQLKeyColumns` converts (the 2.0.0 column). */
 export const MYSQL_KEY_LENGTH = 255
+/**
+ * The key column: `key` VARBINARY(MYSQL_KEY_BYTES), compared byte for byte. The longest key,
+ * in bytes of UTF-8, that `checkMySQLKey` lets through.
+ */
+export const MYSQL_KEY_BYTES = 1020
+
+/**
+ * Throws a StoreError for a key whose UTF-8 encoding is longer than the key column. A strict
+ * server would refuse it; a non-strict one cuts it short, onto another key's row. Called
+ * before anything is sent.
+ */
+export function checkMySQLKey(key: string): void {
+  // A UTF-16 code unit is at most 3 bytes of UTF-8, so a short key always fits.
+  if (key.length <= MYSQL_KEY_BYTES / 3) return
+  // One byte per code unit, plus what each needs beyond that.
+  let bytes = key.length
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i)
+    if (c < 0x80) continue
+    if (c < 0x800) {
+      bytes += 1
+    } else {
+      // A surrogate pair is 2 units and 4 bytes; any other unit (a lone surrogate is sent as
+      // U+FFFD) is 3 bytes.
+      bytes += 2
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < key.length && (key.charCodeAt(i + 1) & 0xfc00) === 0xdc00) i++
+    }
+  }
+  if (bytes > MYSQL_KEY_BYTES) {
+    throw new StoreError(`Key is ${bytes} bytes long in UTF-8; the MySQL key column holds at most ${MYSQL_KEY_BYTES} bytes (VARBINARY(${MYSQL_KEY_BYTES}))`)
+  }
+}
 
 export const SERVER_NOW_MS = "(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6)) DIV 1000)"
 
@@ -15,10 +48,21 @@ export const SERVER_NOW_MS = "(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00',
  * Every statement the MySQL store sends, for one table prefix. Parameters are positional
  * `?`; the comment on each field lists its values in order. The texts (whitespace included)
  * are the ones the store has always sent, so several upserts appear in more than one form.
+ * Since 2.1 the key column is VARBINARY (it was VARCHAR, in the database's collation), and
+ * `keyColumns` converts the tables made before.
  */
 export interface MySQLStatements {
   /** hits, bans, violations, buckets */
   ddl: string[]
+  /**
+   * Tables created before the key column was binary. `check` returns one row per table whose key
+   * column is not VARBINARY: its name as `t`, the column's character set as `cs`, its type as `dt`
+   * and its length in characters as `len`. Only a varchar/char column of at most MYSQL_KEY_LENGTH
+   * characters is converted: a longer value could be cut by a server without strict sql_mode.
+   * `transcode[i]` makes the text of `tables[i]` utf8mb4 (sent only when `cs` is another character
+   * set, and before `alter[i]`); `alter[i]` makes the key column of `tables[i]` binary.
+   */
+  keyColumns: { tables: string[]; check: string; transcode: string[]; alter: string[] }
   /** [key, resetAt, now, now, resetAt]; the count is then read with `hitRead` on the same connection */
   hit: string
   /** [key, cost, resetAt, now, cost, cost, now, resetAt] */
@@ -101,32 +145,33 @@ export function mysqlStatements(tablePrefix: string): MySQLStatements {
     `
   const write = positional(bucketWrite)
   const read = positional(bucketRead)
+  const tables = ['hits', 'bans', 'violations', 'buckets'].map(n => `${p}_${n}`)
 
   return {
     ddl: [
       `
       CREATE TABLE IF NOT EXISTS ${p}_hits (
-        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
+        \`key\` VARBINARY(${MYSQL_KEY_BYTES}) NOT NULL PRIMARY KEY,
         count INT NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_bans (
-        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
+        \`key\` VARBINARY(${MYSQL_KEY_BYTES}) NOT NULL PRIMARY KEY,
         expires_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_violations (
-        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
+        \`key\` VARBINARY(${MYSQL_KEY_BYTES}) NOT NULL PRIMARY KEY,
         count INT NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_buckets (
-        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
+        \`key\` VARBINARY(${MYSQL_KEY_BYTES}) NOT NULL PRIMARY KEY,
         tokens DOUBLE NOT NULL,
         updated_at DOUBLE NOT NULL,
         expires_at BIGINT NOT NULL,
@@ -134,6 +179,14 @@ export function mysqlStatements(tablePrefix: string): MySQLStatements {
       ) ENGINE=InnoDB
     `
     ],
+    keyColumns: {
+      tables,
+      check: `SELECT TABLE_NAME AS t, CHARACTER_SET_NAME AS cs, DATA_TYPE AS dt, CHARACTER_MAXIMUM_LENGTH AS len FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${tables.map(t => `'${t}'`).join(', ')}) AND COLUMN_NAME = 'key' AND DATA_TYPE <> 'varbinary'`,
+      // CONVERT TO acts on character columns only: on a table whose key column is already
+      // binary it changes no key, so it is harmless when another process got there first.
+      transcode: tables.map(t => `ALTER TABLE ${t} CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`),
+      alter: tables.map(t => `ALTER TABLE ${t} MODIFY \`key\` VARBINARY(${MYSQL_KEY_BYTES}) NOT NULL`)
+    },
     hit: `
         INSERT INTO ${p}_hits (\`key\`, count, reset_at)
         VALUES (?, LAST_INSERT_ID(1), ?)
@@ -223,4 +276,133 @@ export function mysqlStatements(tablePrefix: string): MySQLStatements {
 /** The values of a bucket statement, in the order its positional placeholders take them. */
 export function bucketValues(order: readonly BucketParam[], values: Record<BucketParam, unknown>): unknown[] {
   return order.map(name => values[name])
+}
+
+/** The key column of `tables[i]` as the check reported it; null is "not reported". */
+interface KeyColumn {
+  i: number
+  cs: string | null
+  dt: string | null
+  len: number | null
+  /** varchar or char, at most MYSQL_KEY_LENGTH characters, in a known character set: no value can be cut. */
+  safe: boolean
+}
+
+/** The check's rows for the store's own tables, in table order. Anything that is not such a row is ignored. */
+function keyColumnsOf(s: MySQLStatements, rows: unknown): KeyColumn[] {
+  if (!Array.isArray(rows)) return []
+  const found: KeyColumn[] = []
+  s.keyColumns.tables.forEach((table, i) => {
+    const row = rows.find(r => r !== null && typeof r === 'object' && String(r.t).toLowerCase() === table.toLowerCase())
+    if (row === undefined) return
+    const cs = typeof row.cs === 'string' ? row.cs.toLowerCase() : null
+    const dt = typeof row.dt === 'string' ? row.dt.toLowerCase() : null
+    const n = row.len === null || row.len === undefined || row.len === '' ? NaN : Number(row.len)
+    const len = Number.isFinite(n) ? n : null
+    const safe = (dt === 'varchar' || dt === 'char') && len !== null && len <= MYSQL_KEY_LENGTH && cs !== null
+    found.push({ i, cs, dt, len, safe })
+  })
+  return found
+}
+
+/** The first message along the error's `cause` chain. */
+function reason(err: unknown): string {
+  for (let e: any = err, depth = 0; e !== null && e !== undefined && depth < 10; e = e.cause, depth++) {
+    if (typeof e.message === 'string' && e.message !== '') return e.message
+  }
+  return String(err)
+}
+
+/**
+ * Converts the key column of tables created before 2.1 to VARBINARY, transcoding it to utf8mb4
+ * first when it is in another character set (the column is read again between the two steps,
+ * and made binary only once it reads utf8mb4). Never rejects: when the check or a conversion
+ * fails, the tables are left as they are and one warning says which. A key column that is not
+ * a VARCHAR or CHAR of at most MYSQL_KEY_LENGTH characters is never altered, and is named in
+ * that warning. A second warning names the tables that were transcoded: other processes that
+ * were already connected must be restarted.
+ * `query` runs one statement outside any transaction and resolves with its rows.
+ */
+export async function convertMySQLKeyColumns(
+  s: MySQLStatements,
+  query: (text: string) => Promise<unknown>
+): Promise<void> {
+  const k = s.keyColumns
+  let todo: KeyColumn[] = []
+  let skipped: KeyColumn[] = []
+  let left: KeyColumn[] = []
+  let checked = false
+  let failure: unknown
+  let failed = false
+  const done = new Set<number>()
+  const transcoded: string[] = []
+  try {
+    const found = keyColumnsOf(s, await query(k.check))
+    checked = true
+    todo = found.filter(col => col.safe)
+    skipped = found.filter(col => !col.safe)
+    for (const col of todo) {
+      if (col.cs !== 'utf8mb4') {
+        await query(k.transcode[col.i])
+        const now = keyColumnsOf(s, await query(k.check)).find(c => c.i === col.i)
+        if (now !== undefined && now.safe && now.cs !== 'utf8mb4') {
+          // Making this column binary would keep the bytes of the old character set.
+          throw new Error(`the key column of ${k.tables[col.i]} is still ${now.cs} after the conversion to utf8mb4`)
+        }
+        transcoded.push(k.tables[col.i])
+        if (now === undefined || !now.safe) {
+          // Already binary (another process finished), or no longer a column that is safe to convert.
+          if (now !== undefined) skipped.push(now)
+          done.add(col.i)
+          continue
+        }
+        col.cs = now.cs
+      }
+      await query(k.alter[col.i])
+      done.add(col.i)
+    }
+  } catch (err) {
+    failed = true
+    failure = err
+    try {
+      // What is really left: another process may have finished the job.
+      const again = keyColumnsOf(s, await query(k.check))
+      left = again.filter(col => col.safe)
+      skipped = again.filter(col => !col.safe)
+    } catch {
+      left = checked
+        ? todo.filter(col => !done.has(col.i))
+        : k.tables.map((_t, i) => ({ i, cs: null, dt: null, len: null, safe: false }))
+    }
+  }
+
+  if (transcoded.length > 0) {
+    logSetupWarning(undefined,
+      `hitlimit: the MySQL key column on ${transcoded.join(', ')} was in a character set other than utf8mb4 and has been converted. ` +
+      'Restart every other process that was connected to this database before the conversion (one running hitlimit 2.0.0, or one with skipTableCreation: true): ' +
+      'until it is restarted it counts keys with non-ASCII characters on a separate row and does not see their bans. ' +
+      'Keys of ASCII characters only are not affected.')
+  }
+  if (left.length === 0 && skipped.length === 0) return
+
+  const parts: string[] = []
+  if (failed && left.length > 0) {
+    // The first step is offered unless the column is known to be utf8mb4: it changes nothing there.
+    const statements = left.flatMap(col => col.cs === 'utf8mb4' ? [k.alter[col.i]] : [k.transcode[col.i], k.alter[col.i]])
+    parts.push(
+      `could not make the MySQL key column binary on ${left.map(col => k.tables[col.i]).join(', ')} (${reason(failure)}). ` +
+      `To fix, run in this order: ${statements.join('; ')}.` +
+      (checked ? '' : ' Run them only on a table whose key column is VARCHAR(255) or shorter.'))
+  }
+  skipped.sort((a, b) => a.i - b.i)
+  if (skipped.length > 0) {
+    const type = (col: KeyColumn) => col.dt === null ? 'of an unknown type' : col.len === null ? col.dt : `${col.dt}(${col.len})`
+    parts.push(
+      `left the MySQL key column unchanged on ${skipped.map(col => `${k.tables[col.i]}: key column is ${type(col)}`).join(', ')} ` +
+      `(only a VARCHAR or CHAR column of at most ${MYSQL_KEY_LENGTH} characters with a known character set is converted automatically); ` +
+      'convert it by hand to a VARBINARY wide enough for its keys.')
+  }
+  if (parts.length === 0) return
+  parts.push('The store works, but on these tables keys that differ only by case or accent may still share one count.')
+  logSetupWarning(undefined, `hitlimit: ${parts.join(' ')}`)
 }
