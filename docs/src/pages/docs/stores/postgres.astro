@@ -16,7 +16,8 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <h2 id="installation">Installation</h2>
 
-  <p>Node requires <code>pg</code> as a peer dependency. Bun uses native SQL — no extra install needed.</p>
+  <p data-runtime-content="node">Requires <code>pg</code> as a peer dependency.</p>
+  <p data-runtime-content="bun">Uses Bun's native SQL — no extra install needed.</p>
 
   <RuntimeCodeTabs
     node='npm install pg\n<span class="cm"># or: pnpm add pg</span>\n<span class="cm"># or: yarn add pg</span>'
@@ -37,9 +38,10 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td><strong>Bun only.</strong> Connection string. Store creates and owns a Bun SQL client. On Bun, exactly one of <code>url</code>, <code>client</code> or <code>pool</code> is required (the store throws otherwise).</td></tr>
-      <tr><td><code>client</code></td><td>SQL</td><td>-</td><td><strong>Bun only.</strong> Caller-owned Bun <code>SQL</code> instance. Store does not close it.</td></tr>
-      <tr><td><code>pool</code></td><td>Pool</td><td>-</td><td>A <code>pg.Pool</code> instance. Required for Node. <strong>Deprecated</strong> in Bun — use <code>url</code> or <code>client</code>.</td></tr>
+      <tr data-runtime-content="bun"><td><code>url</code></td><td>string</td><td>-</td><td>Connection string. Store creates and owns a Bun SQL client. Exactly one of <code>url</code>, <code>client</code> or <code>pool</code> is required (the store throws otherwise).</td></tr>
+      <tr data-runtime-content="bun"><td><code>client</code></td><td>SQL</td><td>-</td><td>Caller-owned Bun <code>SQL</code> instance. Store does not close it.</td></tr>
+      <tr data-runtime-content="node"><td><code>pool</code></td><td>Pool</td><td>-</td><td>A <code>pg.Pool</code> instance. Required.</td></tr>
+      <tr data-runtime-content="bun"><td><code>pool</code></td><td>Pool</td><td>-</td><td>A <code>pg.Pool</code> instance. <strong>Deprecated</strong> — use <code>url</code> or <code>client</code>.</td></tr>
       <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit table names. Must be a valid SQL identifier (letters, digits, <code>_</code>; not starting with a digit). Anything else throws a <code>ConfigError</code> when the store is created.</td></tr>
       <tr><td><code>cleanupInterval</code></td><td>number</td><td>60000</td><td>Interval (ms) to clean expired entries</td></tr>
       <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again</td></tr>
@@ -52,26 +54,26 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     <p>Create a pool with a connection string:</p>
 
     <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} Pool {"}"} <span class="kw">from</span> <span class="str">'pg'</span>
+      <pre><code><span class="kw">import</span> &#123; Pool &#125; <span class="kw">from</span> <span class="str">'pg'</span>
 
-<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({"{"}<span class="cm">
+<span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>(&#123;<span class="cm">
   </span>connectionString: <span class="str">'postgres://user:password@hostname:5432/mydb'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
     </div>
 
     <p>Or use individual connection parameters:</p>
 
     <div class="code-block">
-      <pre><code><span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>({"{"}<span class="cm">
+      <pre><code><span class="kw">const</span> pool = <span class="kw">new</span> <span class="fn">Pool</span>(&#123;<span class="cm">
   </span>host: <span class="str">'localhost'</span>,
   port: <span class="num">5432</span>,
   database: <span class="str">'mydb'</span>,
   user: <span class="str">'postgres'</span>,
   password: <span class="str">'secret'</span>,
   max: <span class="num">20</span>  <span class="cm">// max pool size</span>
-{"}"})
+&#125;)
 
-<span class="fn">postgresStore</span>({"{"} pool {"}"})</code></pre>
+<span class="fn">postgresStore</span>(&#123; pool &#125;)</code></pre>
     </div>
   </div>
 
@@ -79,39 +81,51 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     <p>Pass a connection URL — Bun creates and owns the native SQL client:</p>
 
     <div class="code-block">
-      <pre><code><span class="fn">postgresStore</span>({"{"} url: <span class="str">'postgres://user:password@hostname:5432/mydb'</span> {"}"})</code></pre>
+      <pre><code><span class="fn">postgresStore</span>(&#123; url: <span class="str">'postgres://user:password@hostname:5432/mydb'</span> &#125;)</code></pre>
     </div>
 
     <p>Or pass a caller-owned Bun <code>SQL</code> instance (store will not close it):</p>
 
     <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} SQL {"}"} <span class="kw">from</span> <span class="str">'bun'</span>
+      <pre><code><span class="kw">import</span> &#123; SQL &#125; <span class="kw">from</span> <span class="str">'bun'</span>
 
 <span class="kw">const</span> sql = <span class="kw">new</span> <span class="fn">SQL</span>(<span class="str">'postgres://user:password@hostname:5432/mydb'</span>)
 
-<span class="fn">postgresStore</span>({"{"} client: sql {"}"})</code></pre>
+<span class="fn">postgresStore</span>(&#123; client: sql &#125;)</code></pre>
     </div>
   </div>
 
   <h3 id="full-config">Full Configuration</h3>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">postgresStore</span>({"{"}<span class="cm">
-  </span>pool,                           <span class="cm">// Node: pg.Pool</span>
+    <pre><code><span class="fn">postgresStore</span>(&#123;<span class="cm">
+  </span>pool,                           <span class="cm">// pg.Pool</span>
   tablePrefix: <span class="str">'api_limits'</span>,
   cleanupInterval: <span class="num">300000</span>,       <span class="cm">// Clean every 5 minutes</span>
   skipTableCreation: <span class="kw">false</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="fn">postgresStore</span>(&#123;<span class="cm">
+  </span>url: <span class="str">'postgres://localhost:5432/mydb'</span>,
+  tablePrefix: <span class="str">'api_limits'</span>,
+  cleanupInterval: <span class="num">300000</span>,       <span class="cm">// Clean every 5 minutes</span>
+  skipTableCreation: <span class="kw">false</span>
+&#125;)</code></pre>
+  </div>
   </div>
 
   <h2 id="prepared-statements">Named Prepared Statements</h2>
 
   <p>
-    On Node.js (and with the deprecated Bun <code>pool</code> option) the Postgres store uses
+    <span data-runtime-inline="node">The Postgres store uses</span><span data-runtime-inline="bun">With the deprecated <code>pool</code> option the Postgres store uses</span>
     <strong>named prepared statements</strong> for all hot-path queries.
     PostgreSQL caches the query plan for named statements, avoiding repeated parsing and planning
-    overhead on every rate limit check. Bun's native <code>url</code>/<code>client</code> modes use
-    parameterised queries via <code>SQL.unsafe()</code> instead of named statements.
+    overhead on every rate limit check.<span data-runtime-inline="bun"> The native <code>url</code>/<code>client</code> modes use
+    parameterised queries via <code>SQL.unsafe()</code> instead of named statements.</span>
   </p>
 
   <p>This provides two key benefits:</p>
@@ -134,7 +148,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     <li><strong>Persistence:</strong> Full PostgreSQL durability (WAL, replication)</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> Upsert queries ensure race-condition-free increments</li>
-    <li><strong>Dependencies:</strong> Node requires <code>pg</code> (node-postgres). Bun uses native SQL — no extra dependencies.</li>
+    <li><strong>Dependencies:</strong> <span data-runtime-inline="node">Requires <code>pg</code> (node-postgres).</span><span data-runtime-inline="bun">Uses Bun's native SQL — no extra dependencies.</span></li>
   </ul>
   <BenchmarkNote variant="compact" />
 

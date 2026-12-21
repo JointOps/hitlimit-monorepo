@@ -19,7 +19,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit' },
     ]}
   />
 
@@ -30,15 +29,15 @@ import Tabs from '../../../components/Tabs.astro';
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.ts</span></div>
     <pre><code><span class="kw">import</span> express <span class="kw">from</span> <span class="str">'express'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="kw">const</span> app = <span class="fn">express</span>()
 
 <span class="cm">// Apply to all routes</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"}))
+&#125;))
 
 app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
@@ -49,16 +48,16 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">routes.ts</span></div>
-    <pre><code><span class="kw">const</span> apiLimiter = <span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="kw">const</span> apiLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">5</span>,
   window: <span class="str">'15m'</span>,
-  response: {"{"} hitlimit: <span class="kw">true</span>, message: <span class="str">'Too many login attempts'</span> {"}"}
-{"}"})
+  response: &#123; hitlimit: <span class="kw">true</span>, message: <span class="str">'Too many login attempts'</span> &#125;
+&#125;)
 
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, apiLimiter)
 app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimiter)</code></pre>
@@ -69,7 +68,7 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
   <p>The default key is <code>req.ip</code> (then the socket address), so Express's own <code>app.set('trust proxy', n)</code> applies as usual. To let hitlimit read the client address itself, set <code>trustProxy</code> instead: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;))</code></pre>
   </div>
 
   <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
@@ -79,14 +78,14 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
   <p>Rate limit by user ID, API key, or custom identifiers:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="cm">// Rate limit by user ID if authenticated, otherwise by IP</span>
     <span class="kw">return</span> req.user?.id || req.ip
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="skip-requests">Skipping Requests</h2>
@@ -94,14 +93,14 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
   <p>Bypass rate limiting for certain requests:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  skip: (req) => {"{"}
+  skip: (req) => &#123;
     <span class="cm">// Skip rate limiting for admins</span>
     <span class="kw">return</span> req.user?.role === <span class="str">'admin'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="custom-response">Custom Error Response</h2>
@@ -109,14 +108,14 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
   <p>Customize the response when rate limit is exceeded:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) => ({"{"}
+  response: (info) => (&#123;
     error: <span class="str">'Rate limit exceeded'</span>,
     retryAfter: info.resetIn
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="with-stores">Using with Stores</h2>
@@ -124,16 +123,16 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
   <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"}
+  store: <span class="fn">redisStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>
-  {"}"})
-{"}"}))</code></pre>
+  &#125;)
+&#125;))</code></pre>
   </div>
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>

@@ -19,7 +19,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit h3' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit h3' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit h3' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit h3' },
     ]}
   />
 
@@ -29,19 +28,19 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} H3, serve {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+    <pre><code><span class="kw">import</span> &#123; H3, serve &#125; <span class="kw">from</span> <span class="str">'h3'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">H3</span>()
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"}))
+&#125;))
 
 app.<span class="fn">get</span>(<span class="str">'/'</span>, () =&gt; <span class="str">'Hello'</span>)
 
-<span class="fn">serve</span>(app, {"{"} port: <span class="num">3000</span> {"}"})</code></pre>
+<span class="fn">serve</span>(app, &#123; port: <span class="num">3000</span> &#125;)</code></pre>
   </div>
 
   <p>When a request is allowed, the handler sets the <code>RateLimit-*</code> and <code>X-RateLimit-*</code> headers on <code>event.res.headers</code> and returns <code>undefined</code>, so h3 continues with the next middleware or the route handler. h3 merges those headers into whatever the route returns, including a raw <code>Response</code>. When a request is blocked, it sets status 429 and <code>Retry-After</code> and returns the JSON body, which ends the request.</p>
@@ -51,15 +50,15 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, () =&gt; <span cla
   <p>Pass the handler in a route's <code>middleware</code> array to limit only that route:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} H3, defineHandler {"}"} <span class="kw">from</span> <span class="str">'h3'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+    <pre><code><span class="kw">import</span> &#123; H3, defineHandler &#125; <span class="kw">from</span> <span class="str">'h3'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">H3</span>()
 
-app.<span class="fn">post</span>(<span class="str">'/login'</span>, <span class="fn">defineHandler</span>({"{"}
-  middleware: [<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})],
-  handler: () =&gt; ({"{"} ok: <span class="kw">true</span> {"}"})
-{"}"}))
+app.<span class="fn">post</span>(<span class="str">'/login'</span>, <span class="fn">defineHandler</span>(&#123;
+  middleware: [<span class="fn">hitlimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'15m'</span> &#125;)],
+  handler: () =&gt; (&#123; ok: <span class="kw">true</span> &#125;)
+&#125;))
 
 app.<span class="fn">get</span>(<span class="str">'/public'</span>, () =&gt; <span class="str">'not limited'</span>)</code></pre>
   </div>
@@ -96,10 +95,10 @@ router.post('/login', defineEventHandler(async (event) => {
 
   <div class="code-block">
     <pre><code><span class="cm">// One proxy that appends to X-Forwarded-For: the right-most entry</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;))
 
 <span class="cm">// Or a platform header: 'cloudflare', 'vercel', 'fly', 'aws'</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}))</code></pre>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> &#125;))</code></pre>
   </div>
 
   <p>A missing or malformed header falls back to <code>getRequestIP(event)</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
@@ -107,11 +106,11 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   key: (event) =&gt; event.req.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) || <span class="str">'anonymous'</span>
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <p>The <code>key</code>, <code>skip</code>, <code>tier</code> and <code>group</code> functions receive the event of the major you run: on h3 v1 read headers with <code>getRequestHeader(event, 'x-api-key')</code> (or <code>event.node.req.headers</code>).</p>
@@ -119,11 +118,11 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <h2 id="skip-requests">Skipping Requests</h2>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   skip: (event) =&gt; event.url.pathname === <span class="str">'/health'</span>
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <p>Errors thrown by <code>skip</code> propagate to h3; they are not passed to <code>onStoreError</code>.</p>
@@ -131,42 +130,42 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <h2 id="tiered-limits">Tiered Limits, Bans and Groups</h2>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
-    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}
-  {"}"},
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span> &#125;,
+    pro: &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;
+  &#125;,
   tier: (event) =&gt; event.req.headers.<span class="fn">get</span>(<span class="str">'x-plan'</span>) || <span class="str">'free'</span>,
-  ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"}
-{"}"}))</code></pre>
+  ban: &#123; threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="error-handling">Error Handling</h2>
 
-  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to let the request through, or <code>'deny'</code> to answer 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Errors thrown by later middleware or the route handler are not sent to <code>onStoreError</code>.</p>
+  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to let the request through, or <code>'deny'</code> to answer 429 with <code>&#123; hitlimit: true, message: 'Rate limit error' &#125;</code>. Errors thrown by later middleware or the route handler are not sent to <code>onStoreError</code>.</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  onStoreError: (error, event) =&gt; {"{"}
+  onStoreError: (error, event) =&gt; &#123;
     console.<span class="fn">error</span>(<span class="str">'rate limiter error'</span>, error)
     <span class="kw">return</span> <span class="str">'allow'</span>
-  {"}"}
-{"}"}))</code></pre>
+  &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="with-stores">Using with Stores</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/h3'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})
-{"}"}))</code></pre>
+  store: <span class="fn">redisStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)
+&#125;))</code></pre>
   </div>
 
   <p>With no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>, <code>queue</code>, cost function, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the handler returns synchronously. Anything that returns a promise, such as a network store, is awaited.</p>

@@ -19,7 +19,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit koa' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit koa' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit koa' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit koa' },
     ]}
   />
 
@@ -30,18 +29,18 @@ import Tabs from '../../../components/Tabs.astro';
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.ts</span></div>
     <pre><code><span class="kw">import</span> Koa <span class="kw">from</span> <span class="str">'koa'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Koa</span>()
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"}))
+&#125;))
 
-app.<span class="fn">use</span>((ctx) =&gt; {"{"}
+app.<span class="fn">use</span>((ctx) =&gt; &#123;
   ctx.body = <span class="str">'Hello'</span>
-{"}"})
+&#125;)
 
 app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
@@ -56,13 +55,13 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
     <pre><code><span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Koa</span>()
 app.proxy = <span class="kw">true</span> <span class="cm">// only behind a trusted reverse proxy</span>
 app.maxIpsCount = <span class="num">1</span> <span class="cm">// one proxy that appends to X-Forwarded-For</span>
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))</code></pre>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;))</code></pre>
   </div>
 
   <p>Or leave <code>app.proxy</code> alone and set hitlimit's own <code>trustProxy</code>: the number of proxies in front of you, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. hitlimit then reads the client address from that header itself (counting <code>X-Forwarded-For</code> from the right) and falls back to the socket address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;))</code></pre>
   </div>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
@@ -70,22 +69,22 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p>The <code>key</code> function receives the Koa context and may return a string or a promise of one:</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   <span class="cm">// Rate limit by API key, falling back to the client IP</span>
   key: (ctx) =&gt; ctx.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) || ctx.ip
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <h2 id="skip-requests">Skipping Requests</h2>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   skip: (ctx) =&gt; ctx.path === <span class="str">'/health'</span>
-{"}"}))</code></pre>
+&#125;))</code></pre>
   </div>
 
   <p>Errors thrown by <code>skip</code> propagate to Koa like any other middleware error; they are not passed to <code>onStoreError</code>.</p>
@@ -95,42 +94,42 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p><code>tiers</code>, <code>ban</code> and <code>group</code> work as on the other adapters:</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
-    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}
-  {"}"},
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span> &#125;,
+    pro: &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;
+  &#125;,
   tier: (ctx) =&gt; ctx.<span class="fn">get</span>(<span class="str">'x-plan'</span>) || <span class="str">'free'</span>,
-  ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"}
-{"}"}))</code></pre>
+  ban: &#123; threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="custom-response">Custom Error Response</h2>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) =&gt; ({"{"}
+  response: (info) =&gt; (&#123;
     error: <span class="str">'RATE_LIMIT_EXCEEDED'</span>,
     retryAfter: info.resetIn
-  {"}"})
-{"}"}))</code></pre>
+  &#125;)
+&#125;))</code></pre>
   </div>
 
   <h2 id="error-handling">Error Handling</h2>
 
-  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to continue down the chain, or <code>'deny'</code> to answer 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Errors thrown by downstream middleware are not sent to <code>onStoreError</code>.</p>
+  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to continue down the chain, or <code>'deny'</code> to answer 429 with <code>&#123; hitlimit: true, message: 'Rate limit error' &#125;</code>. Errors thrown by downstream middleware are not sent to <code>onStoreError</code>.</p>
 
   <div class="code-block">
-    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">5</span>,
   window: <span class="str">'15m'</span>,
-  onStoreError: (error, ctx) =&gt; {"{"}
+  onStoreError: (error, ctx) =&gt; &#123;
     console.<span class="fn">error</span>(<span class="str">'rate limiter error'</span>, error)
     <span class="kw">return</span> ctx.path.<span class="fn">startsWith</span>(<span class="str">'/auth'</span>) ? <span class="str">'deny'</span> : <span class="str">'allow'</span>
-  {"}"}
-{"}"}))</code></pre>
+  &#125;
+&#125;))</code></pre>
   </div>
 
   <h2 id="with-stores">Using with Stores</h2>
@@ -138,14 +137,14 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <s
   <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})
-{"}"}))</code></pre>
+  store: <span class="fn">redisStore</span>(&#123; url: <span class="str">'redis://localhost:6379'</span> &#125;)
+&#125;))</code></pre>
   </div>
 
   <p>With no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>, <code>queue</code>, cost function, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the middleware calls <code>next()</code> without awaiting anything first. Anything that returns a promise, such as a network store, is awaited.</p>

@@ -14,7 +14,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     The Upstash store keeps counts in <strong>Upstash Redis</strong> and talks to it over Upstash's REST API with
     <code>fetch</code>. It has no dependencies and imports no Node.js modules, so it runs where TCP Redis clients
     such as <code>ioredis</code> cannot: Cloudflare Workers, Deno, Vercel Edge Functions and Next.js middleware,
-    as well as Node.js 18+ and Bun. (Its tests cover Node.js, Bun and the Workers runtime; see <a href="#testing-status">Testing Status</a> for what has not been tested.)
+    <span data-runtime-inline="node">as well as Node.js 18+. (Its tests cover Node.js and the Workers runtime;</span><span data-runtime-inline="bun">as well as Bun. (Its tests cover Bun;</span> see <a href="#testing-status">Testing Status</a> for what has not been tested.)
   </p>
 
   <p>
@@ -34,8 +34,9 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     bun='import { createHitLimit } from &#39;@joint-ops/hitlimit-bun&#39;\nimport { upstashStore } from &#39;@joint-ops/hitlimit-bun/stores/upstash&#39;\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: &#39;1m&#39;,\n  store: upstashStore({\n    url: process.env.UPSTASH_REDIS_REST_URL,\n    token: process.env.UPSTASH_REDIS_REST_TOKEN\n  })\n})'
   />
 
-  <p>With no <code>url</code> or <code>token</code>, the store reads <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code> from <code>process.env</code> where the runtime has it, so <code>upstashStore()</code> is enough on Node.js, Bun and Vercel.</p>
+  <p>With no <code>url</code> or <code>token</code>, the store reads <code>UPSTASH_REDIS_REST_URL</code> and <code>UPSTASH_REDIS_REST_TOKEN</code> from <code>process.env</code> where the runtime has it, so <code>upstashStore()</code> <span data-runtime-inline="node">is enough on Node.js and Vercel.</span><span data-runtime-inline="bun">is enough on Bun.</span></p>
 
+  <div data-runtime-content="node">
   <h2 id="edge-runtimes">Edge Runtimes</h2>
 
   <p>Use the <a href="/docs/adapters/web">Web adapter</a>. On every edge runtime, pass a <code>key</code> built from the client address your platform gives you.</p>
@@ -102,6 +103,7 @@ Deno.serve(withHitLimit(
   (req) => new Response('Hello')
 ))`}</code></pre>
   </div>
+  </div>
 
   <h2 id="options">Options</h2>
 
@@ -112,7 +114,7 @@ Deno.serve(withHitLimit(
     <tbody>
       <tr><td><code>url</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_URL</code></td><td>The database's REST URL (<code>https://...upstash.io</code>), not its <code>redis://</code> connection string</td></tr>
       <tr><td><code>token</code></td><td>string</td><td><code>UPSTASH_REDIS_REST_TOKEN</code></td><td>The database's REST token. The read-only token cannot count requests</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>&#123;</code> or <code>&#125;</code></td></tr>
       <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long one REST call may take before it fails. A failed call goes to <code>onStoreError</code> (default: allow), so while Upstash is unreachable, requests wait at most about this long. <code>0</code> disables</td></tr>
     </tbody>
   </table>
@@ -147,20 +149,22 @@ upstashStore({ url: 'http://localhost:8079', token: 'local-token' })`}</code></p
   <h2 id="characteristics">Characteristics</h2>
 
   <ul>
-    <li><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+, Bun</li>
+    <li data-runtime-content="node"><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+</li>
+    <li data-runtime-content="bun"><strong>Transport:</strong> <code>fetch</code> only, no Redis client to install</li>
     <li><strong>Scalability:</strong> Shared across every instance and region that uses the same database</li>
     <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check</li>
-    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:sliding</code>) and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code>), like the other built-in stores</li>
-    <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>, a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:sliding</code>) and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:bucket</code>), like the other built-in stores</li>
+    <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
     <li><strong>Latency:</strong> Every check is an HTTPS request to your Upstash region; put the database near where your code runs</li>
   </ul>
 
   <h2 id="testing-status">Testing Status</h2>
 
   <p>
-    The store's tests run on Node.js, on Bun, and inside workerd (the Cloudflare Workers runtime, through Miniflare),
+    <span data-runtime-inline="node">The store's tests run on Node.js and inside workerd (the Cloudflare Workers runtime, through Miniflare),
     against serverless-redis-http in front of Redis 7. They have not been run against Upstash's hosted service,
-    on Deno or on Vercel Edge.
+    on Deno or on Vercel Edge.</span>
+    <span data-runtime-inline="bun">The store's tests run on Bun against serverless-redis-http in front of Redis. They have not been run against Upstash's hosted service.</span>
   </p>
 </DocsLayout>
 

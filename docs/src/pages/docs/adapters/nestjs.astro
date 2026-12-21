@@ -19,7 +19,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit' },
     ]}
   />
 
@@ -29,22 +28,22 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.module.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Module {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
-<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; Module &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; APP_GUARD &#125; <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> &#123; HitLimitModule, HitLimitGuard &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
-@<span class="fn">Module</span>({"{"}
+@<span class="fn">Module</span>(&#123;
   imports: [
-    HitLimitModule.<span class="fn">register</span>({"{"}
+    HitLimitModule.<span class="fn">register</span>(&#123;
       limit: <span class="num">100</span>,
       window: <span class="str">'1m'</span>
-    {"}"})
+    &#125;)
   ],
   providers: [
-    {"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}
+    &#123; provide: APP_GUARD, useClass: HitLimitGuard &#125;
   ]
-{"}"})
-<span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
+&#125;)
+<span class="kw">export class</span> AppModule &#123;&#125;</code></pre>
   </div>
 
   <p><strong>Note:</strong> importing <code>HitLimitModule</code> on its own limits nothing. It only provides the options and the guard, and requests are limited only where <code>HitLimitGuard</code> runs. The <code>@HitLimit</code> decorator also only takes effect when the guard runs.</p>
@@ -55,14 +54,14 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.module.ts</span></div>
-    <pre><code>HitLimitModule.<span class="fn">registerAsync</span>({"{"}
+    <pre><code>HitLimitModule.<span class="fn">registerAsync</span>(&#123;
   imports: [ConfigModule],
   inject: [ConfigService],
-  useFactory: (config: ConfigService) => ({"{"}
+  useFactory: (config: ConfigService) => (&#123;
     limit: config.<span class="fn">get</span>(<span class="str">'RATE_LIMIT'</span>),
     window: config.<span class="fn">get</span>(<span class="str">'RATE_WINDOW'</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="guard">Using the Guard</h2>
@@ -71,15 +70,15 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.module.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
-<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; APP_GUARD &#125; <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> &#123; HitLimitModule, HitLimitGuard &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
-@<span class="fn">Module</span>({"{"}
-  imports: [HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})],
+@<span class="fn">Module</span>(&#123;
+  imports: [HitLimitModule.<span class="fn">register</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)],
   <span class="cm">// Apply globally</span>
-  providers: [{"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}]
-{"}"})
-<span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
+  providers: [&#123; provide: APP_GUARD, useClass: HitLimitGuard &#125;]
+&#125;)
+<span class="kw">export class</span> AppModule &#123;&#125;</code></pre>
   </div>
 
   <h2 id="decorator">Using the Decorator</h2>
@@ -88,24 +87,24 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">users.controller.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Controller, Get, Post {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} HitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; Controller, Get, Post &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; HitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 @<span class="fn">Controller</span>(<span class="str">'users'</span>)
-<span class="kw">export class</span> UsersController {"{"}
+<span class="kw">export class</span> UsersController &#123;
 
   @<span class="fn">Get</span>()
-  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
-  <span class="fn">findAll</span>() {"{"}
+  @<span class="fn">HitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
+  <span class="fn">findAll</span>() &#123;
     <span class="kw">return</span> <span class="kw">this</span>.usersService.<span class="fn">findAll</span>()
-  {"}"}
+  &#125;
 
   @<span class="fn">Post</span>(<span class="str">'login'</span>)
-  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
-  <span class="fn">login</span>() {"{"}
+  @<span class="fn">HitLimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'15m'</span> &#125;)
+  <span class="fn">login</span>() &#123;
     <span class="kw">return</span> <span class="kw">this</span>.authService.<span class="fn">login</span>()
-  {"}"}
-{"}"}</code></pre>
+  &#125;
+&#125;</code></pre>
   </div>
 
   <p><strong>Each decorated route counts on its own.</strong> A handler with <code>@HitLimit</code> gets its own counter per client: its keys are prefixed with <code>ControllerName.handlerName:</code> (here <code>UsersController.login:</code>), in whatever store it uses. In the example above, a hundred <code>GET /users</code> calls do not use up any of the five logins. The prefix applies to bans and groups too, so a ban earned on one decorated route does not block the others, and two routes with the same <code>group</code> keep separate counts. A handler inherited by two controllers gets one counter per controller. Routes without <code>@HitLimit</code> share the module-level counter.</p>
@@ -113,7 +112,7 @@ import Tabs from '../../../components/Tabs.astro';
   <p>To count a decorated route on the module-level counter instead, as 1.x did, pass <code>shared: true</code>. The route still applies its own <code>limit</code> and other options to that shared count:</p>
 
   <div class="code-block">
-    <pre><code>@<span class="fn">HitLimit</span>({"{"} limit: <span class="num">20</span>, shared: <span class="kw">true</span> {"}"})</code></pre>
+    <pre><code>@<span class="fn">HitLimit</span>(&#123; limit: <span class="num">20</span>, shared: <span class="kw">true</span> &#125;)</code></pre>
   </div>
 
   <h2 id="behind-a-proxy">Behind a Proxy</h2>
@@ -121,7 +120,7 @@ import Tabs from '../../../components/Tabs.astro';
   <p>The default key is <code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> applies as usual. To let hitlimit read the client address itself, set <code>trustProxy</code> in the module options (or in a route's <code>@HitLimit()</code>): the number of proxies in front of your app, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
 
   <div class="code-block">
-    <pre><code>HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
+    <pre><code>HitLimitModule.<span class="fn">register</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;)</code></pre>
   </div>
 
   <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
@@ -131,11 +130,11 @@ import Tabs from '../../../components/Tabs.astro';
   <p>Extract the rate limit key from the request:</p>
 
   <div class="code-block">
-    <pre><code>HitLimitModule.<span class="fn">register</span>({"{"}
+    <pre><code>HitLimitModule.<span class="fn">register</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   key: (req) => req.user?.id || req.ip
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <p>A module-level <code>key</code> applies to every route, with any store. A route's <code>@HitLimit</code> options are merged over the module options, so a route without its own <code>key</code> uses the module <code>key</code>, and a route-level <code>key</code> replaces it for that route. On a decorated route the key, whichever it is, still gets the route's <code>ControllerName.handlerName:</code> prefix unless the route sets <code>shared: true</code>.</p>
@@ -145,15 +144,15 @@ import Tabs from '../../../components/Tabs.astro';
   <p>Configure a Redis store for distributed deployments:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-HitLimitModule.<span class="fn">register</span>({"{"}
+HitLimitModule.<span class="fn">register</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"}
+  store: <span class="fn">redisStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="get-reset">Reading and Resetting a Client</h2>

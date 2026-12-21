@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../../../layouts/DocsLayout.astro';
-import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
@@ -10,7 +9,6 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 >
   <h1>SaaS API Rate Limiting (Bun)</h1>
 
-  <RuntimeBanner currentRuntime="bun" counterpartHref="/docs/examples/saas" counterpartLabel="Node.js SaaS Example" />
 
   <p>
     A complete example for a SaaS application with tiered rate limits based on subscription plans.
@@ -38,54 +36,54 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
       </div>
       <span class="code-filename">server.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
 <span class="cm">// Tier configuration from your pricing page</span>
-<span class="kw">const</span> TIER_LIMITS = {"{"}
-  free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-  pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-  enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-{"}"} <span class="kw">as const</span>
+<span class="kw">const</span> TIER_LIMITS = &#123;
+  free: &#123; limit: <span class="num">100</span>, window: <span class="str">'1h'</span> &#125;,
+  pro: &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+  enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+&#125; <span class="kw">as const</span>
 
-<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>({"{"}
-  store: <span class="fn">redisStore</span>({"{"} url: Bun.env.REDIS_URL {"}"}),
+<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>(&#123;
+  store: <span class="fn">redisStore</span>(&#123; url: Bun.env.REDIS_URL &#125;),
 
   tiers: TIER_LIMITS,
 
   <span class="cm">// Get tier from auth header/token</span>
-  tier: (req) => {"{"}
+  tier: (req) => &#123;
     <span class="kw">return</span> <span class="fn">getUserTier</span>(req) || <span class="str">'free'</span>
-  {"}"},
+  &#125;,
 
   <span class="cm">// Rate limit by workspace, not individual user.</span>
   <span class="cm">// The key function receives only the Request (no server), so for</span>
   <span class="cm">// anonymous callers use the X-Forwarded-For entry your proxy appended</span>
   <span class="cm">// (the last one with a single proxy; earlier entries can be forged).</span>
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="kw">const</span> user = <span class="fn">getUser</span>(req)
     <span class="kw">return</span> user
-      ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span>
-      : <span class="str">`ip:</span>${"{"}req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">pop</span>()?.<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>{"}"}<span class="str">`</span>
-  {"}"},
+      ? <span class="str">`workspace:</span>$&#123;user.workspaceId&#125;<span class="str">`</span>
+      : <span class="str">`ip:</span>$&#123;req.headers.<span class="fn">get</span>(<span class="str">'x-forwarded-for'</span>)?.<span class="fn">split</span>(<span class="str">','</span>).<span class="fn">pop</span>()?.<span class="fn">trim</span>() ?? <span class="str">'unknown'</span>&#125;<span class="str">`</span>
+  &#125;,
 
   <span class="cm">// Custom response matching your API style</span>
-  response: (info) => ({"{"}
+  response: (info) => (&#123;
     error: <span class="str">'RATE_LIMITED'</span>,
-    message: <span class="str">`Rate limit exceeded. Try again in </span>${"{"}Math.<span class="fn">ceil</span>(info.resetIn / <span class="num">60</span>){"}"}<span class="str"> minutes.`</span>,
+    message: <span class="str">`Rate limit exceeded. Try again in </span>$&#123;Math.<span class="fn">ceil</span>(info.resetIn / <span class="num">60</span>)&#125;<span class="str"> minutes.`</span>,
     upgrade: <span class="str">'https://example.com/pricing'</span>
-  {"}"})
-{"}"})
+  &#125;)
+&#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
     <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
 
     <span class="cm">// Skip rate limiting for health checks</span>
-    <span class="kw">if</span> (url.pathname === <span class="str">'/health'</span>) {"{"}
+    <span class="kw">if</span> (url.pathname === <span class="str">'/health'</span>) &#123;
       <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
-    {"}"}
+    &#125;
 
     <span class="cm">// check() returns null when allowed, or a 429 Response with the JSON body</span>
     <span class="cm">// from `response` plus RateLimit-*, X-RateLimit-* and Retry-After headers</span>
@@ -93,13 +91,13 @@ Bun.<span class="fn">serve</span>({"{"}
     <span class="kw">if</span> (limited) <span class="kw">return</span> limited
 
     <span class="cm">// Route handling</span>
-    <span class="kw">if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/api/projects'</span>)) {"{"}
-      <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} projects: [] {"}"})
-    {"}"}
+    <span class="kw">if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/api/projects'</span>)) &#123;
+      <span class="kw">return</span> Response.<span class="fn">json</span>(&#123; projects: [] &#125;)
+    &#125;
 
-    <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} status: <span class="str">'ok'</span> {"}"})
-  {"}"}
-{"}"})</code></pre>
+    <span class="kw">return</span> Response.<span class="fn">json</span>(&#123; status: <span class="str">'ok'</span> &#125;)
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <p>
@@ -120,37 +118,37 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">app.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; Elysia &#125; <span class="kw">from</span> <span class="str">'elysia'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> TIER_LIMITS = {"{"}
-  free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-  pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-  enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-{"}"} <span class="kw">as const</span>
+<span class="kw">const</span> TIER_LIMITS = &#123;
+  free: &#123; limit: <span class="num">100</span>, window: <span class="str">'1h'</span> &#125;,
+  pro: &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+  enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+&#125; <span class="kw">as const</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
-  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
-    store: <span class="fn">redisStore</span>({"{"} url: Bun.env.REDIS_URL {"}"}),
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123;
+    store: <span class="fn">redisStore</span>(&#123; url: Bun.env.REDIS_URL &#125;),
     tiers: TIER_LIMITS,
-    tier: ({"{"} request {"}"}) => {"{"}
+    tier: (&#123; request &#125;) => &#123;
       <span class="kw">return</span> <span class="fn">getUserTier</span>(request) || <span class="str">'free'</span>
-    {"}"},
+    &#125;,
     <span class="cm">// Key by workspace; all anonymous callers deliberately share one 'anonymous' bucket.</span>
-    key: ({"{"} request {"}"}) => {"{"}
+    key: (&#123; request &#125;) => &#123;
       <span class="kw">const</span> user = <span class="fn">getUser</span>(request)
-      <span class="kw">return</span> user ? <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span> : <span class="str">'anonymous'</span>
-    {"}"},
-    response: {"{"}
+      <span class="kw">return</span> user ? <span class="str">`workspace:</span>$&#123;user.workspaceId&#125;<span class="str">`</span> : <span class="str">'anonymous'</span>
+    &#125;,
+    response: &#123;
       error: <span class="str">'RATE_LIMITED'</span>,
       message: <span class="str">'Rate limit exceeded'</span>,
       upgrade: <span class="str">'https://example.com/pricing'</span>
-    {"}"}
-  {"}"}))
-  .<span class="fn">get</span>(<span class="str">'/api/projects'</span>, () => ({"{"} projects: [] {"}"}))
-  .<span class="fn">post</span>(<span class="str">'/api/projects'</span>, ({"{"} body {"}"}) => ({"{"} created: <span class="kw">true</span> {"}"}))
-  .<span class="fn">get</span>(<span class="str">'/api/projects/:id'</span>, ({"{"} params {"}"}) => ({"{"} id: params.id {"}"}))
+    &#125;
+  &#125;))
+  .<span class="fn">get</span>(<span class="str">'/api/projects'</span>, () => (&#123; projects: [] &#125;))
+  .<span class="fn">post</span>(<span class="str">'/api/projects'</span>, (&#123; body &#125;) => (&#123; created: <span class="kw">true</span> &#125;))
+  .<span class="fn">get</span>(<span class="str">'/api/projects/:id'</span>, (&#123; params &#125;) => (&#123; id: params.id &#125;))
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
 

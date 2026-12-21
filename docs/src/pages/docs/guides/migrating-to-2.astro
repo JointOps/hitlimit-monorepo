@@ -17,8 +17,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <ul>
     <li><strong>Redis, Valkey, DragonflyDB and KiviDB:</strong> counters and bans start from zero after the upgrade, because the key names changed.</li>
-    <li><strong>Hono and Elysia:</strong> the default key is now the client's connection address. Behind a proxy, add <code>trustProxy</code>.</li>
-    <li><strong>NestJS:</strong> each route with its own <code>@HitLimit()</code> options now has its own counter.</li>
+    <li><strong><span data-runtime-inline="node">Hono:</span><span data-runtime-inline="bun">Hono and Elysia:</span></strong> the default key is now the client's connection address. Behind a proxy, add <code>trustProxy</code>.</li>
+    <li data-runtime-content="node"><strong>NestJS:</strong> each route with its own <code>@HitLimit()</code> options now has its own counter.</li>
     <li><strong>IPv6 clients:</strong> the default key now counts them by their /56 network, not their single address.</li>
     <li><strong>Headers:</strong> <code>RateLimit-Reset</code> is now always a Unix timestamp.</li>
     <li><strong>Start-up checks:</strong> invalid option values throw a <code>ConfigError</code> when the limiter is created instead of misbehaving later.</li>
@@ -41,27 +41,27 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td><a href="#redis-keys">Redis-family key layout</a></td><td>You use <code>redisStore</code>, <code>valkeyStore</code>, <code>dragonflyStore</code> or <code>kividbStore</code></td><td>Expect counts and bans to start over; roll out to every instance quickly; update tools that read hitlimit's keys</td></tr>
       <tr><td><a href="#redis-timeout">Redis command timeout, default 2 s</a></td><td>The same stores, created from <code>url</code> or <code>cluster</code>, and your Redis can take longer than 2 s to answer</td><td>Set <code>timeout</code>, or <code>0</code> for the 1.x behaviour</td></tr>
       <tr><td><a href="#memory-max-keys">Memory store holds at most 100,000 keys</a></td><td>One process tracks more than 100,000 clients within one window</td><td>Set <code>maxKeys</code></td></tr>
-      <tr><td><a href="#hono">Hono default key</a></td><td>You use the Hono adapter without <code>key</code>, behind a proxy, CDN or on Cloudflare Workers</td><td>Add <code>trustProxy</code> or <code>key</code></td></tr>
-      <tr><td><a href="#elysia">Elysia default key</a></td><td>You use the Elysia plugin without <code>key</code></td><td>Behind a proxy, add <code>trustProxy</code>; review your limits</td></tr>
+      <tr><td><a href="#hono">Hono default key</a></td><td>You use the Hono adapter without <code>key</code>, <span data-runtime-inline="node">behind a proxy, CDN or on Cloudflare Workers</span><span data-runtime-inline="bun">behind a proxy or CDN</span></td><td>Add <code>trustProxy</code> or <code>key</code></td></tr>
+      <tr data-runtime-content="bun"><td><a href="#elysia">Elysia default key</a></td><td>You use the Elysia plugin without <code>key</code></td><td>Behind a proxy, add <code>trustProxy</code>; review your limits</td></tr>
       <tr><td><a href="#ipv6-subnet">IPv6 clients are counted by /56 network</a></td><td>You use the default key (no <code>key</code> option) and have IPv6 clients</td><td>Nothing, or set <code>ipv6Subnet: false</code> for the 1.x behaviour; update code that passes an IPv6 address to <code>get()</code> / <code>reset()</code></td></tr>
-      <tr><td><a href="#ratelimit-reset"><code>RateLimit-Reset</code> is a Unix timestamp</a></td><td>A client reads <code>RateLimit-Reset</code> as seconds from now</td><td>Read <code>Retry-After</code>, or set <code>headers: {'{'} standard: 'draft-6' {'}'}</code></td></tr>
+      <tr><td><a href="#ratelimit-reset"><code>RateLimit-Reset</code> is a Unix timestamp</a></td><td>A client reads <code>RateLimit-Reset</code> as seconds from now</td><td>Read <code>Retry-After</code>, or set <code>headers: &#123; standard: 'draft-6' &#125;</code></td></tr>
       <tr><td><a href="#ban-headers">Ban headers report the time left</a></td><td>You use <code>ban</code></td><td>Nothing</td></tr>
       <tr><td><a href="#config-errors">Start-up <code>ConfigError</code>s</a></td><td>An option value is invalid (window, limit, tiers, ban, headers, store options)</td><td>Fix the value the error names</td></tr>
       <tr><td><a href="#store-errors">Store and formatter errors go to <code>onStoreError</code></a></td><td>Your memory or SQLite store, or <code>response</code> formatter, can throw and you relied on the framework's error handler</td><td>Handle it in <code>onStoreError</code></td></tr>
-      <tr><td><a href="#skip-errors">Errors from <code>skip</code></a></td><td>Your <code>skip</code> can throw or reject (Express 4)</td><td>Nothing; the error now reaches your error handler</td></tr>
-      <tr><td><a href="#check-sync"><code>createHitLimit().check()</code> may return a plain value</a></td><td>You call <code>check()</code> (Node.js HTTP or Bun) and use <code>.then()</code> on the result</td><td>Use <code>await</code></td></tr>
+      <tr data-runtime-content="node"><td><a href="#skip-errors">Errors from <code>skip</code></a></td><td>Your <code>skip</code> can throw or reject (Express 4)</td><td>Nothing; the error now reaches your error handler</td></tr>
+      <tr><td><a href="#check-sync"><code>createHitLimit().check()</code> may return a plain value</a></td><td>You call <code>check()</code><span data-runtime-inline="node"> (Node.js HTTP adapter)</span> and use <code>.then()</code> on the result</td><td>Use <code>await</code></td></tr>
       <tr><td><a href="#reset-group"><code>createHitLimit().reset()</code> adds the group prefix</a></td><td>You set a static <code>group</code> and pass a string to <code>reset()</code></td><td>Pass the key without <code>group:&lt;id&gt;:</code></td></tr>
-      <tr><td><a href="#nest-routes">NestJS per-route counters</a></td><td>Routes have their own <code>@HitLimit()</code> options</td><td>Add <code>shared: true</code> where routes should share one counter</td></tr>
-      <tr><td><a href="#nest-shared">NestJS: one counter per module registration</a></td><td><code>HitLimitGuard</code> is used in several places, or a route is guarded twice</td><td>Remove the duplicate guard</td></tr>
-      <tr><td><a href="#nest-key">NestJS module <code>key</code> always used</a></td><td>You set <code>key</code> in <code>HitLimitModule.register()</code> with the memory or SQLite store</td><td>Nothing; check the limit suits per-key counting</td></tr>
-      <tr><td><a href="#nest-fastify">NestJS on Fastify now limits</a></td><td>You use <code>@nestjs/platform-fastify</code></td><td>Check your limits before deploying: 1.x never limited (every request passed, or got a 500 on the default memory store)</td></tr>
-      <tr><td><a href="#nest-startup">NestJS route limiters built at start-up</a></td><td>A route's options are invalid, or a guard error used to be swallowed</td><td>Fix the route options; <code>app.init()</code> now fails on them</td></tr>
+      <tr data-runtime-content="node"><td><a href="#nest-routes">NestJS per-route counters</a></td><td>Routes have their own <code>@HitLimit()</code> options</td><td>Add <code>shared: true</code> where routes should share one counter</td></tr>
+      <tr data-runtime-content="node"><td><a href="#nest-shared">NestJS: one counter per module registration</a></td><td><code>HitLimitGuard</code> is used in several places, or a route is guarded twice</td><td>Remove the duplicate guard</td></tr>
+      <tr data-runtime-content="node"><td><a href="#nest-key">NestJS module <code>key</code> always used</a></td><td>You set <code>key</code> in <code>HitLimitModule.register()</code> with the memory or SQLite store</td><td>Nothing; check the limit suits per-key counting</td></tr>
+      <tr data-runtime-content="node"><td><a href="#nest-fastify">NestJS on Fastify now limits</a></td><td>You use <code>@nestjs/platform-fastify</code></td><td>Check your limits before deploying: 1.x never limited (every request passed, or got a 500 on the default memory store)</td></tr>
+      <tr data-runtime-content="node"><td><a href="#nest-startup">NestJS route limiters built at start-up</a></td><td>A route's options are invalid, or a guard error used to be swallowed</td><td>Fix the route options; <code>app.init()</code> now fails on them</td></tr>
       <tr><td><a href="#logger"><code>logger</code> is now called</a></td><td>You pass a <code>logger</code></td><td>Expect one <code>info</code> line per 429</td></tr>
       <tr><td><a href="#hono-headers">Hono adds headers to any Response</a></td><td>Hono handlers return <code>new Response()</code></td><td>Nothing</td></tr>
-      <tr><td><a href="#bun-handler-errors">Bun.serve handler errors propagate</a></td><td>Your <code>Bun.serve</code> handler can throw</td><td>Nothing; it now runs once and the error reaches Bun</td></tr>
+      <tr data-runtime-content="bun"><td><a href="#bun-handler-errors">Bun.serve handler errors propagate</a></td><td>Your <code>Bun.serve</code> handler can throw</td><td>Nothing; it now runs once and the error reaches Bun</td></tr>
       <tr><td><a href="#sql-tables">New tables in SQL stores and MongoDB</a></td><td>The database user cannot create tables or collections</td><td>Create the new tables yourself, or allow it</td></tr>
       <tr><td><a href="#custom-stores">Custom stores</a></td><td>You wrote your own store</td><td>Nothing, unless you want the new features</td></tr>
-      <tr><td><a href="#decorators">New <code>hitlimit</code> decorators</a></td><td>Your Fastify or Elysia app decorates a <code>hitlimit</code> property itself</td><td>Rename yours to reach hitlimit's</td></tr>
+      <tr><td><a href="#decorators">New <code>hitlimit</code> decorators</a></td><td>Your <span data-runtime-inline="node">Fastify</span><span data-runtime-inline="bun">Elysia</span> app decorates a <code>hitlimit</code> property itself</td><td>Rename yours to reach hitlimit's</td></tr>
     </tbody>
   </table>
 
@@ -70,7 +70,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h3 id="redis-keys">Redis-family key layout</h3>
 
   <p>
-    <strong>What changed:</strong> the Redis, Valkey, DragonflyDB and KiviDB stores (Node.js and Bun) now put the rate limit key in a
+    <strong>What changed:</strong> the Redis, Valkey, DragonflyDB and KiviDB stores now put the rate limit key in a
     hash tag, so all keys for one client land in the same Redis Cluster slot:
   </p>
 
@@ -79,14 +79,14 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Data</th><th>1.x key</th><th>2.0 key</th></tr>
     </thead>
     <tbody>
-      <tr><td>Hit counter</td><td><code>hitlimit:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:hits</code></td></tr>
-      <tr><td>Ban</td><td><code>hitlimit:ban:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:ban</code></td></tr>
-      <tr><td>Violations</td><td><code>hitlimit:violations:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:violations</code></td></tr>
+      <tr><td>Hit counter</td><td><code>hitlimit:&lt;key&gt;</code></td><td><code>hitlimit:&#123;&lt;key&gt;&#125;:hits</code></td></tr>
+      <tr><td>Ban</td><td><code>hitlimit:ban:&lt;key&gt;</code></td><td><code>hitlimit:&#123;&lt;key&gt;&#125;:ban</code></td></tr>
+      <tr><td>Violations</td><td><code>hitlimit:violations:&lt;key&gt;</code></td><td><code>hitlimit:&#123;&lt;key&gt;&#125;:violations</code></td></tr>
     </tbody>
   </table>
 
   <p>
-    (<code>hitlimit:</code> is the default <code>keyPrefix</code>. A key that is empty or contains <code>{'{'}</code> or <code>{'}'}</code> is stored
+    (<code>hitlimit:</code> is the default <code>keyPrefix</code>. A key that is empty or contains <code>&#123;</code> or <code>&#125;</code> is stored
     under a brace-free tag; see <a href="/docs/stores/redis#key-layout">Key layout</a>.)
   </p>
 
@@ -95,7 +95,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     <li>Every client's count starts from zero after the upgrade, and active bans are lifted. The old keys expire on their own at the end of their window or ban.</li>
     <li>During a rolling deploy, 1.x and 2.0 instances count separately. A client can get up to <code>limit</code> from each version until every instance runs 2.0.</li>
     <li>Scripts, dashboards or admin tools that read or delete hitlimit's keys by name need the new names. Inside your app, use <code>limiter.get()</code> and <code>limiter.reset()</code> instead.</li>
-    <li>A <code>keyPrefix</code> containing <code>{'{'}</code> or <code>{'}'}</code> now throws a <code>ConfigError</code>.</li>
+    <li>A <code>keyPrefix</code> containing <code>&#123;</code> or <code>&#125;</code> now throws a <code>ConfigError</code>.</li>
   </ul>
 
   <p>
@@ -178,16 +178,14 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h3 id="hono">Hono no longer trusts X-Forwarded-For</h3>
 
   <p>
-    <strong>What changed:</strong> in 1.x the Hono adapters (Node.js and Bun) keyed on the first <code>X-Forwarded-For</code> entry, then
+    <strong>What changed:</strong> in 1.x the Hono adapter keyed on the first <code>X-Forwarded-For</code> entry, then
     <code>X-Real-IP</code>. Any client can set those headers, so a client could pick a new key on every request. In 2.0 the default key is the
-    connection address from the server Hono runs on (<code>@hono/node-server</code>, <code>Bun.serve({'{'} fetch: app.fetch {'}'})</code>,
-    <code>Deno.serve</code>). A forwarding header is only read when you set <code>trustProxy</code>.
+    connection address from the server Hono runs on <span data-runtime-inline="node">(<code>@hono/node-server</code>, <code>Deno.serve</code>)</span><span data-runtime-inline="bun">(<code>Bun.serve(&#123; fetch: app.fetch &#125;)</code>)</span>. A forwarding header is only read when you set <code>trustProxy</code>.
   </p>
   <p>
     <strong>Who is affected:</strong> Hono apps without a <code>key</code> option that run behind a reverse proxy, load balancer or CDN. Without
     <code>trustProxy</code>, every request appears to come from the proxy and all clients share one limit. Where Hono exposes no address at all
-    (Cloudflare Workers, <code>app.request()</code> in tests), the key is <code>'unknown'</code> and hitlimit logs one warning. On Bun, reading the
-    address needs Hono 4.2 or later.
+    <span data-runtime-inline="node">(Cloudflare Workers, <code>app.request()</code> in tests)</span><span data-runtime-inline="bun">(<code>app.request()</code> in tests)</span>, the key is <code>'unknown'</code> and hitlimit logs one warning.<span data-runtime-inline="bun"> Reading the address needs Hono 4.2 or later.</span>
   </p>
 
   <RuntimeCodeTabs
@@ -200,6 +198,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     <a href="/docs/guides/proxies">Behind a Proxy</a>.
   </p>
 
+  <div data-runtime-content="bun">
   <h3 id="elysia">Elysia keys on the client IP</h3>
 
   <p>
@@ -211,21 +210,22 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     <strong>Who is affected:</strong> Elysia apps without a <code>key</code> option. Each client now gets the full <code>limit</code>, so a limit
     that was sized for the whole app is now much looser. Behind a proxy, every request comes from the proxy's address, which behaves like 1.x
     until you set <code>trustProxy</code>. Your <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and
-    <code>onStoreError</code> functions now receive <code>{'{'} request, server {'}'}</code> instead of <code>{'{'} request {'}'}</code>.
+    <code>onStoreError</code> functions now receive <code>&#123; request, server &#125;</code> instead of <code>&#123; request &#125;</code>.
   </p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
-<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
+    <pre><code><span class="kw">import</span> &#123; Elysia &#125; <span class="kw">from</span> <span class="str">'elysia'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
 
 <span class="kw">new</span> <span class="fn">Elysia</span>()
   <span class="cm">// Per client; behind one proxy, read its X-Forwarded-For entry</span>
-  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () =&gt; <span class="str">'Hello'</span>)
   .<span class="fn">listen</span>(<span class="num">3000</span>)
 
 <span class="cm">// To keep one limit for the whole app, as 1.x did by accident:</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, key: () =&gt; <span class="str">'global'</span> {"}"})</code></pre>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, key: () =&gt; <span class="str">'global'</span> &#125;)</code></pre>
+  </div>
   </div>
 
   <h3 id="ipv6-subnet">IPv6 clients are counted by /56 network</h3>
@@ -243,18 +243,35 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     A custom <code>key</code> is never changed.
   </p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit, ipv6Subnet {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit, ipv6Subnet &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="cm">// 1.x behaviour: every IPv6 address has its own limit</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> {"}"})
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> &#125;)
 
 <span class="cm">// Group by /64 instead of /56</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> {"}"})
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> &#125;)
 
 <span class="cm">// Clear a client by address: with the default key, the address or its network both work</span>
 <span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>)              <span class="cm">// resets '2001:db8:abcd:1200::/56'</span>
 <span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="fn">ipv6Subnet</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>))  <span class="cm">// resets '2001:db8:abcd:1200::/56'</span></code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> &#123; hitlimit, ipv6Subnet &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="cm">// 1.x behaviour: every IPv6 address has its own limit</span>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> &#125;)
+
+<span class="cm">// Group by /64 instead of /56</span>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> &#125;)
+
+<span class="cm">// Clear a client by address: with the default key, the address or its network both work</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>)              <span class="cm">// resets '2001:db8:abcd:1200::/56'</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="fn">ipv6Subnet</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>))  <span class="cm">// resets '2001:db8:abcd:1200::/56'</span></code></pre>
+  </div>
   </div>
   <p>See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a>.</p>
 
@@ -264,9 +281,9 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <p>
     <strong>What changed:</strong> with the default <code>headers.standard: true</code>, 1.x sent <code>RateLimit-Reset</code> as seconds until the
-    reset on its fast paths, and as a Unix timestamp in seconds otherwise. The fast paths were: Express and <code>Bun.serve</code> without
-    <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>; Fastify, Hono, NestJS and Elysia only when in addition the store was
-    the memory or SQLite store and no custom <code>key</code> was set (on NestJS, no route-level <code>key</code>). <code>X-RateLimit-Reset</code> and <code>Retry-After</code> are unchanged. 2.0 sends the Unix timestamp on every path and adapter, matching <code>X-RateLimit-Reset</code> and the 1.x
+    reset on its fast paths, and as a Unix timestamp in seconds otherwise. The fast paths were: <span data-runtime-inline="node">Express</span><span data-runtime-inline="bun"><code>Bun.serve</code></span> without
+    <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>; <span data-runtime-inline="node">Fastify, Hono and NestJS</span><span data-runtime-inline="bun">Hono and Elysia</span> only when in addition the store was
+    the memory or SQLite store and no custom <code>key</code> was set<span data-runtime-inline="node"> (on NestJS, no route-level <code>key</code>)</span>. <code>X-RateLimit-Reset</code> and <code>Retry-After</code> are unchanged. 2.0 sends the Unix timestamp on every path and adapter, matching <code>X-RateLimit-Reset</code> and the 1.x
     documentation.
   </p>
   <p>
@@ -277,7 +294,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <div class="code-block">
     <pre><code><span class="cm">// RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset (seconds from now)</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, headers: {"{"} standard: <span class="str">'draft-6'</span> {"}"} {"}"})</code></pre>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, headers: &#123; standard: <span class="str">'draft-6'</span> &#125; &#125;)</code></pre>
   </div>
 
   <p>
@@ -318,8 +335,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td><code>headers.standard</code></td><td><code>true</code>, <code>false</code>, <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code></td></tr>
       <tr><td><code>ipv6Subnet</code> (new)</td><td>A whole number from 1 to 128, or <code>false</code></td></tr>
       <tr><td><code>trustProxy</code> (new)</td><td><code>true</code>, <code>false</code>, a whole number of proxies, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code></td></tr>
-      <tr><td>Redis-family <code>keyPrefix</code></td><td>A string without <code>{'{'}</code> or <code>{'}'}</code></td></tr>
-      <tr><td>Postgres and MySQL <code>tablePrefix</code></td><td>Letters, digits and <code>_</code>, not starting with a digit (it becomes part of the table names). On Bun, <code>postgresStore</code> already checked this in 1.x but threw a plain <code>Error</code>.</td></tr>
+      <tr><td>Redis-family <code>keyPrefix</code></td><td>A string without <code>&#123;</code> or <code>&#125;</code></td></tr>
+      <tr><td>Postgres and MySQL <code>tablePrefix</code></td><td>Letters, digits and <code>_</code>, not starting with a digit (it becomes part of the table names). <span data-runtime-inline="bun"><code>postgresStore</code> already checked this in 1.x but threw a plain <code>Error</code>.</span></td></tr>
       <tr><td>Redis-family <code>timeout</code>, memory <code>maxKeys</code> (new)</td><td>See <a href="#redis-timeout">above</a></td></tr>
     </tbody>
   </table>
@@ -334,24 +351,24 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <p>
     <strong>What changed:</strong> in 1.x, an error thrown by the memory or SQLite store, or by a <code>response</code> formatter, on the synchronous fast
     path (no <code>skip</code>, <code>tiers</code>, <code>ban</code>, <code>group</code> or custom <code>key</code>) bypassed <code>onStoreError</code> and reached the
-    framework, which usually answered 500. In 2.0 every adapter (Express, Fastify, Hono, NestJS and Node.js HTTP on Node.js; Bun.serve, Elysia and
-    Hono on Bun) sends errors from the store, the <code>key</code> function and the <code>response</code> formatter to <code>onStoreError</code>, on every path.
+    framework, which usually answered 500. In 2.0 every adapter <span data-runtime-inline="node">(Express, Fastify, Hono, NestJS and Node.js HTTP)</span><span data-runtime-inline="bun">(Bun.serve, Elysia and Hono)</span> sends errors from the store, the <code>key</code> function and the <code>response</code> formatter to <code>onStoreError</code>, on every path.
   </p>
   <p>
     <strong>Who is affected:</strong> apps that relied on such an error becoming a 500. With the default <code>onStoreError</code> the request is now allowed.
-    Return <code>'deny'</code> from <code>onStoreError</code> to reject instead. Also fixed: on Express, a formatter that threw could leave
-    <code>Retry-After</code> on a request <code>onStoreError</code> then allowed; nothing of the 429 is set now unless it is sent.
+    Return <code>'deny'</code> from <code>onStoreError</code> to reject instead.<span data-runtime-inline="node"> Also fixed: on Express, a formatter that threw could leave
+    <code>Retry-After</code> on a request <code>onStoreError</code> then allowed; nothing of the 429 is set now unless it is sent.</span>
   </p>
 
   <h3 id="skip-errors">Errors from skip</h3>
 
   <p>
-    Errors thrown by <code>skip</code> are still not sent to <code>onStoreError</code>; they go to the framework, as in 1.x. One fix: on Express, a
+    Errors thrown by <code>skip</code> are still not sent to <code>onStoreError</code>; they go to the framework, as in 1.x.<span data-runtime-inline="node"> One fix: on Express, a
     rejected promise from an async <code>skip</code> or <code>onStoreError</code> is now passed to <code>next(err)</code>. On Express 4 it used to leave the request
-    hanging. With <code>createHitLimit().check()</code>, a <code>skip</code> that throws synchronously now makes <code>check()</code> throw instead of returning a
+    hanging.</span> With <code>createHitLimit().check()</code>, a <code>skip</code> that throws synchronously now makes <code>check()</code> throw instead of returning a
     rejected promise; inside an <code>async</code> function with <code>await</code> the two behave the same.
   </p>
 
+  <div data-runtime-content="bun">
   <h3 id="bun-handler-errors">Bun.serve handler errors propagate</h3>
 
   <p>
@@ -359,15 +376,16 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     time. In 2.0 the handler runs once and its error reaches Bun. A value that is not a <code>Response</code> (a handler that returns nothing after
     <code>server.upgrade(req)</code>) is passed through unchanged.
   </p>
+  </div>
 
   <h2 id="api">Programmatic API</h2>
 
   <h3 id="check-sync">createHitLimit().check() may return a plain value</h3>
 
   <p>
-    <strong>What changed:</strong> <code>check()</code> from <code>@joint-ops/hitlimit/node</code> and from <code>@joint-ops/hitlimit-bun</code> returns a plain
-    result whenever the <code>key</code> function, <code>skip</code> function and store all answer synchronously. In 1.x that only happened with the default key
-    and no <code>skip</code>; a custom key or <code>skip</code> always gave a promise (and Bun's <code>check()</code> always returned a promise). The declared return
+    <strong>What changed:</strong> <code>check()</code> from <span data-runtime-inline="node"><code>@joint-ops/hitlimit/node</code></span><span data-runtime-inline="bun"><code>@joint-ops/hitlimit-bun</code></span> returns a plain
+    result whenever the <code>key</code> function, <code>skip</code> function and store all answer synchronously. <span data-runtime-inline="node">In 1.x that only happened with the default key
+    and no <code>skip</code>; a custom key or <code>skip</code> always gave a promise.</span><span data-runtime-inline="bun">In 1.x <code>check()</code> always returned a promise.</span> The declared return
     types already allowed both.
   </p>
 
@@ -390,15 +408,15 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     string, so a string is still used as the full stored key; pass the request instead.
   </p>
 
-  <h3 id="decorators">New hitlimit decorators in Fastify and Elysia</h3>
+  <h3 id="decorators">New hitlimit decorators in <span data-runtime-inline="node">Fastify</span><span data-runtime-inline="bun">Elysia</span></h3>
 
   <p>
-    2.0 adds <code>get()</code> and <code>reset()</code> to every limiter. In Fastify they are exposed as <code>fastify.hitlimit</code> (the first limiter in a scope;
-    a limiter in a child scope decorates that scope) and, for limiters registered with a <code>name</code>, as <code>fastify.hitlimits.&lt;name&gt;</code>. Elysia
-    handlers get a <code>hitlimit</code> context property. If your app already decorates <code>hitlimit</code> (on the same Fastify scope, or on the Elysia app),
-    yours is kept and hitlimit's is not added, so rename yours to use hitlimit's. See <a href="/docs/adapters/fastify#get-reset">Fastify</a> and <a href="/docs/bun/elysia#get-reset">Elysia</a>.
+    2.0 adds <code>get()</code> and <code>reset()</code> to every limiter. <span data-runtime-inline="node">In Fastify they are exposed as <code>fastify.hitlimit</code> (the first limiter in a scope;
+    a limiter in a child scope decorates that scope) and, for limiters registered with a <code>name</code>, as <code>fastify.hitlimits.&lt;name&gt;</code>.</span><span data-runtime-inline="bun">Elysia handlers get a <code>hitlimit</code> context property.</span> If your app already decorates <code>hitlimit</code> <span data-runtime-inline="node">on the same Fastify scope</span><span data-runtime-inline="bun">on the Elysia app</span>,
+    yours is kept and hitlimit's is not added, so rename yours to use hitlimit's. See <a data-runtime-inline="node" href="/docs/adapters/fastify#get-reset">Fastify</a><a data-runtime-inline="bun" href="/docs/bun/elysia#get-reset">Elysia</a>.
   </p>
 
+  <div data-runtime-content="node">
   <h2 id="nestjs">NestJS</h2>
 
   <h3 id="nest-routes">Per-route counters</h3>
@@ -415,21 +433,21 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   </p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} Controller, Get, Post {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} HitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; Controller, Get, Post &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; HitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 @<span class="fn">Controller</span>(<span class="str">'auth'</span>)
-<span class="kw">export class</span> AuthController {"{"}
+<span class="kw">export class</span> AuthController &#123;
   <span class="cm">// 2.0: its own counter (keys start with 'AuthController.login:')</span>
   @<span class="fn">Post</span>(<span class="str">'login'</span>)
-  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
-  <span class="fn">login</span>() {"{"} {"}"}
+  @<span class="fn">HitLimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'15m'</span> &#125;)
+  <span class="fn">login</span>() &#123; &#125;
 
   <span class="cm">// Counts on the module-level counter, as every decorated route did in 1.x</span>
   @<span class="fn">Get</span>(<span class="str">'me'</span>)
-  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, shared: <span class="kw">true</span> {"}"})
-  <span class="fn">me</span>() {"{"} {"}"}
-{"}"}</code></pre>
+  @<span class="fn">HitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, shared: <span class="kw">true</span> &#125;)
+  <span class="fn">me</span>() &#123; &#125;
+&#125;</code></pre>
   </div>
 
   <h3 id="nest-shared">One counter per module registration</h3>
@@ -471,14 +489,15 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     headers or the 429 now propagate to Nest (a 500 through its exception handling) instead of going to <code>onStoreError</code>; only the
     <code>key</code> function, the store and the <code>response</code> formatter go there.
   </p>
+  </div>
 
   <h2 id="other">Other changes you may notice</h2>
 
   <h3 id="logger">The logger option is called</h3>
 
   <p>
-    In 1.x, <code>logger</code> was accepted but never called. In 2.0 it logs <code>info('hitlimit: limit exceeded', {'{'} key, limit, resetIn {'}'})</code> on each 429,
-    <code>warn('hitlimit: store error', {'{'} error, action {'}'})</code> whenever <code>onStoreError</code> decides, and <code>warn('hitlimit: banned', ...)</code> when a ban
+    In 1.x, <code>logger</code> was accepted but never called. In 2.0 it logs <code>info('hitlimit: limit exceeded', &#123; key, limit, resetIn &#125;)</code> on each 429,
+    <code>warn('hitlimit: store error', &#123; error, action &#125;)</code> whenever <code>onStoreError</code> decides, and <code>warn('hitlimit: banned', ...)</code> when a ban
     is applied, plus the fallback and set-up warnings. Allowed requests are not logged. If one line per 429 is too much, raise the level of the
     logger you pass. See <a href="/docs/guides/monitoring">Monitoring</a>.
   </p>
@@ -490,6 +509,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     2.0 adds them after the handler runs (copying a response whose headers are immutable) and leaves alone a rate limit header the handler set itself.
   </p>
 
+  <div data-runtime-content="bun">
   <h3 id="sqlite-path">Bun: sqlitePath is ignored</h3>
 
   <p>
@@ -499,26 +519,27 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   </p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {'{'} hitlimit {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {'{'} sqliteStore {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; sqliteStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
 <span class="cm">// Before: ignored, counts are kept in memory</span>
-<span class="fn">hitlimit</span>({'{'} sqlitePath: <span class="str">'./ratelimit.db'</span> {'}'}, handler)
+<span class="fn">hitlimit</span>(&#123; sqlitePath: <span class="str">'./ratelimit.db'</span> &#125;, handler)
 
 <span class="cm">// After</span>
-<span class="fn">hitlimit</span>({'{'} store: <span class="fn">sqliteStore</span>({'{'} path: <span class="str">'./ratelimit.db'</span> {'}'}) {'}'}, handler)</code></pre>
+<span class="fn">hitlimit</span>(&#123; store: <span class="fn">sqliteStore</span>(&#123; path: <span class="str">'./ratelimit.db'</span> &#125;) &#125;, handler)</code></pre>
   </div>
 
   <p>See <a href="/docs/bun/api/stores#sqlite-store">sqliteStore()</a>.</p>
+  </div>
 
   <h3 id="smaller-fixes">Smaller fixes</h3>
 
   <ul>
     <li>Redis-family stores no longer print <code>Unhandled error event</code> on every reconnect attempt during an outage; <code>shutdown()</code> no longer hangs when Redis does not answer.</li>
     <li>With <code>tiers</code>, <code>ban</code>, <code>group</code> or an async <code>key</code> on the memory store, concurrent requests could read another client's result, letting a blocked client through. Fixed.</li>
-    <li>The SQLite store's cleanup timer no longer keeps the process alive, and the memory store starts its sweep timer on the first hit (so it can be created at module scope on Cloudflare Workers).</li>
+    <li>The SQLite store's cleanup timer no longer keeps the process alive, and the memory store starts its sweep timer on the first hit<span data-runtime-inline="node"> (so it can be created at module scope on Cloudflare Workers)</span>.</li>
     <li>On the Redis-family stores, a violation counter could be left without an expiry; it now always expires.</li>
-    <li><code>Bun.serve</code>: one limiter shared by several servers could read the client IP from the wrong server with <code>tiers</code>, <code>ban</code> or <code>group</code>; a <code>response</code> formatter function gave an empty 429 body on the fast paths; headers could describe another request when the handler was async. All fixed.</li>
+    <li data-runtime-content="bun"><code>Bun.serve</code>: one limiter shared by several servers could read the client IP from the wrong server with <code>tiers</code>, <code>ban</code> or <code>group</code>; a <code>response</code> formatter function gave an empty 429 body on the fast paths; headers could describe another request when the handler was async. All fixed.</li>
   </ul>
 
   <h2 id="whats-new">What's New in 2.0</h2>
@@ -537,18 +558,19 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td>Wait instead of 429</td><td><code>queue</code></td><td><a href="/docs/configuration/queue">Request Queueing</a></td></tr>
       <tr><td>Keep limiting while the store is down</td><td><code>fallback</code>, <code>fallbackRetry</code></td><td><a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
       <tr><td>Real client IP behind proxies and platforms</td><td><code>trustProxy</code></td><td><a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
-      <tr><td>Read and clear a client's state</td><td><code>get()</code>, <code>reset()</code> on every limiter; NestJS <code>HitLimitService</code></td><td><a href="/docs/api/hitlimit#get-reset">get() and reset()</a>, <a href="/docs/adapters/nestjs#get-reset">NestJS</a></td></tr>
+      <tr data-runtime-content="node"><td>Read and clear a client's state</td><td><code>get()</code>, <code>reset()</code> on every limiter; NestJS <code>HitLimitService</code></td><td><a href="/docs/api/hitlimit#get-reset">get() and reset()</a>, <a href="/docs/adapters/nestjs#get-reset">NestJS</a></td></tr>
+      <tr data-runtime-content="bun"><td>Read and clear a client's state</td><td><code>get()</code>, <code>reset()</code> on every limiter</td><td><a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a></td></tr>
       <tr><td>IETF draft headers</td><td><code>headers.standard: 'draft-6' | 'draft-7' | 'draft-8'</code></td><td><a href="/docs/configuration/headers#ietf-drafts">Headers</a></td></tr>
-      <tr><td>Upstash Redis over REST (Node.js, Bun, edge)</td><td><code>upstashStore()</code></td><td><a href="/docs/stores/upstash">Upstash Store</a></td></tr>
-      <tr><td>Cloudflare Durable Objects (Node.js package)</td><td><code>durableObjectStore()</code></td><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td></tr>
+      <tr><td>Upstash Redis over REST<span data-runtime-inline="node"> (Node.js, edge)</span></td><td><code>upstashStore()</code></td><td><a href="/docs/stores/upstash">Upstash Store</a></td></tr>
+      <tr data-runtime-content="node"><td>Cloudflare Durable Objects</td><td><code>durableObjectStore()</code></td><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td></tr>
       <tr><td>KiviDB</td><td><code>kividbStore()</code></td><td><a href="/docs/stores/kividb">KiviDB Store</a></td></tr>
-      <tr><td>Redis Cluster</td><td><code>redisStore({'{'} cluster {'}'})</code></td><td><a href="/docs/stores/redis#cluster">Redis Cluster</a></td></tr>
+      <tr><td>Redis Cluster</td><td><code>redisStore(&#123; cluster &#125;)</code></td><td><a href="/docs/stores/redis#cluster">Redis Cluster</a></td></tr>
       <tr><td>Existing ioredis client, extra ioredis options</td><td><code>client</code>, <code>redisOptions</code></td><td><a href="/docs/stores/redis#connection-options">Connection Options</a></td></tr>
-      <tr><td>h3, Nuxt and Nitro</td><td><code>@joint-ops/hitlimit/h3</code></td><td><a href="/docs/adapters/h3">h3</a>, <a href="/docs/adapters/nuxt">Nuxt &amp; Nitro</a></td></tr>
-      <tr><td>Koa</td><td><code>@joint-ops/hitlimit/koa</code></td><td><a href="/docs/adapters/koa">Koa</a></td></tr>
-      <tr><td>Web Request/Response (Next.js, Remix, SvelteKit, Deno, Workers)</td><td><code>@joint-ops/hitlimit/web</code></td><td><a href="/docs/adapters/web">Web adapter</a></td></tr>
-      <tr><td>Named Fastify limiters</td><td><code>name</code>, <code>fastify.hitlimits</code></td><td><a href="/docs/adapters/fastify#named-limiters">Fastify</a></td></tr>
-      <tr><td>Bun console logger</td><td><code>@joint-ops/hitlimit-bun/loggers/console</code></td><td><a href="/docs/configuration/options#logging">Logging</a></td></tr>
+      <tr data-runtime-content="node"><td>h3, Nuxt and Nitro</td><td><code>@joint-ops/hitlimit/h3</code></td><td><a href="/docs/adapters/h3">h3</a>, <a href="/docs/adapters/nuxt">Nuxt &amp; Nitro</a></td></tr>
+      <tr data-runtime-content="node"><td>Koa</td><td><code>@joint-ops/hitlimit/koa</code></td><td><a href="/docs/adapters/koa">Koa</a></td></tr>
+      <tr data-runtime-content="node"><td>Web Request/Response (Next.js, Remix, SvelteKit, Deno, Workers)</td><td><code>@joint-ops/hitlimit/web</code></td><td><a href="/docs/adapters/web">Web adapter</a></td></tr>
+      <tr data-runtime-content="node"><td>Named Fastify limiters</td><td><code>name</code>, <code>fastify.hitlimits</code></td><td><a href="/docs/adapters/fastify#named-limiters">Fastify</a></td></tr>
+      <tr data-runtime-content="bun"><td>Console logger</td><td><code>@joint-ops/hitlimit-bun/loggers/console</code></td><td><a href="/docs/configuration/options#logging">Logging</a></td></tr>
     </tbody>
   </table>
 

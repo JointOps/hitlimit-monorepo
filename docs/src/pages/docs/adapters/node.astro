@@ -19,7 +19,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit' },
     ]}
   />
 
@@ -29,26 +28,26 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">server.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} createServer {"}"} <span class="kw">from</span> <span class="str">'http'</span>
-<span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
+    <pre><code><span class="kw">import</span> &#123; createServer &#125; <span class="kw">from</span> <span class="str">'http'</span>
+<span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> server = <span class="fn">createServer</span>(<span class="kw">async</span> (req, res) => {"{"}
+<span class="kw">const</span> server = <span class="fn">createServer</span>(<span class="kw">async</span> (req, res) => &#123;
   <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)
 
-  <span class="kw">if</span> (!result.allowed) {"{"}
-    res.<span class="fn">writeHead</span>(<span class="num">429</span>, {"{"} <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>, ...result.headers {"}"})
+  <span class="kw">if</span> (!result.allowed) &#123;
+    res.<span class="fn">writeHead</span>(<span class="num">429</span>, &#123; <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span>, ...result.headers &#125;)
     res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>(result.body))
     <span class="kw">return</span>
-  {"}"}
+  &#125;
 
-  res.<span class="fn">writeHead</span>(<span class="num">200</span>, {"{"} <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> {"}"})
-  res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>({"{"} message: <span class="str">'Hello World'</span> {"}"}))
-{"}"})
+  res.<span class="fn">writeHead</span>(<span class="num">200</span>, &#123; <span class="str">'Content-Type'</span>: <span class="str">'application/json'</span> &#125;)
+  res.<span class="fn">end</span>(JSON.<span class="fn">stringify</span>(&#123; message: <span class="str">'Hello World'</span> &#125;))
+&#125;)
 
 server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
@@ -58,7 +57,7 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   <p>The default key is the socket address (<code>req.socket.remoteAddress</code>); IPv6 clients are counted by their /56 network (<a href="/docs/configuration/options#ipv6-subnet">ipv6Subnet</a>). Behind a proxy, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;)</code></pre>
   </div>
 
   <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
@@ -68,15 +67,15 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   <p>Rate limit by custom identifiers:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="cm">// Extract API key from header</span>
     <span class="cm">// (fall back to the socket address, which is also the default key)</span>
     <span class="kw">return</span> <span class="fn">String</span>(req.headers[<span class="str">'x-api-key'</span>] ?? req.socket.remoteAddress ?? <span class="str">'unknown'</span>)
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="custom-response">Custom Error Response</h2>
@@ -84,14 +83,14 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   <p>Customize the rate limit exceeded response body:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  response: (info) => ({"{"}
+  response: (info) => (&#123;
     error: <span class="str">'Too many requests'</span>,
     retryAfter: info.resetIn
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="with-stores">Using with Stores</h2>
@@ -99,16 +98,16 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   <p>Use a persistent store for production:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/node'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"}
+  store: <span class="fn">redisStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="rate-limit-info">Accessing Rate Limit Info</h2>
@@ -119,12 +118,12 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
     <pre><code><span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)
 
 console.<span class="fn">log</span>(result)
-<span class="cm">// {"{"}
+<span class="cm">// &#123;
 //   allowed: true,
-//   info: {"{"} limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000000, key: '...' {"}"},
-//   headers: {"{"} 'RateLimit-Limit': '100', ... {"}"},
-//   body: {"{"}{"}"}
-// {"}"}</span></code></pre>
+//   info: &#123; limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000000, key: '...' &#125;,
+//   headers: &#123; 'RateLimit-Limit': '100', ... &#125;,
+//   body: &#123;&#125;
+// &#125;</span></code></pre>
   </div>
 
   <p><code>info.resetAt</code> is a Unix timestamp in milliseconds. The <code>RateLimit-Reset</code> and <code>X-RateLimit-Reset</code> headers carry the same moment in seconds.</p>

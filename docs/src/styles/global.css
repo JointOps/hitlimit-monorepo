@@ -301,3 +301,19 @@ pre,
     transition: none !important;
   }
 }
+
+/* Code colours, once for the whole site. Pages and components used to repeat these five
+   rules in their own scoped styles; blocks coloured at build time
+   (integrations/highlight-code.mjs) have no scope attribute and rely on these. */
+pre code .kw { color: #c792ea; }
+pre code .str { color: #a6e22e; }
+pre code .num { color: #fd971f; }
+pre code .fn, pre code .type { color: #66d9ef; }
+pre code .cm, pre code .cmt { color: #71717a; }
+
+/* One runtime at a time, site-wide. <html data-runtime="node|bun"> is set before
+   paint by the docs layout and the landing page; without it nothing is hidden. */
+html[data-runtime="node"] :is([data-runtime-content="bun"], [data-runtime-inline="bun"]),
+html[data-runtime="bun"] :is([data-runtime-content="node"], [data-runtime-inline="node"]) {
+  display: none !important;
+}

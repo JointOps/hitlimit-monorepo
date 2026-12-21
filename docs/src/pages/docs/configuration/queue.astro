@@ -11,7 +11,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>By default a request over the limit gets a 429 straight away. With <code>queue</code>, it waits until it fits and then continues, as if the limit had never been hit. Use it to smooth bursts: in front of a downstream API with its own limit, for a webhook receiver, or for internal clients that would only retry anyway.</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1s'</span>, algorithm: <span class="str">'token-bucket'</span>, queue: <span class="kw">true</span> {"}"})
+    <pre><code><span class="fn">hitlimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1s'</span>, algorithm: <span class="str">'token-bucket'</span>, queue: <span class="kw">true</span> &#125;)
 <span class="cm">// 10 requests at once go straight through; the 11th waits about 100 ms, the 12th about 200 ms, ...</span></code></pre>
   </div>
 
@@ -23,7 +23,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     </thead>
     <tbody>
       <tr><td><code>true</code></td><td>Wait up to <code>'5s'</code>, at most 100 waiting requests per key.</td></tr>
-      <tr><td><code>{"{"} maxWait, maxQueue {"}"}</code></td><td><code>maxWait</code>: the longest a request may wait (a string like <code>'2s'</code>, or ms; default <code>'5s'</code>). <code>maxQueue</code>: how many requests may wait at once for one key (default <code>100</code>).</td></tr>
+      <tr><td><code>&#123; maxWait, maxQueue &#125;</code></td><td><code>maxWait</code>: the longest a request may wait (a string like <code>'2s'</code>, or ms; default <code>'5s'</code>). <code>maxQueue</code>: how many requests may wait at once for one key (default <code>100</code>).</td></tr>
       <tr><td>unset or <code>false</code></td><td>No queue (default): a request over the limit gets a 429.</td></tr>
     </tbody>
   </table>
@@ -44,9 +44,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="adapters">Where it is available</h2>
 
-  <p>Every adapter that handles the request: the Express, Fastify, Hono, Koa, h3 and NestJS middleware, <code>withHitLimit</code> for Web-standard handlers, and on Bun, <code>hitlimit(options, handler)</code>, Elysia and Hono.</p>
+  <p data-runtime-content="node">Every adapter that handles the request: the Express, Fastify, Hono, Koa, h3 and NestJS middleware, and <code>withHitLimit</code> for Web-standard handlers.</p>
+  <p data-runtime-content="bun">Every adapter that handles the request: <code>hitlimit(options, handler)</code>, Elysia and Hono.</p>
 
-  <p>APIs that return a decision instead of handling the request (<code>createHitLimit().check()</code> from <code>/node</code>, <code>/web</code> and the Bun package) throw a <code>ConfigError</code> with <code>queue</code> set, naming the alternative: a middleware that handles the request (such as the Express one) for <code>/node</code>, <code>withHitLimit(options, handler)</code> on the Web adapter, <code>hitlimit(options, handler)</code> on Bun.</p>
+  <p data-runtime-content="node">APIs that return a decision instead of handling the request (<code>createHitLimit().check()</code> from <code>/node</code> and <code>/web</code>) throw a <code>ConfigError</code> with <code>queue</code> set, naming the alternative: a middleware that handles the request (such as the Express one) for <code>/node</code>, <code>withHitLimit(options, handler)</code> on the Web adapter.</p>
+  <p data-runtime-content="bun"><code>createHitLimit().check()</code> returns a decision instead of handling the request, so it throws a <code>ConfigError</code> with <code>queue</code> set, naming the alternative: <code>hitlimit(options, handler)</code>.</p>
 
   <h2 id="limits">Limits</h2>
 

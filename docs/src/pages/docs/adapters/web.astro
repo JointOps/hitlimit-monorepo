@@ -13,7 +13,7 @@ import Tabs from '../../../components/Tabs.astro';
   <p><code>@joint-ops/hitlimit/web</code> rate limits any code that receives a Web <code>Request</code> and returns a <code>Response</code>: Next.js route handlers and middleware, Remix loaders and actions, SvelteKit and Astro endpoints, Deno and Cloudflare Workers. It exports two functions:</p>
 
   <ul>
-    <li><code>createHitLimit(options)</code> returns <code>{"{"} check, limit, get, reset, refund {"}"}</code>, for calling the limiter yourself.</li>
+    <li><code>createHitLimit(options)</code> returns <code>&#123; check, limit, get, reset, refund &#125;</code>, for calling the limiter yourself.</li>
     <li><code>withHitLimit(options, handler)</code> wraps a <code>(request, ...rest) =&gt; Response</code> handler.</li>
   </ul>
 
@@ -28,7 +28,6 @@ import Tabs from '../../../components/Tabs.astro';
       { label: 'npm', content: 'npm install @joint-ops/hitlimit' },
       { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit' },
       { label: 'yarn', content: 'yarn add @joint-ops/hitlimit' },
-      { label: 'bun', content: 'bun add @joint-ops/hitlimit' },
     ]}
   />
 
@@ -37,9 +36,9 @@ import Tabs from '../../../components/Tabs.astro';
   <p>A <code>Request</code> carries no socket, so there is no connection address to key on. Tell hitlimit where the client address comes from with <code>trustProxy</code>:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> {"}"})     <span class="cm">// X-Vercel-Forwarded-For</span>
-<span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}) <span class="cm">// CF-Connecting-IP (Workers, Pages)</span>
-<span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})            <span class="cm">// right-most X-Forwarded-For entry</span></code></pre>
+    <pre><code><span class="fn">createHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> &#125;)     <span class="cm">// X-Vercel-Forwarded-For</span>
+<span class="fn">createHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> &#125;) <span class="cm">// CF-Connecting-IP (Workers, Pages)</span>
+<span class="fn">createHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> &#125;)            <span class="cm">// right-most X-Forwarded-For entry</span></code></pre>
   </div>
 
   <p>Other values: <code>'fly'</code>, <code>'aws'</code>, or the number of proxies in front of you. A missing or malformed header gives the key <code>'unknown'</code>, never a value the client chose. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
@@ -52,7 +51,7 @@ import Tabs from '../../../components/Tabs.astro';
 
   <ul>
     <li><code>check(request, context?)</code> returns <code>null</code> when the request may continue, or the ready 429 <code>Response</code> (JSON body plus <code>RateLimit-*</code>, <code>X-RateLimit-*</code> and <code>Retry-After</code> headers).</li>
-    <li><code>limit(request, context?)</code> returns <code>{"{"} response, headers, info {"}"}</code>. <code>response</code> is the 429 or <code>null</code>; <code>headers</code> are the rate limit headers to put on your own response when the request is allowed; <code>info</code> holds <code>limit</code>, <code>remaining</code>, <code>resetIn</code>, <code>resetAt</code> and <code>key</code>. <code>headers</code> is empty and <code>info</code> is <code>null</code> when the request was skipped or the store failed.</li>
+    <li><code>limit(request, context?)</code> returns <code>&#123; response, headers, info &#125;</code>. <code>response</code> is the 429 or <code>null</code>; <code>headers</code> are the rate limit headers to put on your own response when the request is allowed; <code>info</code> holds <code>limit</code>, <code>remaining</code>, <code>resetIn</code>, <code>resetAt</code> and <code>key</code>. <code>headers</code> is empty and <code>info</code> is <code>null</code> when the request was skipped or the store failed.</li>
     <li><code>get(keyOrRequest, context?)</code> reads a client's state without counting; <code>reset(keyOrRequest, context?)</code> clears it (see <a href="#get-reset">below</a>).</li>
   </ul>
 
@@ -60,38 +59,38 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app/api/hello/route.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   key: (req) =&gt; req.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) ?? <span class="str">'anon'</span>
-{"}"})
+&#125;)
 
-<span class="kw">export</span> <span class="kw">async</span> <span class="kw">function</span> <span class="fn">GET</span>(request: Request) {"{"}
-  <span class="kw">const</span> {"{"} response, headers {"}"} = <span class="kw">await</span> limiter.<span class="fn">limit</span>(request)
+<span class="kw">export</span> <span class="kw">async</span> <span class="kw">function</span> <span class="fn">GET</span>(request: Request) &#123;
+  <span class="kw">const</span> &#123; response, headers &#125; = <span class="kw">await</span> limiter.<span class="fn">limit</span>(request)
   <span class="kw">if</span> (response) <span class="kw">return</span> response
-  <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} hello: <span class="str">'world'</span> {"}"}, {"{"} headers {"}"})
-{"}"}</code></pre>
+  <span class="kw">return</span> Response.<span class="fn">json</span>(&#123; hello: <span class="str">'world'</span> &#125;, &#123; headers &#125;)
+&#125;</code></pre>
   </div>
 
   <h3 id="nextjs-middleware">Next.js middleware</h3>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">middleware.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} NextResponse, <span class="kw">type</span> NextRequest {"}"} <span class="kw">from</span> <span class="str">'next/server'</span>
-<span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+    <pre><code><span class="kw">import</span> &#123; NextResponse, <span class="kw">type</span> NextRequest &#125; <span class="kw">from</span> <span class="str">'next/server'</span>
+<span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   key: (req) =&gt; req.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) ?? <span class="str">'anon'</span>
-{"}"})
+&#125;)
 
-<span class="kw">export</span> <span class="kw">async</span> <span class="kw">function</span> <span class="fn">middleware</span>(request: NextRequest) {"{"}
+<span class="kw">export</span> <span class="kw">async</span> <span class="kw">function</span> <span class="fn">middleware</span>(request: NextRequest) &#123;
   <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(request)
   <span class="kw">return</span> blocked ?? NextResponse.<span class="fn">next</span>()
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h3 id="context">Passing platform context</h3>
@@ -100,23 +99,23 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/routes/api/+server.ts (SvelteKit)</span></div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
-<span class="kw">import</span> <span class="kw">type</span> {"{"} RequestHandler {"}"} <span class="kw">from</span> <span class="str">'./$types'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+<span class="kw">import</span> <span class="kw">type</span> &#123; RequestHandler &#125; <span class="kw">from</span> <span class="str">'./$types'</span>
 
-<span class="kw">const</span> limiter = createHitLimit&lt;{"{"} ip: string {"}"}&gt;({"{"}
+<span class="kw">const</span> limiter = createHitLimit&lt;&#123; ip: string &#125;&gt;(&#123;
   limit: <span class="num">60</span>,
   window: <span class="str">'1m'</span>,
   key: (request, context) =&gt; context.ip
-{"}"})
+&#125;)
 
-<span class="kw">export</span> <span class="kw">const</span> GET: RequestHandler = <span class="kw">async</span> ({"{"} request, getClientAddress {"}"}) =&gt; {"{"}
-  <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(request, {"{"} ip: <span class="fn">getClientAddress</span>() {"}"})
+<span class="kw">export</span> <span class="kw">const</span> GET: RequestHandler = <span class="kw">async</span> (&#123; request, getClientAddress &#125;) =&gt; &#123;
+  <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(request, &#123; ip: <span class="fn">getClientAddress</span>() &#125;)
   <span class="kw">if</span> (blocked) <span class="kw">return</span> blocked
   <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
-  <p>An Astro endpoint is the same with <code>export async function GET({"{"} request, clientAddress {"}"})</code> and <code>{"{"} ip: clientAddress {"}"}</code>. In a Remix loader or action, call <code>check(request)</code> on the <code>request</code> it receives and return the 429 when there is one.</p>
+  <p>An Astro endpoint is the same with <code>export async function GET(&#123; request, clientAddress &#125;)</code> and <code>&#123; ip: clientAddress &#125;</code>. In a Remix loader or action, call <code>check(request)</code> on the <code>request</code> it receives and return the 429 when there is one.</p>
 
   <h2 id="with-hitlimit">withHitLimit()</h2>
 
@@ -124,24 +123,24 @@ import Tabs from '../../../components/Tabs.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Deno</span></div>
-    <pre><code><span class="kw">import</span> {"{"} withHitLimit {"}"} <span class="kw">from</span> <span class="str">'npm:@joint-ops/hitlimit/web'</span>
+    <pre><code><span class="kw">import</span> &#123; withHitLimit &#125; <span class="kw">from</span> <span class="str">'npm:@joint-ops/hitlimit/web'</span>
 
 Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
-  {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, key: (req, info) =&gt; info.remoteAddr.hostname {"}"},
+  &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, key: (req, info) =&gt; info.remoteAddr.hostname &#125;,
   (req, info) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello'</span>)
 ))</code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Cloudflare Worker</span></div>
-    <pre><code><span class="kw">import</span> {"{"} withHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+    <pre><code><span class="kw">import</span> &#123; withHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
 
-<span class="kw">export</span> <span class="kw">default</span> {"{"}
+<span class="kw">export</span> <span class="kw">default</span> &#123;
   fetch: <span class="fn">withHitLimit</span>(
-    {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"},
+    &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> &#125;,
     (req, env, ctx) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello'</span>)
   )
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <p>Errors thrown by your handler propagate; they are not sent to <code>onStoreError</code>, and the handler is not run a second time.</p>
@@ -151,22 +150,22 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
   <p>All the <a href="/docs/configuration/options">common options</a> apply: <code>limit</code>, <code>window</code>, <code>key</code>, <code>skip</code>, <code>tiers</code> and <code>tier</code>, <code>ban</code>, <code>group</code>, <code>response</code>, <code>headers</code>, <code>store</code> and <code>onStoreError</code>. The difference is that <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and a <code>cost</code> function receive <code>(request, context)</code>, and <code>onStoreError</code> receives <code>(error, request, context)</code>.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> limiter = createHitLimit&lt;{"{"} plan: string {"}"}&gt;({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
-    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}
-  {"}"},
+    <pre><code><span class="kw">const</span> limiter = createHitLimit&lt;&#123; plan: string &#125;&gt;(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span> &#125;,
+    pro: &#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;
+  &#125;,
   tier: (request, context) =&gt; context.plan,
   key: (request) =&gt; request.headers.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) ?? <span class="str">'anon'</span>,
   skip: (request) =&gt; <span class="kw">new</span> <span class="fn">URL</span>(request.url).pathname === <span class="str">'/health'</span>
-{"}"})
+&#125;)
 
-<span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(request, {"{"} plan: <span class="str">'pro'</span> {"}"})</code></pre>
+<span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(request, &#123; plan: <span class="str">'pro'</span> &#125;)</code></pre>
   </div>
 
   <h2 id="error-handling">Error Handling</h2>
 
-  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to let the request through, or <code>'deny'</code> to get a 429 <code>Response</code> with the body <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Errors thrown by <code>skip</code> propagate to the caller.</p>
+  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to let the request through, or <code>'deny'</code> to get a 429 <code>Response</code> with the body <code>&#123; hitlimit: true, message: 'Rate limit error' &#125;</code>. Errors thrown by <code>skip</code> propagate to the caller.</p>
 
   <h2 id="sync">Synchronous Results</h2>
 
@@ -174,7 +173,7 @@ Deno.<span class="fn">serve</span>(<span class="fn">withHitLimit</span>(
 
   <h2 id="stores">Stores on Serverless and Edge Runtimes</h2>
 
-  <p><strong>For production on an edge runtime, use the <a href="/docs/stores/upstash">Upstash store</a>.</strong> It talks to Upstash Redis with <code>fetch</code> only, has no dependencies, and shares counts across every instance and region. On Cloudflare Workers, the <a href="/docs/stores/cloudflare">Durable Objects store</a> does the same without an external database. Both stores are tested only locally (the Upstash store against a Redis REST emulator on Node.js, Bun and workerd via Miniflare; the Durable Objects store in Miniflare), not against the hosted Upstash service or a deployed Worker.</p>
+  <p><strong>For production on an edge runtime, use the <a href="/docs/stores/upstash">Upstash store</a>.</strong> It talks to Upstash Redis with <code>fetch</code> only, has no dependencies, and shares counts across every instance and region. On Cloudflare Workers, the <a href="/docs/stores/cloudflare">Durable Objects store</a> does the same without an external database. Both stores are tested only locally (the Upstash store against a Redis REST emulator on Node.js and workerd via Miniflare; the Durable Objects store in Miniflare), not against the hosted Upstash service or a deployed Worker.</p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Cloudflare Worker with Upstash</span></div>
@@ -223,7 +222,7 @@ export async function POST(request: Request) {
   <ul>
     <li><a href="/docs/configuration/options">Configuration Options</a> - All available options</li>
     <li><a href="/docs/stores/custom">Custom Stores</a> - Implement the store interface</li>
-    <li><a href="/docs/adapters/hono">Hono Adapter</a> - Hono on Node.js and Bun</li>
+    <li><a href="/docs/adapters/hono">Hono Adapter</a></li>
   </ul>
 </DocsLayout>
 

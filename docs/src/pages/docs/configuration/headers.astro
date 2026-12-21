@@ -30,11 +30,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Send only the standard headers using the IETF <code>RateLimit-*</code> naming (no <code>X-</code> prefix):</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">true</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
-{"}"})
+  headers: &#123; standard: <span class="kw">true</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> &#125;
+&#125;)
 
 <span class="cm">// Each response includes:</span>
 <span class="cm">// RateLimit-Limit: 100</span>
@@ -63,11 +63,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   </table>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="str">'draft-8'</span>, legacy: <span class="kw">false</span> {"}"}
-{"}"})
+  headers: &#123; standard: <span class="str">'draft-8'</span>, legacy: <span class="kw">false</span> &#125;
+&#125;)
 
 <span class="cm">// Each response includes:</span>
 <span class="cm">// RateLimit: "default";r=95;t=42</span>
@@ -88,11 +88,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Send only the legacy <code>X-RateLimit-*</code> headers for compatibility with older clients:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">true</span>, retryAfter: <span class="kw">false</span> {"}"}
-{"}"})
+  headers: &#123; standard: <span class="kw">false</span>, legacy: <span class="kw">true</span>, retryAfter: <span class="kw">false</span> &#125;
+&#125;)
 
 <span class="cm">// Each response includes:</span>
 <span class="cm">// X-RateLimit-Limit: 100</span>
@@ -105,11 +105,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p><code>Retry-After</code> tells rate-limited clients how many seconds to wait. It is on by default and only sent on 429 responses. To send only <code>Retry-After</code>:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">true</span> {"}"}
-{"}"})
+  headers: &#123; standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">true</span> &#125;
+&#125;)
 
 <span class="cm">// On 429 responses only:</span>
 <span class="cm">// Retry-After: 42  (seconds until window resets, or until the ban expires when banned)</span></code></pre>
@@ -120,15 +120,15 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Set any combination of the three fields. This example is the same as the default:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"}
+  headers: &#123;
     standard: <span class="kw">true</span>,    <span class="cm">// RateLimit-* (IETF)</span>
     legacy: <span class="kw">true</span>,      <span class="cm">// X-RateLimit-* (legacy)</span>
     retryAfter: <span class="kw">true</span>  <span class="cm">// Retry-After on 429</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="disable-headers">Disable All Headers</h2>
@@ -136,11 +136,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>All headers are on by default. Set every field to <code>false</code> to send no rate limit headers:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
-{"}"})</code></pre>
+  headers: &#123; standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="ban-headers">Ban Headers</h2>

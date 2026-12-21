@@ -27,19 +27,19 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       </div>
       <span class="code-filename">server.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
     <span class="kw">const</span> response = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
     <span class="kw">if</span> (response) <span class="kw">return</span> response
 
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello World!'</span>)
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="route-based">Route-Based Rate Limiting</h2>
@@ -55,33 +55,33 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">routes.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
 <span class="cm">// Different limiters for different endpoints</span>
-<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
-<span class="kw">const</span> authLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
-<span class="kw">const</span> uploadLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1h'</span> {"}"})
+<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
+<span class="kw">const</span> authLimiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'15m'</span> &#125;)
+<span class="kw">const</span> uploadLimiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1h'</span> &#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
     <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
 
     <span class="cm">// Select limiter based on route</span>
     <span class="kw">let</span> limiter = apiLimiter
-    <span class="kw">if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/auth'</span>)) {"{"}
+    <span class="kw">if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/auth'</span>)) &#123;
       limiter = authLimiter
-    {"}"} <span class="kw">else if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/upload'</span>)) {"{"}
+    &#125; <span class="kw">else if</span> (url.pathname.<span class="fn">startsWith</span>(<span class="str">'/upload'</span>)) &#123;
       limiter = uploadLimiter
-    {"}"}
+    &#125;
 
     <span class="kw">const</span> response = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
     <span class="kw">if</span> (response) <span class="kw">return</span> response
 
     <span class="cm">// Route handling...</span>
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="ip-extraction">IP Address Extraction</h2>
@@ -97,13 +97,13 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">ip-extraction.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
 <span class="cm">// Behind Cloudflare: CF-Connecting-IP</span>
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  fetch: <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>))
-{"}"})</code></pre>
+  fetch: <span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> &#125;, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>))
+&#125;)</code></pre>
   </div>
 
   <h2 id="websockets">WebSocket Support</h2>
@@ -119,29 +119,29 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">websocket.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> wsLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> wsLimiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1m'</span> &#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
-    <span class="kw">if</span> (req.headers.<span class="fn">get</span>(<span class="str">'upgrade'</span>) === <span class="str">'websocket'</span>) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
+    <span class="kw">if</span> (req.headers.<span class="fn">get</span>(<span class="str">'upgrade'</span>) === <span class="str">'websocket'</span>) &#123;
       <span class="kw">const</span> response = <span class="kw">await</span> wsLimiter.<span class="fn">check</span>(req, server)
       <span class="kw">if</span> (response) <span class="kw">return</span> response
 
       server.<span class="fn">upgrade</span>(req)
       <span class="kw">return</span>
-    {"}"}
+    &#125;
 
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Use WebSocket'</span>)
-  {"}"},
-  websocket: {"{"}
-    <span class="fn">message</span>(ws, msg) {"{"}
-      ws.<span class="fn">send</span>(<span class="str">`Echo: ${"{"}msg{"}"}`</span>)
-    {"}"}
-  {"}"}
-{"}"})</code></pre>
+  &#125;,
+  websocket: &#123;
+    <span class="fn">message</span>(ws, msg) &#123;
+      ws.<span class="fn">send</span>(<span class="str">`Echo: $&#123;msg&#125;`</span>)
+    &#125;
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <p>The handler wrapped by <code>hitlimit(options, handler)</code> may also upgrade the connection itself and return <code>undefined</code>, as Bun expects after <code>server.upgrade(req)</code>. The limiter counts the upgrade request and passes the <code>undefined</code> through unchanged: no headers are added and, with <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, nothing is refunded for it.</p>
@@ -159,18 +159,18 @@ Bun.<span class="fn">serve</span>({"{"}
 
   <h2 id="error-handling">Error Handling</h2>
 
-  <p><code>check()</code> catches store and key-function errors itself and hands them to <code>onStoreError</code>. That handler returns <code>'allow'</code> (fail-open, the default) or <code>'deny'</code>, which sends a 429 <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Use it rather than wrapping <code>check()</code> in try/catch:</p>
+  <p><code>check()</code> catches store and key-function errors itself and hands them to <code>onStoreError</code>. That handler returns <code>'allow'</code> (fail-open, the default) or <code>'deny'</code>, which sends a 429 <code>&#123; hitlimit: true, message: 'Rate limit error' &#125;</code>. Use it rather than wrapping <code>check()</code> in try/catch:</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  <span class="fn">onStoreError</span>(error) {"{"}
+  <span class="fn">onStoreError</span>(error) &#123;
     <span class="cm">// Log error but allow request (fail-open)</span>
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, error)
     <span class="kw">return</span> <span class="str">'allow'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="get-reset">Reading, Resetting and Refunding</h2>
@@ -187,7 +187,7 @@ Bun.<span class="fn">serve</span>({"{"}
 Bun.serve({ port: 3000, fetch })`}</code></pre>
   </div>
 
-  <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+  <p>See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

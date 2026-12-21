@@ -33,7 +33,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   </ul>
 
   <p>
-    The store is tested against KiviDB 1.3.0 (<code>kividb/kividb:v1.3.0-lua</code>) on Node.js and Bun.
+    The store is tested against KiviDB 1.3.0 (<code>kividb/kividb:v1.3.0-lua</code>) on <span data-runtime-inline="node">Node.js</span><span data-runtime-inline="bun">Bun</span>.
   </p>
 
   <h2 id="installation">Installation</h2>
@@ -66,25 +66,38 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     </thead>
     <tbody>
       <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>KiviDB connection URL (uses the <code>redis://</code> scheme). KiviDB listens on port 6380 by default, so set this explicitly.</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>&#123;</code> or <code>&#125;</code></td></tr>
       <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>connectTimeout</code> and times commands, unless <code>redisOptions</code> sets <code>connectTimeout</code> / <code>commandTimeout</code>. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
       <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
 
-  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. The <code>cluster</code> option (see <a href="/docs/stores/redis#cluster">Redis Cluster</a>) is accepted but has not been tested with KiviDB. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:{"{"}&lt;key&gt;{"}"}:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
+  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. The <code>cluster</code> option (see <a href="/docs/stores/redis#cluster">Redis Cluster</a>) is accepted but has not been tested with KiviDB. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:&#123;&lt;key&gt;&#125;:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
 
   <h2 id="migration-from-redis">Migration from Redis</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code>// Before (Redis)
-import {"{"} redisStore {"}"} from '@joint-ops/hitlimit/stores/redis'
-const store = redisStore({"{"} url: 'redis://localhost:6379' {"}"})
+import &#123; redisStore &#125; from '@joint-ops/hitlimit/stores/redis'
+const store = redisStore(&#123; url: 'redis://localhost:6379' &#125;)
 
 // After (KiviDB) — same URL scheme and options; note the port
-import {"{"} kividbStore {"}"} from '@joint-ops/hitlimit/stores/kividb'
-const store = kividbStore({"{"} url: 'redis://localhost:6380' {"}"})</code></pre>
+import &#123; kividbStore &#125; from '@joint-ops/hitlimit/stores/kividb'
+const store = kividbStore(&#123; url: 'redis://localhost:6380' &#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>// Before (Redis)
+import &#123; redisStore &#125; from '@joint-ops/hitlimit-bun/stores/redis'
+const store = redisStore(&#123; url: 'redis://localhost:6379' &#125;)
+
+// After (KiviDB) — same URL scheme and options; note the port
+import &#123; kividbStore &#125; from '@joint-ops/hitlimit-bun/stores/kividb'
+const store = kividbStore(&#123; url: 'redis://localhost:6380' &#125;)</code></pre>
+  </div>
   </div>
 
   <h2 id="characteristics">Characteristics</h2>

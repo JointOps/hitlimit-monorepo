@@ -39,7 +39,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
     <tbody>
       <tr><td><code>db</code></td><td>Db</td><td>-</td><td>A MongoDB <code>Db</code> instance from <code>MongoClient.db()</code> (required)</td></tr>
       <tr><td><code>collectionPrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit collection names</td></tr>
-      <tr><td><code>skipIndexCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic TTL and unique index creation on startup (if the database cannot be reached then, the next store call tries again). If you skip it, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all five collections (<code>_hits</code>, <code>_bans</code>, <code>_violations</code>, <code>_buckets</code>, <code>_sliding</code>) yourself — the unique index is required for correct counting, and without the TTL index expired documents are never deleted.</td></tr>
+      <tr><td><code>skipIndexCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic TTL and unique index creation on startup (if the database cannot be reached then, the next store call tries again). If you skip it, you must create <code>&#123; key: 1 &#125;, &#123; unique: true &#125;</code> and <code>&#123; expireAt: 1 &#125;, &#123; expireAfterSeconds: 0 &#125;</code> on all five collections (<code>_hits</code>, <code>_bans</code>, <code>_violations</code>, <code>_buckets</code>, <code>_sliding</code>) yourself — the unique index is required for correct counting, and without the TTL index expired documents are never deleted.</td></tr>
     </tbody>
   </table>
 
@@ -54,9 +54,9 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <div class="code-block">
     <pre><code><span class="cm">// TTL indexes created automatically:</span>
-{"{"} expireAt: <span class="num">1</span> {"}"}, {"{"} expireAfterSeconds: <span class="num">0</span> {"}"}
+&#123; expireAt: <span class="num">1</span> &#125;, &#123; expireAfterSeconds: <span class="num">0</span> &#125;
 <span class="cm">// Unique key indexes for upsert operations:</span>
-{"{"} key: <span class="num">1</span> {"}"}, {"{"} unique: <span class="kw">true</span> {"}"}</code></pre>
+&#123; key: <span class="num">1</span> &#125;, &#123; unique: <span class="kw">true</span> &#125;</code></pre>
   </div>
 
   <h2 id="schema">Schema</h2>
@@ -65,19 +65,19 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <div class="code-block">
     <pre><code><span class="cm">// hitlimit_hits</span>
-{"{"} key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}
+&#123; key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> &#125;
 
 <span class="cm">// hitlimit_bans</span>
-{"{"} key: <span class="str">"string"</span>, expiresAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}
+&#123; key: <span class="str">"string"</span>, expiresAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> &#125;
 
 <span class="cm">// hitlimit_violations</span>
-{"{"} key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}
+&#123; key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> &#125;
 
 <span class="cm">// hitlimit_buckets (token buckets, added in 2.0)</span>
-{"{"} key: <span class="str">"string"</span>, tokens: <span class="num">number</span>, updatedAt: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> {"}"}
+&#123; key: <span class="str">"string"</span>, tokens: <span class="num">number</span>, updatedAt: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> &#125;
 
 <span class="cm">// hitlimit_sliding (sliding windows, added in 2.0)</span>
-{"{"} key: <span class="str">"string"</span>, win: <span class="num">number</span>, ms: <span class="num">number</span>, curr: <span class="num">number</span>, prev: <span class="num">number</span>, ts: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> {"}"}</code></pre>
+&#123; key: <span class="str">"string"</span>, win: <span class="num">number</span>, ms: <span class="num">number</span>, curr: <span class="num">number</span>, prev: <span class="num">number</span>, ts: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> &#125;</code></pre>
   </div>
 
   <h2 id="mongodb-atlas">MongoDB Atlas</h2>
@@ -91,9 +91,10 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 <span class="kw">await</span> client.<span class="fn">connect</span>()
 <span class="kw">const</span> db = client.<span class="fn">db</span>(<span class="str">'myapp'</span>)
 
-<span class="fn">mongoStore</span>({"{"} db {"}"})</code></pre>
+<span class="fn">mongoStore</span>(&#123; db &#125;)</code></pre>
   </div>
 
+  <div data-runtime-content="bun">
   <h2 id="bun-compatibility">Bun Compatibility</h2>
 
   <p>
@@ -107,6 +108,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   </ul>
 
   <p><strong>Recommendation:</strong> For production MongoDB with TLS, use Node.js. For localhost/non-TLS development or testing, Bun works reliably. Node.js has no such limitations.</p>
+  </div>
 
   <h2 id="characteristics">Characteristics</h2>
 

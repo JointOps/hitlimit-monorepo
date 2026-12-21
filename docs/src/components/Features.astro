@@ -1,103 +1,54 @@
 ---
-import BenchmarkNote from './BenchmarkNote.astro';
-import { pairing, vsText, bundleText } from '../data/benchmarks';
-
-const express = pairing('node', 'express', 'memory', 'express-rate-limit');
-const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
-const nodeBundle = bundleText('node');
-
-const benchFigures = [
-  express && `${vsText(express)} ops/sec against express-rate-limit through Express.`,
-  elysia && `${vsText(elysia)} against elysia-rate-limit on Elysia.`,
-].filter(Boolean).join(' ');
-
+/** Landing page: what the library does, one line each. No benchmark figures here. */
 const features = [
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    title: 'Benchmarked, Not Claimed',
-    description: `${benchFigures ? `${benchFigures} ` : ''}Frameworks, stores and competitors measured with open benchmarks you can run yourself; the benchmarks page lists what was and was not measured.`,
-    color: 'cyan',
+    title: 'One line to set up',
+    body: "hitlimit({ limit: 100, window: '1m' }) is a complete setup. Windows are written the way you say them: '30s', '15m', '1d'.",
   },
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    title: 'One Line to Protect',
-    description: `hitlimit({ limit: 100, window: '1m' }) — that's your entire setup. Human-readable windows, sensible defaults, done.`,
-    color: 'purple',
+    title: 'Three algorithms',
+    body: 'Fixed window, sliding window and token bucket, switched with one option on every built-in store.',
   },
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05M12 22.08V12"/></svg>`,
-    title: 'Ships Nothing Extra',
-    description: `${nodeBundle ? `Entry file ${nodeBundle}. ` : ''}No third-party runtime dependencies. Tree-shakeable — you only pay for what you import.`,
-    color: 'cyan',
+    title: 'Plans and tiers',
+    body: 'Free, Pro and Enterprise limits in one config object, picked per request by a function you write.',
   },
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75"/></svg>`,
-    title: 'Built-in SaaS Tiers',
-    description: 'Define Free, Pro, and Enterprise limits in one config object. No manual routing, no separate middleware instances.',
-    color: 'purple',
+    title: 'Bans, weights and queues',
+    body: 'Ban repeat offenders, charge expensive routes more than cheap ones, or hold a request briefly instead of answering 429.',
   },
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>`,
-    title: 'Your Framework, Covered',
-    description: '11 adapters: Express, Fastify, Hono, NestJS, Koa, h3, Node.js HTTP and Web Request/Response handlers on Node.js; Bun.serve, Elysia and Hono on Bun. Drop in and go.',
-    color: 'cyan',
+    title: 'Stays up when the store is down',
+    body: 'A fallback store takes over while Redis or your database is unreachable, then hands back when it returns.',
   },
   {
-    icon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-    title: 'Auto-Ban Abusers',
-    description: 'Automatic bans for repeat offenders. Configurable thresholds and durations. Your API fights back.',
-    color: 'purple',
+    title: 'IPv6 handled for you',
+    body: 'IPv6 clients are grouped by /56 network by default, so one user cannot dodge a limit by rotating addresses.',
   },
 ];
 ---
 
-<section class="py-24 px-4">
-  <div class="max-w-7xl mx-auto">
-    <!-- Section header -->
-    <div class="text-center mb-16 reveal">
-      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-4">
-        Why <span class="gradient-text">switch to hitlimit</span>
+<section class="py-20 px-4 section-divider">
+  <div class="max-w-5xl mx-auto">
+    <div class="text-center mb-10">
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">
+        The hard parts, <span class="gradient-text">already done</span>
       </h2>
-      <p class="text-lg text-[var(--color-text-secondary)] max-w-2xl mx-auto">
-        Less code, measured throughput, and every store from memory to Postgres. Here's what you get out of the box.
+      <p class="text-[var(--color-text-secondary)] max-w-2xl mx-auto">
+        Sensible defaults out of the box. Every one of these is a single option.
       </p>
     </div>
-
-    <!-- Features grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 reveal-stagger">
-      {features.map((feature, i) => (
-        <div class={`reveal-child group relative p-8 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-500 hover:border-${feature.color === 'cyan' ? '[rgba(0,229,255,0.3)]' : '[rgba(168,85,247,0.3)]'} hover:-translate-y-2 hover:shadow-2xl`}>
-          <!-- Gradient background on hover -->
-          <div class={`absolute inset-0 rounded-2xl bg-gradient-to-br ${feature.color === 'cyan' ? 'from-[rgba(0,229,255,0.1)]' : 'from-[rgba(168,85,247,0.1)]'} to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500`}></div>
-
-          <!-- Content -->
-          <div class="relative">
-            <!-- Icon -->
-            <div class={`w-14 h-14 rounded-xl ${feature.color === 'cyan' ? 'bg-[rgba(0,229,255,0.1)]' : 'bg-[rgba(168,85,247,0.1)]'} flex items-center justify-center mb-6 transition-all duration-500 group-hover:scale-110 group-hover:shadow-[0_0_30px_${feature.color === 'cyan' ? 'rgba(0,229,255,0.3)' : 'rgba(168,85,247,0.3)'}]`}>
-              <div class={`w-7 h-7 ${feature.color === 'cyan' ? 'text-[var(--color-accent)]' : 'text-[var(--color-accent-secondary)]'}`} set:html={feature.icon} />
-            </div>
-
-            <!-- Title -->
-            <h3 class="text-xl font-semibold mb-3 text-white">{feature.title}</h3>
-
-            <!-- Description -->
-            <p class="text-[var(--color-text-secondary)] leading-relaxed">{feature.description}</p>
-          </div>
+    <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      {features.map((f) => (
+        <div class="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] p-5">
+          <h3 class="text-base font-semibold text-white mb-1.5">{f.title}</h3>
+          <p class="text-sm leading-relaxed text-[var(--color-text-secondary)]">{f.body}</p>
         </div>
       ))}
     </div>
-    {benchFigures && (
-      <div class="max-w-3xl mx-auto mt-8 text-center">
-        <BenchmarkNote variant="compact" />
-      </div>
-    )}
+    <p class="text-center text-sm text-[var(--color-text-secondary)] mt-6">
+      <a href="/docs/quick-start" data-runtime-content="node" class="text-[var(--color-accent)] hover:underline underline-offset-2">Node.js quick start →</a>
+      <a href="/docs/bun/quick-start" data-runtime-content="bun" class="text-[var(--color-accent)] hover:underline underline-offset-2">Bun quick start →</a>
+    </p>
   </div>
 </section>
-
-<style>
-  @media (hover: none) {
-    .group:active {
-      transform: none !important;
-    }
-  }
-</style>

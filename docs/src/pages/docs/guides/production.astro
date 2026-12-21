@@ -28,8 +28,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><td>Multiple instances (high-throughput)</td><td>dragonflyStore</td><td>Multi-threaded Redis alternative</td></tr>
       <tr><td>Multiple instances (KiviDB)</td><td>kividbStore</td><td>Rust Redis-compatible; needs a Lua-enabled build</td></tr>
       <tr><td>Multiple instances (no Redis)</td><td>postgresStore</td><td>Use existing Postgres DB</td></tr>
-      <tr><td>Edge / serverless (Workers, Deno, Vercel Edge)</td><td><a href="/docs/stores/upstash">upstashStore</a></td><td>Upstash Redis over REST, <code>fetch</code> only. Tested on Node.js, Bun and workerd (Miniflare) against a REST emulator, not on Deno, Vercel Edge or the hosted service</td></tr>
-      <tr><td>Cloudflare Workers, no external database</td><td><a href="/docs/stores/cloudflare">durableObjectStore</a></td><td>One Durable Object per key; Node.js package. Tested in Miniflare only, not on a deployed Worker</td></tr>
+      <tr><td>Edge / serverless (Workers, Deno, Vercel Edge)</td><td><a href="/docs/stores/upstash">upstashStore</a></td><td>Upstash Redis over REST, <code>fetch</code> only. Tested on <span data-runtime-inline="node">Node.js</span><span data-runtime-inline="bun">Bun</span> and workerd (Miniflare) against a REST emulator, not on Deno, Vercel Edge or the hosted service</td></tr>
+      <tr data-runtime-content="node"><td>Cloudflare Workers, no external database</td><td><a href="/docs/stores/cloudflare">durableObjectStore</a></td><td>One Durable Object per key; Node.js package. Tested in Miniflare only, not on a deployed Worker</td></tr>
     </tbody>
   </table>
 
@@ -60,42 +60,42 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <div data-runtime-content="node">
     <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+      <pre><code><span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
-<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"})
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"})
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;)
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store &#125;)
 
-process.<span class="fn">on</span>(<span class="str">'SIGTERM'</span>, <span class="kw">async</span> () => {"{"}
+process.<span class="fn">on</span>(<span class="str">'SIGTERM'</span>, <span class="kw">async</span> () => &#123;
   <span class="kw">await</span> store.<span class="fn">shutdown</span>?.()  <span class="cm">// Redis store: closes the ioredis connection</span>
   process.<span class="fn">exit</span>(<span class="num">0</span>)
-{"}"})</code></pre>
+&#125;)</code></pre>
     </div>
   </div>
 
   <div data-runtime-content="bun">
     <div class="code-block">
-      <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+      <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} url: Bun.env.REDIS_URL {"}"})
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store {"}"})
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; url: Bun.env.REDIS_URL &#125;)
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, store &#125;)
 
-<span class="kw">const</span> server = Bun.<span class="fn">serve</span>({"{"}
+<span class="kw">const</span> server = Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, srv) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, srv) &#123;
     <span class="cm">// check() returns a ready-made 429 Response, or null when allowed</span>
     <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, srv)
     <span class="kw">if</span> (limited) <span class="kw">return</span> limited
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
-  {"}"}
-{"}"})
+  &#125;
+&#125;)
 
 <span class="cm">// Graceful shutdown on SIGINT (Ctrl+C)</span>
-process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span class="kw">async</span> () => {"{"}
+process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span class="kw">async</span> () => &#123;
   server.<span class="fn">stop</span>()
   <span class="kw">await</span> store.<span class="fn">shutdown</span>?.()
   process.<span class="fn">exit</span>(<span class="num">0</span>)
-{"}"})</code></pre>
+&#125;)</code></pre>
     </div>
   </div>
 
@@ -105,26 +105,26 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
 
   <div class="code-block">
     <pre><code><span class="cm">// Fail-open: Allow requests when Redis is down</span>
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store,
-  <span class="fn">onStoreError</span>(err, req) {"{"}
+  <span class="fn">onStoreError</span>(err, req) &#123;
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, err)
     <span class="kw">return</span> <span class="str">'allow'</span>  <span class="cm">// Let request through (this is also the default)</span>
-  {"}"}
-{"}"})
+  &#125;
+&#125;)
 
 <span class="cm">// Fail-closed: Block requests when store is unavailable</span>
-<span class="kw">const</span> strictLimiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> strictLimiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   store,
-  <span class="fn">onStoreError</span>(err, req) {"{"}
+  <span class="fn">onStoreError</span>(err, req) &#123;
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, err)
     <span class="kw">return</span> <span class="str">'deny'</span>  <span class="cm">// Block request</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <p class="note">
@@ -142,7 +142,7 @@ process.<span class="fn">on</span>(<span class="str">'SIGINT'</span>, <span clas
     <strong>How it behaves:</strong> without <code>onStoreError</code> the limiter fails open (<code>'allow'</code>).
     The handler is called for any error thrown while checking the limit, including errors thrown by your own
     <code>key</code> function or <code>response</code> formatter. A <code>'deny'</code> answers with status 429 and the fixed body
-    <code>{"{"}"hitlimit":true,"message":"Rate limit error"{"}"}</code>, without your custom <code>response</code>.
+    <code>&#123;"hitlimit":true,"message":"Rate limit error"&#125;</code>, without your custom <code>response</code>.
     This applies to synchronous stores (memory, SQLite) as well as network stores, on every adapter.
     Errors thrown by a <code>skip</code> function are not passed to <code>onStoreError</code>; they propagate to the framework.
   </p>
@@ -172,21 +172,21 @@ X-RateLimit-Ban: true  <span class="cm">// Only when the key is banned (ban opti
 X-RateLimit-Ban-Expires: <span class="num">1640001800</span></code></pre>
   </div>
 
-  <p>Turn groups off with <code>headers: {"{"} standard, legacy, retryAfter {"}"}</code> (each defaults to <code>true</code>).</p>
+  <p>Turn groups off with <code>headers: &#123; standard, legacy, retryAfter &#125;</code> (each defaults to <code>true</code>).</p>
 
   <h2 id="custom-response">Custom Error Responses</h2>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   <span class="cm">// Status is always 429; limit, remaining and resetIn are added to an object response</span>
-  response: {"{"}
+  response: &#123;
     error: <span class="str">'rate_limit_exceeded'</span>,
     message: <span class="str">'Too many requests. Please try again later.'</span>,
     documentation: <span class="str">'https://api.example.com/docs/rate-limits'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="behind-proxy">Behind a Load Balancer</h2>
@@ -202,12 +202,16 @@ X-RateLimit-Ban-Expires: <span class="num">1640001800</span></code></pre>
     bun='<span class="cm">// One load balancer that appends to X-Forwarded-For</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }, handler)\n\n<span class="cm">// Or a platform: &#39;cloudflare&#39;, &#39;vercel&#39;, &#39;fly&#39;, &#39;aws&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;fly&#39;</span> }, handler)'
   />
 
-  <p class="note">
+  <p class="note" data-runtime-content="node">
     <strong>Without <code>trustProxy</code></strong> the default key is the connection address: Express and NestJS use <code>req.ip</code>
     (so <code>app.set('trust proxy', n)</code> still works), Fastify uses <code>request.ip</code>, Koa uses <code>ctx.ip</code>, h3 uses
-    <code>getRequestIP(event)</code>, the Hono adapters use the server's connection address, and <code>Bun.serve</code> and Elysia use
-    <code>server.requestIP()</code>. The Web adapter has no connection address and keeps reading the first <code>X-Forwarded-For</code>
+    <code>getRequestIP(event)</code>, and the Hono adapter uses the server's connection address. The Web adapter has no connection address and keeps reading the first <code>X-Forwarded-For</code>
     entry, with a warning, until you set <code>trustProxy</code> or <code>key</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>
+    for every adapter and platform.
+  </p>
+  <p class="note" data-runtime-content="bun">
+    <strong>Without <code>trustProxy</code></strong> the default key is the connection address: <code>Bun.serve</code> and Elysia use
+    <code>server.requestIP()</code>, and the Hono adapter uses the server's connection address. See <a href="/docs/guides/proxies">Behind a Proxy</a>
     for every adapter and platform.
   </p>
 

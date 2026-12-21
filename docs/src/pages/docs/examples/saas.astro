@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
@@ -9,11 +8,6 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   keywords="saas rate limit, api tier limits, subscription rate limiting, per workspace rate limit, express rate limit saas, nestjs rate limit saas"
 >
   <h1>SaaS API Rate Limiting</h1>
-  <RuntimeBanner
-    currentRuntime="node"
-    counterpartHref="/docs/bun/examples/saas"
-    counterpartLabel="Bun SaaS Example"
-  />
 
   <p>
     A complete example for a project management tool like Linear or Asana with tiered rate limits
@@ -32,77 +26,77 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/middleware/rate-limit.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
 <span class="cm">// Tier configuration from your pricing page</span>
-<span class="kw">const</span> TIER_LIMITS = {"{"}
-  free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-  pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-  enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-{"}"} <span class="kw">as const</span>
+<span class="kw">const</span> TIER_LIMITS = &#123;
+  free: &#123; limit: <span class="num">100</span>, window: <span class="str">'1h'</span> &#125;,
+  pro: &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+  enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+&#125; <span class="kw">as const</span>
 
-<span class="kw">export const</span> apiRateLimit = <span class="fn">hitlimit</span>({"{"}
-  store: <span class="fn">redisStore</span>({"{"}
+<span class="kw">export const</span> apiRateLimit = <span class="fn">hitlimit</span>(&#123;
+  store: <span class="fn">redisStore</span>(&#123;
     url: process.env.REDIS_URL,
     keyPrefix: <span class="str">'ratelimit:api:'</span>
-  {"}"}),
+  &#125;),
 
   tiers: TIER_LIMITS,
 
   <span class="cm">// Get tier from authenticated user</span>
-  tier: (req) => {"{"}
+  tier: (req) => &#123;
     <span class="kw">const</span> user = req.user <span class="cm">// From auth middleware</span>
     <span class="kw">if</span> (!user) <span class="kw">return</span> <span class="str">'free'</span>
     <span class="kw">return</span> user.subscription?.tier || <span class="str">'free'</span>
-  {"}"},
+  &#125;,
 
   <span class="cm">// Rate limit by workspace, not individual user</span>
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="kw">const</span> user = req.user
     <span class="kw">if</span> (!user) <span class="kw">return</span> req.ip
-    <span class="kw">return</span> <span class="str">`workspace:</span>${"{"}user.workspaceId{"}"}<span class="str">`</span>
-  {"}"},
+    <span class="kw">return</span> <span class="str">`workspace:</span>$&#123;user.workspaceId&#125;<span class="str">`</span>
+  &#125;,
 
   <span class="cm">// Custom response matching your API style</span>
-  response: (info) => ({"{"}
-    error: {"{"}
+  response: (info) => (&#123;
+    error: &#123;
       code: <span class="str">'RATE_LIMITED'</span>,
       message: <span class="str">'API rate limit exceeded'</span>,
-      details: {"{"}
+      details: &#123;
         limit: info.limit,
         remaining: info.remaining,
         resetAt: <span class="kw">new</span> <span class="fn">Date</span>(info.resetAt).<span class="fn">toISOString</span>(),
         upgradeUrl: info.limit {"<"} <span class="num">5000</span>
           ? <span class="str">'https://yourapp.com/pricing'</span>
           : <span class="kw">undefined</span>
-      {"}"}
-    {"}"}
-  {"}"}),
+      &#125;
+    &#125;
+  &#125;),
 
   <span class="cm">// Fail open for non-critical endpoints</span>
-  onStoreError: (error, req) => {"{"}
+  onStoreError: (error, req) => &#123;
     console.<span class="fn">error</span>(<span class="str">'Rate limit store error:'</span>, error)
 
     <span class="cm">// Critical endpoints fail closed</span>
-    <span class="kw">if</span> (req.path.<span class="fn">includes</span>(<span class="str">'/billing'</span>) || req.path.<span class="fn">includes</span>(<span class="str">'/admin'</span>)) {"{"}
+    <span class="kw">if</span> (req.path.<span class="fn">includes</span>(<span class="str">'/billing'</span>) || req.path.<span class="fn">includes</span>(<span class="str">'/admin'</span>)) &#123;
       <span class="kw">return</span> <span class="str">'deny'</span>
-    {"}"}
+    &#125;
 
     <span class="cm">// Non-critical fail open</span>
     <span class="kw">return</span> <span class="str">'allow'</span>
-  {"}"},
+  &#125;,
 
   <span class="cm">// Skip rate limiting for webhooks and health checks</span>
-  skip: (req) => {"{"}
+  skip: (req) => &#123;
     <span class="kw">if</span> (req.path === <span class="str">'/health'</span>) <span class="kw">return</span> <span class="kw">true</span>
     <span class="kw">if</span> (req.path.<span class="fn">startsWith</span>(<span class="str">'/webhooks/'</span>)) <span class="kw">return</span> <span class="kw">true</span>
-    <span class="kw">if</span> (req.headers[<span class="str">'x-internal-service'</span>] === process.env.INTERNAL_SECRET) {"{"}
+    <span class="kw">if</span> (req.headers[<span class="str">'x-internal-service'</span>] === process.env.INTERNAL_SECRET) &#123;
       <span class="kw">return</span> <span class="kw">true</span>
-    {"}"}
+    &#125;
     <span class="kw">return</span> <span class="kw">false</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="stricter-limits">Stricter Limits for Expensive Operations</h2>
@@ -110,30 +104,30 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
   <div class="code-block">
     <div class="code-header"><span class="code-label">Search Rate Limit</span></div>
     <pre><code><span class="cm">// Stricter limit for expensive operations</span>
-<span class="kw">export const</span> searchRateLimit = <span class="fn">hitlimit</span>({"{"}
-  store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
+<span class="kw">export const</span> searchRateLimit = <span class="fn">hitlimit</span>(&#123;
+  store: <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;),
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
   <span class="cm">// Namespace the key: limiters on the same store and prefix share counters for equal keys</span>
-  key: (req) => <span class="str">`search:</span>${"{"}req.user?.id || req.ip{"}"}<span class="str">`</span>,
-  response: () => ({"{"}
-    error: {"{"}
+  key: (req) => <span class="str">`search:</span>$&#123;req.user?.id || req.ip&#125;<span class="str">`</span>,
+  response: () => (&#123;
+    error: &#123;
       code: <span class="str">'SEARCH_RATE_LIMITED'</span>,
       message: <span class="str">'Too many search requests. Please wait a moment.'</span>
-    {"}"}
-  {"}"})
-{"}"})</code></pre>
+    &#125;
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Export Rate Limit</span></div>
     <pre><code><span class="cm">// Very strict limit for exports (expensive operation)</span>
-<span class="kw">export const</span> exportRateLimit = <span class="fn">hitlimit</span>({"{"}
-  store: <span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL {"}"}),
+<span class="kw">export const</span> exportRateLimit = <span class="fn">hitlimit</span>(&#123;
+  store: <span class="fn">redisStore</span>(&#123; url: process.env.REDIS_URL &#125;),
   limit: <span class="num">5</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => <span class="str">`export:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
-{"}"})</code></pre>
+  key: (req) => <span class="str">`export:</span>$&#123;req.user?.workspaceId || req.ip&#125;<span class="str">`</span>
+&#125;)</code></pre>
   </div>
 
   <p>
@@ -146,8 +140,8 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/routes/api.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Router {"}"} <span class="kw">from</span> <span class="str">'express'</span>
-<span class="kw">import</span> {"{"} apiRateLimit, searchRateLimit, exportRateLimit {"}"} <span class="kw">from</span> <span class="str">'../middleware/rate-limit'</span>
+    <pre><code><span class="kw">import</span> &#123; Router &#125; <span class="kw">from</span> <span class="str">'express'</span>
+<span class="kw">import</span> &#123; apiRateLimit, searchRateLimit, exportRateLimit &#125; <span class="kw">from</span> <span class="str">'../middleware/rate-limit'</span>
 
 <span class="kw">const</span> router = <span class="fn">Router</span>()
 
@@ -174,70 +168,70 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/rate-limit/rate-limit.module.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Module, Global {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} ConfigService {"}"} <span class="kw">from</span> <span class="str">'@nestjs/config'</span>
-<span class="kw">import</span> {"{"} HitLimitModule {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; Module, Global &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; ConfigService &#125; <span class="kw">from</span> <span class="str">'@nestjs/config'</span>
+<span class="kw">import</span> &#123; HitLimitModule &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
 
 <span class="kw">@Global</span>()
-<span class="kw">@Module</span>({"{"}
+<span class="kw">@Module</span>(&#123;
   imports: [
-    HitLimitModule.<span class="fn">registerAsync</span>({"{"}
-      useFactory: (config: ConfigService) => ({"{"}
-        store: <span class="fn">redisStore</span>({"{"} url: config.<span class="fn">get</span>(<span class="str">'REDIS_URL'</span>) {"}"}),
-        tiers: {"{"}
-          free: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1h'</span> {"}"},
-          pro: {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-          enterprise: {"{"} limit: <span class="num">Infinity</span> {"}"}
-        {"}"},
+    HitLimitModule.<span class="fn">registerAsync</span>(&#123;
+      useFactory: (config: ConfigService) => (&#123;
+        store: <span class="fn">redisStore</span>(&#123; url: config.<span class="fn">get</span>(<span class="str">'REDIS_URL'</span>) &#125;),
+        tiers: &#123;
+          free: &#123; limit: <span class="num">100</span>, window: <span class="str">'1h'</span> &#125;,
+          pro: &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+          enterprise: &#123; limit: <span class="num">Infinity</span> &#125;
+        &#125;,
         tier: (req) => req.user?.subscription?.tier || <span class="str">'free'</span>,
         key: (req) => req.user?.workspaceId || req.ip
-      {"}"}),
+      &#125;),
       inject: [ConfigService]
-    {"}"})
+    &#125;)
   ],
   <span class="cm">// Re-export it: @Global() only shares what the module exports, and</span>
   <span class="cm">// HitLimitGuard in other modules needs the options registered here</span>
   exports: [HitLimitModule]
-{"}"})
-<span class="kw">export class</span> RateLimitModule {"{}"}</code></pre>
+&#125;)
+<span class="kw">export class</span> RateLimitModule &#123;&#125;</code></pre>
   </div>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">src/projects/projects.controller.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} Body, Controller, Get, Post, Query, UseGuards {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} HitLimitGuard, HitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <pre><code><span class="kw">import</span> &#123; Body, Controller, Get, Post, Query, UseGuards &#125; <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> &#123; HitLimitGuard, HitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 <span class="kw">@Controller</span>(<span class="str">'projects'</span>)
 <span class="kw">@UseGuards</span>(HitLimitGuard) <span class="cm">// Apply global rate limit</span>
-<span class="kw">export class</span> ProjectsController {"{"}
+<span class="kw">export class</span> ProjectsController &#123;
 
   <span class="kw">@Get</span>()
-  <span class="fn">list</span>() {"{"}
+  <span class="fn">list</span>() &#123;
     <span class="kw">return</span> <span class="kw">this</span>.projectsService.<span class="fn">findAll</span>()
-  {"}"}
+  &#125;
 
   <span class="cm">// Route options are merged over the module options, so clear the module's</span>
   <span class="cm">// tiers (otherwise the tier limit wins). A handler with @HitLimit() counts on</span>
   <span class="cm">// its own: its keys are prefixed with 'ProjectsController.search:'.</span>
   <span class="kw">@Get</span>(<span class="str">'search'</span>)
-  <span class="kw">@HitLimit</span>({"{"}
+  <span class="kw">@HitLimit</span>(&#123;
     limit: <span class="num">30</span>, window: <span class="str">'1m'</span>, tiers: <span class="kw">undefined</span>,
-    key: (req) => <span class="str">`search:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
-  {"}"}) <span class="cm">// Stricter for search</span>
-  <span class="fn">search</span>(<span class="kw">@Query</span>(<span class="str">'q'</span>) query: string) {"{"}
+    key: (req) => <span class="str">`search:</span>$&#123;req.user?.workspaceId || req.ip&#125;<span class="str">`</span>
+  &#125;) <span class="cm">// Stricter for search</span>
+  <span class="fn">search</span>(<span class="kw">@Query</span>(<span class="str">'q'</span>) query: string) &#123;
     <span class="kw">return</span> <span class="kw">this</span>.projectsService.<span class="fn">search</span>(query)
-  {"}"}
+  &#125;
 
   <span class="kw">@Post</span>(<span class="str">'export'</span>)
-  <span class="kw">@HitLimit</span>({"{"}
+  <span class="kw">@HitLimit</span>(&#123;
     limit: <span class="num">5</span>, window: <span class="str">'1h'</span>, tiers: <span class="kw">undefined</span>,
-    key: (req) => <span class="str">`export:</span>${"{"}req.user?.workspaceId || req.ip{"}"}<span class="str">`</span>
-  {"}"}) <span class="cm">// Very strict for exports</span>
-  <span class="fn">export</span>(<span class="kw">@Body</span>() dto: ExportDto) {"{"}
+    key: (req) => <span class="str">`export:</span>$&#123;req.user?.workspaceId || req.ip&#125;<span class="str">`</span>
+  &#125;) <span class="cm">// Very strict for exports</span>
+  <span class="fn">export</span>(<span class="kw">@Body</span>() dto: ExportDto) &#123;
     <span class="kw">return</span> <span class="kw">this</span>.exportService.<span class="fn">export</span>(dto)
-  {"}"}
-{"}"}</code></pre>
+  &#125;
+&#125;</code></pre>
   </div>
 
   <h2 id="why">Why These Limits?</h2>
@@ -259,13 +253,13 @@ router.<span class="fn">post</span>(<span class="str">'/export'</span>, exportRa
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Team-wide limit (not per-user)</span></div>
-    <pre><code><span class="kw">export const</span> teamApiLimit = <span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="kw">export const</span> teamApiLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
   limit: <span class="num">10000</span>,
   window: <span class="str">'1h'</span>,
   <span class="cm">// All team members share the same counter</span>
-  key: (req) => <span class="str">`team:</span>${"{"}req.user.teamId{"}"}<span class="str">`</span>
-{"}"})
+  key: (req) => <span class="str">`team:</span>$&#123;req.user.teamId&#125;<span class="str">`</span>
+&#125;)
 
 <span class="cm">// Usage</span>
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, teamApiLimit)</code></pre>
@@ -279,16 +273,16 @@ app.<span class="fn">use</span>(<span class="str">'/api'</span>, teamApiLimit)</
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Hybrid: Per-tier team limits</span></div>
-    <pre><code><span class="kw">export const</span> hybridLimit = <span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="kw">export const</span> hybridLimit = <span class="fn">hitlimit</span>(&#123;
   store: redis,
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">1000</span>, window: <span class="str">'1h'</span> {"}"},
-    pro: {"{"} limit: <span class="num">10000</span>, window: <span class="str">'1h'</span> {"}"},
-    enterprise: {"{"} limit: <span class="num">100000</span>, window: <span class="str">'1h'</span> {"}"}
-  {"}"},
+  tiers: &#123;
+    free: &#123; limit: <span class="num">1000</span>, window: <span class="str">'1h'</span> &#125;,
+    pro: &#123; limit: <span class="num">10000</span>, window: <span class="str">'1h'</span> &#125;,
+    enterprise: &#123; limit: <span class="num">100000</span>, window: <span class="str">'1h'</span> &#125;
+  &#125;,
   tier: (req) => req.user.team.tier,
-  key: (req) => <span class="str">`team:</span>${"{"}req.user.teamId{"}"}<span class="str">`</span>  <span class="cm">// Team shares their tier's quota</span>
-{"}"})
+  key: (req) => <span class="str">`team:</span>$&#123;req.user.teamId&#125;<span class="str">`</span>  <span class="cm">// Team shares their tier's quota</span>
+&#125;)
 
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, hybridLimit)</code></pre>
   </div>

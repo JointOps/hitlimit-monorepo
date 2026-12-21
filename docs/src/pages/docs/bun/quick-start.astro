@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
-import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
@@ -10,11 +9,6 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
 >
   <h1>Bun Quick Start</h1>
 
-  <RuntimeBanner
-    currentRuntime="bun"
-    counterpartHref="/docs/quick-start"
-    counterpartLabel="Node.js Quick Start"
-  />
 
   <p>Get up and running with hitlimit in Bun in under 5 minutes.</p>
 
@@ -31,14 +25,14 @@ import RuntimeBanner from '../../../components/RuntimeBanner.astro';
       </div>
       <span class="code-filename">server.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  fetch: <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}, (req) => {"{"}
+  fetch: <span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;, (req) => &#123;
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello World!'</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <p>The <code>hitlimit</code> function wraps your fetch handler. It automatically returns a 429 response when the limit is exceeded, and adds rate limit headers to allowed responses.</p>
@@ -48,10 +42,10 @@ Bun.<span class="fn">serve</span>({"{"}
   <p>Use human-readable time strings:</p>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}, handler)   <span class="cm">// 100 per minute</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1h'</span> {"}"}, handler)  <span class="cm">// 1000 per hour</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">10000</span>, window: <span class="str">'1d'</span> {"}"}, handler) <span class="cm">// 10000 per day</span>
-<span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'10s'</span> {"}"}, handler)    <span class="cm">// 5 per 10 seconds</span></code></pre>
+    <pre><code><span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;, handler)   <span class="cm">// 100 per minute</span>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">1000</span>, window: <span class="str">'1h'</span> &#125;, handler)  <span class="cm">// 1000 per hour</span>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">10000</span>, window: <span class="str">'1d'</span> &#125;, handler) <span class="cm">// 10000 per day</span>
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">5</span>, window: <span class="str">'10s'</span> &#125;, handler)    <span class="cm">// 5 per 10 seconds</span></code></pre>
   </div>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
@@ -67,19 +61,19 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">custom-key.ts</span>
     </div>
-    <pre><code>Bun.<span class="fn">serve</span>({"{"}
+    <pre><code>Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  fetch: <span class="fn">hitlimit</span>({"{"}
+  fetch: <span class="fn">hitlimit</span>(&#123;
     limit: <span class="num">100</span>,
     window: <span class="str">'1m'</span>,
     <span class="cm">// Rate limit by API key header</span>
-    <span class="fn">key</span>(req) {"{"}
+    <span class="fn">key</span>(req) &#123;
       <span class="kw">return</span> req.headers.<span class="fn">get</span>(<span class="str">'X-API-Key'</span>) || <span class="str">'anonymous'</span>
-    {"}"}
-  {"}"}, (req) => {"{"}
+    &#125;
+  &#125;, (req) => &#123;
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello World!'</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="sqlite-store">Using Native SQLite Store</h2>
@@ -95,21 +89,21 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">sqlite-store.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
+    <pre><code><span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; sqliteStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  fetch: <span class="fn">hitlimit</span>({"{"}
+  fetch: <span class="fn">hitlimit</span>(&#123;
     limit: <span class="num">100</span>,
     window: <span class="str">'1m'</span>,
-    store: <span class="fn">sqliteStore</span>({"{"}
+    store: <span class="fn">sqliteStore</span>(&#123;
       path: <span class="str">'./rate-limits.db'</span>
-    {"}"})
-  {"}"}, (req) => {"{"}
+    &#125;)
+  &#125;, (req) => &#123;
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello World!'</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="check-pattern">Manual Check Pattern</h2>
@@ -125,21 +119,21 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">manual-check.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;)
 
-Bun.<span class="fn">serve</span>({"{"}
+Bun.<span class="fn">serve</span>(&#123;
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) &#123;
     <span class="cm">// Returns a 429 Response if blocked, or null if allowed</span>
     <span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
     <span class="kw">if</span> (blocked) <span class="kw">return</span> blocked
 
     <span class="cm">// Handle request normally</span>
     <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello World!'</span>)
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
   </div>
 
   <h2 id="next-steps">Next Steps</h2>

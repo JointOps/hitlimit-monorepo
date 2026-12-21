@@ -14,15 +14,29 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p>Define your tier configurations in <code>tiers</code>, then provide a <code>tier</code> resolver function that returns the tier name for each request. hitlimit picks the correct limit and window automatically. <code>tier</code> is ignored unless <code>tiers</code> is also set, and the counter key does not include the tier, so a key that changes tier keeps its current count.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free:       {"{"} limit: <span class="num">100</span>,   window: <span class="str">'1h'</span>  {"}"},
-    pro:        {"{"} limit: <span class="num">1000</span>,  window: <span class="str">'1h'</span>  {"}"},
-    enterprise: {"{"} limit: <span class="num">10000</span>, window: <span class="str">'1h'</span>  {"}"}
-  {"}"},
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free:       &#123; limit: <span class="num">100</span>,   window: <span class="str">'1h'</span>  &#125;,
+    pro:        &#123; limit: <span class="num">1000</span>,  window: <span class="str">'1h'</span>  &#125;,
+    enterprise: &#123; limit: <span class="num">10000</span>, window: <span class="str">'1h'</span>  &#125;
+  &#125;,
   tier: (req) => req.user?.tier || <span class="str">'free'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  tiers: {
+    free:       { limit: 100,   window: '1h'  },
+    pro:        { limit: 1000,  window: '1h'  },
+    enterprise: { limit: 10000, window: '1h'  }
+  },
+  tier: (req) => req.headers.get('x-plan') || 'free'
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="tier-config">TierConfig</h2>
@@ -43,61 +57,118 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p>Each tier can have its own window. Free users get a strict hourly limit; pro users get a more generous per-minute limit:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free: {"{"} limit: <span class="num">60</span>,   window: <span class="str">'1h'</span>  {"}"},  <span class="cm">// 60/hour</span>
-    pro:  {"{"} limit: <span class="num">500</span>,  window: <span class="str">'1m'</span>  {"}"},  <span class="cm">// 500/minute</span>
-  {"}"},
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free: &#123; limit: <span class="num">60</span>,   window: <span class="str">'1h'</span>  &#125;,  <span class="cm">// 60/hour</span>
+    pro:  &#123; limit: <span class="num">500</span>,  window: <span class="str">'1m'</span>  &#125;,  <span class="cm">// 500/minute</span>
+  &#125;,
   tier: (req) => req.user?.tier || <span class="str">'free'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  tiers: {
+    free: { limit: 60,   window: '1h'  },  // 60/hour
+    pro:  { limit: 500,  window: '1m'  },  // 500/minute
+  },
+  tier: (req) => req.headers.get('x-plan') || 'free'
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="async-tier">Async Tier Resolution</h2>
 
   <p>The <code>tier</code> function can return a <code>Promise</code>, useful for database lookups:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free:  {"{"} limit: <span class="num">100</span>,  window: <span class="str">'1h'</span> {"}"},
-    pro:   {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-  {"}"},
-  tier: <span class="kw">async</span> (req) => {"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free:  &#123; limit: <span class="num">100</span>,  window: <span class="str">'1h'</span> &#125;,
+    pro:   &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+  &#125;,
+  tier: <span class="kw">async</span> (req) => &#123;
     <span class="kw">const</span> user = <span class="kw">await</span> <span class="fn">getUserFromToken</span>(req.headers[<span class="str">'authorization'</span>])
     <span class="kw">return</span> user?.plan || <span class="str">'free'</span>
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  tiers: {
+    free:  { limit: 100,  window: '1h' },
+    pro:   { limit: 5000, window: '1h' },
+  },
+  tier: async (req) => {
+    const user = await getUserFromToken(req.headers.get('authorization'))
+    return user?.plan || 'free'
+  }
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="with-key">Tiered Limits + Custom Key</h2>
 
-  <p>Combine <code>tiers</code> with a custom <code>key</code> to rate limit per user ID within each tier:</p>
+  <p>Combine <code>tiers</code> with a custom <code>key</code> to rate limit per <span data-runtime-inline="node">user ID</span><span data-runtime-inline="bun">API key</span> within each tier:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
-  tiers: {"{"}
-    free:  {"{"} limit: <span class="num">100</span>,  window: <span class="str">'1h'</span> {"}"},
-    pro:   {"{"} limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> {"}"},
-  {"}"},
+    <pre><code><span class="fn">hitlimit</span>(&#123;
+  tiers: &#123;
+    free:  &#123; limit: <span class="num">100</span>,  window: <span class="str">'1h'</span> &#125;,
+    pro:   &#123; limit: <span class="num">5000</span>, window: <span class="str">'1h'</span> &#125;,
+  &#125;,
   tier: (req) => req.user?.plan || <span class="str">'free'</span>,
   key:  (req) => req.user?.id   || req.ip
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  tiers: {
+    free:  { limit: 100,  window: '1h' },
+    pro:   { limit: 5000, window: '1h' },
+  },
+  tier: (req) => req.headers.get('x-plan') || 'free',
+  key:  (req) => req.headers.get('x-api-key') || 'anonymous'
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="unknown-tier">Unknown Tier Fallback</h2>
 
   <p>If <code>tier</code> returns a name that isn't in <code>tiers</code>, hitlimit falls back to the top-level <code>limit</code> and <code>window</code>. Always define a default tier (e.g. <code>'free'</code>) or set a top-level <code>limit</code> as a safety net:</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">50</span>,      <span class="cm">// fallback if tier not found</span>
   window: <span class="str">'1h'</span>,
-  tiers: {"{"}
-    pro: {"{"} limit: <span class="num">5000</span> {"}"}
-  {"}"},
+  tiers: &#123;
+    pro: &#123; limit: <span class="num">5000</span> &#125;
+  &#125;,
   tier: (req) => req.user?.plan || <span class="str">'unknown'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 50,      // fallback if tier not found
+  window: '1h',
+  tiers: {
+    pro: { limit: 5000 }
+  },
+  tier: (req) => req.headers.get('x-plan') || 'unknown'
+}, handler)`}</code></pre>
+  </div>
   </div>
 </DocsLayout>
 

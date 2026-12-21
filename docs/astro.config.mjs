@@ -5,6 +5,7 @@ import mdx from '@astrojs/mdx';
 import expressiveCode from 'astro-expressive-code';
 import sitemap from '@astrojs/sitemap';
 import markdownPages from './integrations/markdown-pages.mjs';
+import highlightCode from './integrations/highlight-code.mjs';
 
 export default defineConfig({
   site: 'https://hitlimit.jointops.dev',
@@ -20,6 +21,8 @@ export default defineConfig({
     }),
     mdx(),
     sitemap(),
+    // Before markdownPages: both read the built HTML, and the Markdown copy ignores spans
+    highlightCode(),
     markdownPages(),
   ],
   vite: {

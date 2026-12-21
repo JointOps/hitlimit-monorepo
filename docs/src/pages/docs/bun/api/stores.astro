@@ -1,6 +1,5 @@
 ---
 import DocsLayout from '../../../../layouts/DocsLayout.astro';
-import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 import BenchmarkNote from '../../../../components/BenchmarkNote.astro';
 import { bench, storeResult, formatOpsMeasured, notMeasuredText, topConcurrency } from '../../../../data/benchmarks';
 
@@ -26,11 +25,6 @@ const storeRows = bench.stores.map((s) => {
 >
   <h1>Stores API (Bun)</h1>
 
-  <RuntimeBanner
-    currentRuntime="bun"
-    counterpartHref="/docs/api/stores"
-    counterpartLabel="Node.js Stores API"
-  />
 
   <p>
     Stores manage rate limit data persistence in hitlimit-bun. Every store implements
@@ -55,7 +49,7 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">types.ts</span>
     </div>
-    <pre><code><span class="kw">interface</span> <span class="fn">HitLimitStore</span> {"{"}
+    <pre><code><span class="kw">interface</span> <span class="fn">HitLimitStore</span> &#123;
   <span class="cm">/** If true, hit() returns StoreResult synchronously (not a Promise) */</span>
   isSync?: <span class="kw">boolean</span>
 
@@ -75,13 +69,13 @@ const storeRows = bench.stores.map((s) => {
   <span class="cm">/**
    * Token bucket: take cost tokens atomically. The bucket starts full (capacity tokens),
    * refills at refillPerMs tokens per ms, never above capacity. Denied requests take nothing;
-   * cost 0 reads; a negative cost puts tokens back. Returns {"{"} allowed, tokens, retryAfterMs {"}"}.
+   * cost 0 reads; a negative cost puts tokens back. Returns &#123; allowed, tokens, retryAfterMs &#125;.
    */</span>
   <span class="fn">hitBucket</span>?(key: <span class="kw">string</span>, capacity: <span class="kw">number</span>, refillPerMs: <span class="kw">number</span>, cost: <span class="kw">number</span>): Promise&lt;BucketResult&gt; | BucketResult
 
   <span class="cm">/**
    * Sliding window in one atomic call (optional: otherwise built from hit + peek). Returns
-   * {"{"} allowed, current, previous, window, elapsedMs {"}"}; a denied request counts nothing,
+   * &#123; allowed, current, previous, window, elapsedMs &#125;; a denied request counts nothing,
    * cost 0 reads, a negative cost refunds the window an earlier call returned.
    */</span>
   <span class="fn">hitSliding</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost: <span class="kw">number</span>, window?: <span class="kw">number</span>): Promise&lt;SlidingResult&gt; | SlidingResult
@@ -107,16 +101,16 @@ const storeRows = bench.stores.map((s) => {
   <span class="cm">/** Atomic hit + ban check in a single round-trip (Redis Lua). */</span>
   <span class="fn">hitWithBan</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>,
     banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt; | HitWithBanResult
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h3>StoreResult</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">interface</span> <span class="fn">StoreResult</span> {"{"}
+    <pre><code><span class="kw">interface</span> <span class="fn">StoreResult</span> &#123;
   count: <span class="kw">number</span>    <span class="cm">// Current request count in this window</span>
   resetAt: <span class="kw">number</span>  <span class="cm">// Timestamp (ms) when the window resets</span>
-{"}"}</code></pre>
+&#125;</code></pre>
   </div>
 
   <h2 id="memory-store">memoryStore()</h2>
@@ -130,7 +124,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Signature</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(options?: {"{"} maxKeys?: <span class="kw">number</span> {"}"}): HitLimitStore</code></pre>
+    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(options?: &#123; maxKeys?: <span class="kw">number</span> &#125;): HitLimitStore</code></pre>
   </div>
 
   <p>One option, <code>maxKeys</code> (default <code>100_000</code>, <code>Infinity</code> for no cap): the most keys kept at once; when the store is full, the oldest key is dropped. Anything other than a positive number or <code>Infinity</code> throws a <code>ConfigError</code>. See <a href="/docs/stores/memory#options">Memory store</a>. Returns a <code>HitLimitStore</code> instance.</p>
@@ -138,7 +132,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; memoryStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span></code></pre>
   </div>
 
   <h3>Usage</h3>
@@ -152,13 +146,13 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">memory.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit, memoryStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">memoryStore</span>()  <span class="cm">// Default — can be omitted</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="sqlite-store">sqliteStore()</h2>
@@ -178,7 +172,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; sqliteStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -213,16 +207,16 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">sqlite.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; sqliteStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">sqliteStore</span>({"{"}
+  store: <span class="fn">sqliteStore</span>(&#123;
     path: <span class="str">'./rate-limits.db'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="redis-store">redisStore()</h2>
@@ -242,7 +236,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -267,7 +261,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Redis keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+        <td>Prefix prepended to all Redis keys. Must not contain <code>&#123;</code> or <code>&#125;</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -289,7 +283,7 @@ const storeRows = bench.stores.map((s) => {
       </tr>
       <tr>
         <td><code>cluster</code></td>
-        <td><code>{"{"} nodes: ClusterNode[]; options?: ClusterOptions {"}"}</code></td>
+        <td><code>&#123; nodes: ClusterNode[]; options?: ClusterOptions &#125;</code></td>
         <td>-</td>
         <td>Connect to a Redis Cluster instead of <code>url</code>. <code>redisOptions</code> and <code>timeout</code> apply to every node.</td>
       </tr>
@@ -307,27 +301,27 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">redis.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">redisStore</span>({"{"}
+  store: <span class="fn">redisStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>,
     keyPrefix: <span class="str">'rl:'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h3 id="redis-cluster">Redis Cluster</h3>
 
-  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. The repository's cluster tests run against a three-master Redis 7 cluster; Valkey cluster mode takes the same option but has no test setup in the repository. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. The repository's cluster tests run against a three-master Redis 7 cluster; Valkey cluster mode takes the same option but has no test setup in the repository. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+    <pre><code><span class="kw">import</span> &#123; redisStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} cluster: {"{"} nodes: [{"{"} host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> {"}"}, {"{"} host: <span class="str">'10.0.0.2'</span>, port: <span class="num">6379</span> {"}"}] {"}"} {"}"})</code></pre>
+<span class="kw">const</span> store = <span class="fn">redisStore</span>(&#123; cluster: &#123; nodes: [&#123; host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> &#125;, &#123; host: <span class="str">'10.0.0.2'</span>, port: <span class="num">6379</span> &#125;] &#125; &#125;)</code></pre>
   </div>
 
   <h2 id="valkey-store">valkeyStore()</h2>
@@ -347,7 +341,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} valkeyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; valkeyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -372,7 +366,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Valkey keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+        <td>Prefix prepended to all Valkey keys. Must not contain <code>&#123;</code> or <code>&#125;</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -402,16 +396,16 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">valkey.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} valkeyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; valkeyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">valkeyStore</span>({"{"}
+  store: <span class="fn">valkeyStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="dragonfly-store">dragonflyStore()</h2>
@@ -431,7 +425,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} dragonflyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; dragonflyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -456,7 +450,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all DragonflyDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+        <td>Prefix prepended to all DragonflyDB keys. Must not contain <code>&#123;</code> or <code>&#125;</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -486,16 +480,16 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">dragonfly.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} dragonflyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; dragonflyStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">dragonflyStore</span>({"{"}
+  store: <span class="fn">dragonflyStore</span>(&#123;
     url: <span class="str">'redis://localhost:6379'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="kividb-store">kividbStore()</h2>
@@ -517,7 +511,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} kividbStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; kividbStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -542,7 +536,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all KiviDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+        <td>Prefix prepended to all KiviDB keys. Must not contain <code>&#123;</code> or <code>&#125;</code>.</td>
       </tr>
       <tr>
         <td><code>redisOptions</code></td>
@@ -572,16 +566,16 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">kividb.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} kividbStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; kividbStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">kividbStore</span>({"{"}
+  store: <span class="fn">kividbStore</span>(&#123;
     url: <span class="str">'redis://localhost:6380'</span>
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="postgres-store">postgresStore()</h2>
@@ -603,7 +597,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} postgresStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; postgresStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -668,14 +662,14 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">postgres.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} postgresStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; postgresStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">postgresStore</span>({"{"} url: <span class="str">'postgres://localhost:5432/mydb'</span> {"}"})
-{"}"})</code></pre>
+  store: <span class="fn">postgresStore</span>(&#123; url: <span class="str">'postgres://localhost:5432/mydb'</span> &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="mongodb-store">mongoStore()</h2>
@@ -697,7 +691,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; mongoStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -728,7 +722,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>skipIndexCreation</code></td>
         <td><code>boolean</code></td>
         <td><code>false</code></td>
-        <td>Skip TTL and unique index creation. If skipped, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all five collections yourself.</td>
+        <td>Skip TTL and unique index creation. If skipped, you must create <code>&#123; key: 1 &#125;, &#123; unique: true &#125;</code> and <code>&#123; expireAt: 1 &#125;, &#123; expireAfterSeconds: 0 &#125;</code> on all five collections yourself.</td>
       </tr>
     </tbody>
   </table>
@@ -744,18 +738,18 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">mongodb.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span>
-<span class="kw">import</span> {"{"} MongoClient {"}"} <span class="kw">from</span> <span class="str">'mongodb'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; mongoStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span>
+<span class="kw">import</span> &#123; MongoClient &#125; <span class="kw">from</span> <span class="str">'mongodb'</span>
 
 <span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">'mongodb://localhost:27017'</span>)
 <span class="kw">await</span> client.<span class="fn">connect</span>()
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">mongoStore</span>({"{"} db: client.<span class="fn">db</span>(<span class="str">'myapp'</span>) {"}"})
-{"}"})</code></pre>
+  store: <span class="fn">mongoStore</span>(&#123; db: client.<span class="fn">db</span>(<span class="str">'myapp'</span>) &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="mysql-store">mysqlStore()</h2>
@@ -776,7 +770,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; mysqlStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -829,17 +823,17 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">mysql.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; mysqlStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span>
 <span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">'mysql2/promise'</span>
 
-<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({"{"} host: <span class="str">'localhost'</span>, user: <span class="str">'root'</span>, database: <span class="str">'myapp'</span> {"}"})
+<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>(&#123; host: <span class="str">'localhost'</span>, user: <span class="str">'root'</span>, database: <span class="str">'myapp'</span> &#125;)
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  store: <span class="fn">mysqlStore</span>({"{"} pool {"}"})
-{"}"})</code></pre>
+  store: <span class="fn">mysqlStore</span>(&#123; pool &#125;)
+&#125;)</code></pre>
   </div>
 
   <h2 id="upstash-store">upstashStore()</h2>
@@ -860,7 +854,7 @@ const storeRows = bench.stores.map((s) => {
   <h3>Import</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span></code></pre>
+    <pre><code><span class="kw">import</span> &#123; upstashStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span></code></pre>
   </div>
 
   <h3>Options</h3>
@@ -891,7 +885,7 @@ const storeRows = bench.stores.map((s) => {
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Key prefix for all rate limit keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+        <td>Key prefix for all rate limit keys. Must not contain <code>&#123;</code> or <code>&#125;</code>.</td>
       </tr>
       <tr>
         <td><code>timeout</code></td>
@@ -913,14 +907,14 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">upstash.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
-<span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span>
+    <pre><code><span class="kw">import</span> &#123; createHitLimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> &#123; upstashStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">upstashStore</span>()  <span class="cm">// reads UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="custom-stores">Custom Stores</h2>
@@ -952,7 +946,7 @@ const storeRows = bench.stores.map((s) => {
   <p>
     The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>, which every
     built-in store has: memory and <code>bun:sqlite</code> synchronously, Redis-family stores and Upstash in one Lua script
-    on the server's clock (a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code> with a TTL), Postgres in
+    on the server's clock (a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:bucket</code> with a TTL), Postgres in
     one upsert on a <code>&lt;tablePrefix&gt;_buckets</code> table (all three connection modes), MySQL in one
     upsert inside a short transaction, and MongoDB in one pipeline update on a <code>_buckets</code> collection.
     The new tables and collection are created by the store's usual setup, also next to existing 1.x tables.
@@ -971,34 +965,34 @@ const storeRows = bench.stores.map((s) => {
       </div>
       <span class="code-filename">custom-store.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> &#123; HitLimitStore, StoreResult &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">class</span> MyStore <span class="kw">implements</span> HitLimitStore {"{"}
+<span class="kw">class</span> MyStore <span class="kw">implements</span> HitLimitStore &#123;
   isSync = <span class="kw">true</span> <span class="kw">as const</span>
-  <span class="kw">private</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="kw">string</span>, {"{"} count: <span class="kw">number</span>; resetAt: <span class="kw">number</span> {"}"}&gt;()
+  <span class="kw">private</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="kw">string</span>, &#123; count: <span class="kw">number</span>; resetAt: <span class="kw">number</span> &#125;&gt;()
 
-  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, _limit: <span class="kw">number</span>): StoreResult {"{"}
+  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, _limit: <span class="kw">number</span>): StoreResult &#123;
     <span class="kw">const</span> now = Date.<span class="fn">now</span>()
     <span class="kw">const</span> entry = <span class="kw">this</span>.data.<span class="fn">get</span>(key)
 
-    <span class="kw">if</span> (entry && now &lt; entry.resetAt) {"{"}
+    <span class="kw">if</span> (entry && now &lt; entry.resetAt) &#123;
       entry.count++
-      <span class="kw">return</span> {"{"} count: entry.count, resetAt: entry.resetAt {"}"}
-    {"}"}
+      <span class="kw">return</span> &#123; count: entry.count, resetAt: entry.resetAt &#125;
+    &#125;
 
     <span class="kw">const</span> resetAt = now + windowMs
-    <span class="kw">this</span>.data.<span class="fn">set</span>(key, {"{"} count: <span class="num">1</span>, resetAt {"}"})
-    <span class="kw">return</span> {"{"} count: <span class="num">1</span>, resetAt {"}"}
-  {"}"}
+    <span class="kw">this</span>.data.<span class="fn">set</span>(key, &#123; count: <span class="num">1</span>, resetAt &#125;)
+    <span class="kw">return</span> &#123; count: <span class="num">1</span>, resetAt &#125;
+  &#125;
 
-  <span class="fn">reset</span>(key: <span class="kw">string</span>): <span class="kw">void</span> {"{"}
+  <span class="fn">reset</span>(key: <span class="kw">string</span>): <span class="kw">void</span> &#123;
     <span class="kw">this</span>.data.<span class="fn">delete</span>(key)
-  {"}"}
+  &#125;
 
-  <span class="fn">shutdown</span>(): <span class="kw">void</span> {"{"}
+  <span class="fn">shutdown</span>(): <span class="kw">void</span> &#123;
     <span class="kw">this</span>.data.<span class="fn">clear</span>()
-  {"}"}
-{"}"}</code></pre>
+  &#125;
+&#125;</code></pre>
   </div>
 
   <p>

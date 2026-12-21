@@ -1,0 +1,160 @@
+---
+/**
+ * Landing page benchmark block. Every figure comes from src/data/benchmarks.json
+ * (generated from the raw result files), so nothing here is typed by hand.
+ * A pairing that was not measured is left out; a tie is shown as a tie.
+ */
+import {
+  bench,
+  pairing,
+  formatOpsMeasured,
+  formatRatio,
+  topConcurrency,
+  environmentText,
+  BENCH_PAGE,
+  BENCH_SOURCE_URL,
+  type Pairing,
+  type Runtime,
+} from '../data/benchmarks';
+
+type Spec = [framework: string, store: string, competitor: string, label: string, inFlight?: boolean];
+
+const specs: Record<Runtime, Spec[]> = {
+  node: [
+    ['express', 'memory', 'express-rate-limit', 'Express'],
+    ['nestjs', 'memory', '@nestjs/throttler', 'NestJS'],
+    ['hono', 'memory', 'hono-rate-limiter', 'Hono'],
+    ['fastify', 'memory', '@fastify/rate-limit', 'Fastify'],
+    ['express', 'redis', 'rate-limiter-flexible', 'Express + Redis', true],
+  ],
+  bun: [
+    ['elysia', 'memory', 'elysia-rate-limit', 'Elysia'],
+    ['hono', 'memory', 'hono-rate-limiter', 'Hono'],
+    ['store', 'memory', 'rate-limiter-flexible', 'Store only'],
+    ['hono', 'redis', 'hono-rate-limiter', 'Hono + Redis', true],
+    ['store', 'redis', 'rate-limiter-flexible', 'Store only + Redis', true],
+  ],
+};
+
+function rows(runtime: Runtime) {
+  return specs[runtime]
+    .map(([framework, store, competitor, label, inFlight]) => {
+      const p: Pairing | undefined = pairing(runtime, framework, store, competitor, 'multi10k', inFlight ? topConcurrency : undefined);
+      if (!p) return undefined;
+      const max = Math.max(p.hitlimit.opsPerSec, p.competitor.opsPerSec);
+      return {
+        label,
+        note: inFlight ? `${topConcurrency} calls in flight` : 'memory store',
+        competitor,
+        mine: formatOpsMeasured(p.hitlimit),
+        theirs: formatOpsMeasured(p.competitor),
+        mineWidth: Math.max(0.02, p.hitlimit.opsPerSec / max).toFixed(3),
+        theirsWidth: Math.max(0.02, p.competitor.opsPerSec / max).toFixed(3),
+        verdict: p.verdict,
+        chip: p.verdict === 'tie' ? 'within noise' : p.verdict === 'ahead' ? `${formatRatio(p.ratio)} faster` : `${formatRatio(1 / p.ratio)} slower`,
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => !!r);
+}
+
+const runtimes: { id: Runtime; name: string }[] = [
+  { id: 'node', name: 'Node.js' },
+  { id: 'bun', name: 'Bun' },
+];
+const version = bench.hitlimitVersion.node ?? bench.version;
+---
+
+<section class="py-20 px-4 section-divider">
+  <div class="max-w-5xl mx-auto">
+    <div class="text-center mb-10">
+      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">
+        Measured, <span class="gradient-text">not claimed</span>
+      </h2>
+      <p class="text-[var(--color-text-secondary)] max-w-2xl mx-auto">
+        Requests per second through each framework, hitlimit against the limiter most people use there.
+        Ties are shown as ties.
+      </p>
+    </div>
+
+    {runtimes.map(({ id, name }) => (
+      <div class="proof-card" data-runtime-content={id}>
+        <div class="proof-head">
+          <span class={`proof-runtime proof-runtime-${id}`}>{name}</span>
+          <span class="proof-legend"><i class="dot dot-mine"></i>hitlimit <i class="dot dot-theirs"></i>the other library</span>
+        </div>
+        <ul class="proof-rows">
+          {rows(id).map((r) => (
+            <li class="proof-row">
+              <div class="proof-label">
+                <strong>{r.label}</strong>
+                <span>vs {r.competitor} · {r.note}</span>
+              </div>
+              <div class="proof-bars">
+                <div class="bar-line"><div class="bar bar-mine" style={`--w:${r.mineWidth}`}></div><span class="bar-value">{r.mine}</span></div>
+                <div class="bar-line"><div class="bar bar-theirs" style={`--w:${r.theirsWidth}`}></div><span class="bar-value bar-value-muted">{r.theirs}</span></div>
+              </div>
+              <span class={`proof-chip proof-chip-${r.verdict}`}>{r.chip}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    ))}
+
+    <p class="proof-note">
+      ops/sec, 10,000 unique clients, hitlimit {version}, median of {bench.passes} passes of {bench.runsPerPass} runs on {bench.date}.
+      Machine: {environmentText}. "~" marks a figure whose runs were more than 15% apart. Results change with hardware, runtime and workload, so treat these as a guide.
+      <a href={BENCH_PAGE}>Every store and scenario</a> · <a href={BENCH_SOURCE_URL} target="_blank" rel="noopener noreferrer">Run them yourself</a>
+    </p>
+  </div>
+</section>
+
+<style>
+  .proof-card {
+    border: 1px solid var(--color-border);
+    background: var(--color-bg-surface);
+    border-radius: 1rem;
+    padding: 1.25rem 1.5rem;
+    margin-bottom: 1rem;
+  }
+  .proof-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.5rem; }
+  .proof-runtime { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; padding: 0.2rem 0.6rem; border-radius: 999px; }
+  .proof-runtime-node { color: var(--color-runtime-node); background: var(--color-runtime-node-bg); border: 1px solid var(--color-runtime-node-border); }
+  .proof-runtime-bun { color: var(--color-runtime-bun); background: var(--color-runtime-bun-bg); border: 1px solid var(--color-runtime-bun-border); }
+  .proof-legend { font-size: 0.75rem; color: var(--color-text-muted); display: inline-flex; align-items: center; gap: 0.4rem; }
+  .dot { width: 0.6rem; height: 0.6rem; border-radius: 2px; display: inline-block; }
+  .dot-mine { background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary)); }
+  .dot-theirs { background: #3f3f46; margin-left: 0.6rem; }
+
+  .proof-rows { list-style: none; margin: 0; padding: 0; }
+  .proof-row {
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr) 7.5rem;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.85rem 0;
+    border-top: 1px solid var(--color-border);
+  }
+  .proof-label strong { display: block; color: #fff; font-size: 0.95rem; }
+  .proof-label span { display: block; color: var(--color-text-muted); font-size: 0.75rem; }
+  .proof-bars { display: grid; gap: 0.3rem; }
+  .bar-line { display: flex; align-items: center; gap: 0.6rem; }
+  .bar { height: 0.6rem; border-radius: 3px; flex: 0 0 auto; width: calc((100% - 4.5rem) * var(--w)); }
+  .bar-mine { background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary)); }
+  .bar-theirs { background: #3f3f46; }
+  .bar-value { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.8rem; color: #fff; white-space: nowrap; }
+  .bar-value-muted { color: var(--color-text-secondary); }
+  .proof-chip { justify-self: end; font-size: 0.75rem; font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 999px; white-space: nowrap; }
+  .proof-chip-ahead { color: #4ade80; background: rgba(34, 197, 94, 0.1); }
+  .proof-chip-tie { color: var(--color-text-secondary); background: rgba(255, 255, 255, 0.06); }
+  .proof-chip-behind { color: #fbbf24; background: rgba(245, 158, 11, 0.1); }
+
+  .proof-note { margin-top: 1rem; font-size: 0.75rem; line-height: 1.6; color: var(--color-text-muted); text-align: center; max-width: 46rem; margin-inline: auto; }
+  .proof-note a { color: var(--color-accent); text-underline-offset: 2px; }
+  .proof-note a:hover { text-decoration: underline; }
+
+  @media (max-width: 720px) {
+    .proof-card { padding: 1rem; }
+    .proof-row { grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem 0.75rem; }
+    .proof-bars { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>

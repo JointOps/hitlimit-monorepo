@@ -13,68 +13,109 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="unit-testing">Unit Testing the Limiter</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} describe, it, expect, beforeEach, afterEach, vi {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
-<span class="kw">import</span> {"{"} hitlimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+    <pre><code><span class="kw">import</span> &#123; describe, it, expect, beforeEach, afterEach, vi &#125; <span class="kw">from</span> <span class="str">'vitest'</span>
+<span class="kw">import</span> &#123; hitlimit, memoryStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
-<span class="fn">describe</span>(<span class="str">'Rate Limiter'</span>, () => {"{"}
+<span class="fn">describe</span>(<span class="str">'Rate Limiter'</span>, () => &#123;
   <span class="kw">let</span> store: ReturnType&lt;<span class="kw">typeof</span> memoryStore&gt;
   <span class="kw">let</span> limiter: ReturnType&lt;<span class="kw">typeof</span> hitlimit&gt;
 
-  <span class="fn">beforeEach</span>(() => {"{"}
+  <span class="fn">beforeEach</span>(() => &#123;
     store = <span class="fn">memoryStore</span>()
-    limiter = <span class="fn">hitlimit</span>({"{"}
+    limiter = <span class="fn">hitlimit</span>(&#123;
       limit: <span class="num">3</span>,
       window: <span class="str">'1m'</span>,
       store
-    {"}"})
-  {"}"})
+    &#125;)
+  &#125;)
 
-  <span class="fn">afterEach</span>(() => {"{"}
+  <span class="fn">afterEach</span>(() => &#123;
     store.<span class="fn">shutdown</span>?.()  <span class="cm">// stops the 10s sweep timer</span>
-  {"}"})
+  &#125;)
 
-  <span class="fn">it</span>(<span class="str">'allows requests under limit'</span>, <span class="kw">async</span> () => {"{"}
-    <span class="kw">const</span> req = {"{"} ip: <span class="str">'127.0.0.1'</span> {"}"}
-    <span class="kw">const</span> res = {"{"} setHeader: vi.<span class="fn">fn</span>() {"}"}  <span class="cm">// the Express adapter calls res.setHeader</span>
+  <span class="fn">it</span>(<span class="str">'allows requests under limit'</span>, <span class="kw">async</span> () => &#123;
+    <span class="kw">const</span> req = &#123; ip: <span class="str">'127.0.0.1'</span> &#125;
+    <span class="kw">const</span> res = &#123; setHeader: vi.<span class="fn">fn</span>() &#125;  <span class="cm">// the Express adapter calls res.setHeader</span>
     <span class="kw">const</span> next = vi.<span class="fn">fn</span>()
 
     <span class="kw">await</span> <span class="fn">limiter</span>(req, res, next)
 
     <span class="fn">expect</span>(next).<span class="fn">toHaveBeenCalled</span>()
-  {"}"})
+  &#125;)
 
-  <span class="fn">it</span>(<span class="str">'blocks requests over limit'</span>, <span class="kw">async</span> () => {"{"}
-    <span class="kw">const</span> req = {"{"} ip: <span class="str">'127.0.0.1'</span> {"}"}
-    <span class="kw">const</span> res = {"{"}
+  <span class="fn">it</span>(<span class="str">'blocks requests over limit'</span>, <span class="kw">async</span> () => &#123;
+    <span class="kw">const</span> req = &#123; ip: <span class="str">'127.0.0.1'</span> &#125;
+    <span class="kw">const</span> res = &#123;
       setHeader: vi.<span class="fn">fn</span>(),
       status: vi.<span class="fn">fn</span>().<span class="fn">mockReturnThis</span>(),
       json: vi.<span class="fn">fn</span>()
-    {"}"}
+    &#125;
     <span class="kw">const</span> next = vi.<span class="fn">fn</span>()
 
     <span class="cm">// Exhaust the limit</span>
-    <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; <span class="num">3</span>; i++) {"{"}
+    <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; <span class="num">3</span>; i++) &#123;
       <span class="kw">await</span> <span class="fn">limiter</span>(req, res, next)
-    {"}"}
+    &#125;
 
     <span class="cm">// This should be blocked</span>
     <span class="kw">await</span> <span class="fn">limiter</span>(req, res, next)
 
     <span class="fn">expect</span>(res.status).<span class="fn">toHaveBeenCalledWith</span>(<span class="num">429</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
+import { hitlimit, memoryStore } from '@joint-ops/hitlimit-bun'
+
+describe('Rate Limiter', () => {
+  let store: ReturnType<typeof memoryStore>
+  let limited: ReturnType<typeof hitlimit>
+  // Stands in for the Bun server: the default key reads the client address from it
+  const server = { requestIP: () => ({ address: '127.0.0.1' }) }
+
+  beforeEach(() => {
+    store = memoryStore()
+    limited = hitlimit({ limit: 3, window: '1m', store }, () => new Response('OK'))
+  })
+
+  afterEach(() => {
+    store.shutdown?.()  // stops the 10s sweep timer
+  })
+
+  it('allows requests under limit', async () => {
+    const res = await limited(new Request('http://localhost/'), server)
+    expect(res.status).toBe(200)
+  })
+
+  it('blocks requests over limit', async () => {
+    // Exhaust the limit
+    for (let i = 0; i < 3; i++) {
+      await limited(new Request('http://localhost/'), server)
+    }
+
+    // This should be blocked
+    const res = await limited(new Request('http://localhost/'), server)
+    expect(res.status).toBe(429)
+  })
+})`}</code></pre>
+  </div>
   </div>
 
   <h2 id="integration-testing">Integration Testing</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} describe, it, expect {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
+    <pre><code><span class="kw">import</span> &#123; describe, it, expect &#125; <span class="kw">from</span> <span class="str">'vitest'</span>
 <span class="kw">import</span> supertest <span class="kw">from</span> <span class="str">'supertest'</span>
-<span class="kw">import</span> {"{"} app {"}"} <span class="kw">from</span> <span class="str">'./app'</span>
+<span class="kw">import</span> &#123; app &#125; <span class="kw">from</span> <span class="str">'./app'</span>
 
-<span class="fn">describe</span>(<span class="str">'API Rate Limiting'</span>, () => {"{"}
-  <span class="fn">it</span>(<span class="str">'returns rate limit headers'</span>, <span class="kw">async</span> () => {"{"}
+<span class="fn">describe</span>(<span class="str">'API Rate Limiting'</span>, () => &#123;
+  <span class="fn">it</span>(<span class="str">'returns rate limit headers'</span>, <span class="kw">async</span> () => &#123;
     <span class="kw">const</span> res = <span class="kw">await</span> <span class="fn">supertest</span>(app)
       .<span class="fn">get</span>(<span class="str">'/api/data'</span>)
       .<span class="fn">expect</span>(<span class="num">200</span>)
@@ -82,9 +123,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <span class="fn">expect</span>(res.headers[<span class="str">'ratelimit-limit'</span>]).<span class="fn">toBe</span>(<span class="str">'100'</span>)
     <span class="fn">expect</span>(res.headers[<span class="str">'ratelimit-remaining'</span>]).<span class="fn">toBeDefined</span>()
     <span class="fn">expect</span>(res.headers[<span class="str">'ratelimit-reset'</span>]).<span class="fn">toBeDefined</span>()
-  {"}"})
+  &#125;)
 
-  <span class="fn">it</span>(<span class="str">'returns 429 when rate limited'</span>, <span class="kw">async</span> () => {"{"}
+  <span class="fn">it</span>(<span class="str">'returns 429 when rate limited'</span>, <span class="kw">async</span> () => &#123;
     <span class="kw">const</span> requests = Array(<span class="num">101</span>).<span class="fn">fill</span>(<span class="kw">null</span>).<span class="fn">map</span>(() =>
       <span class="fn">supertest</span>(app).<span class="fn">get</span>(<span class="str">'/api/data'</span>)
     )
@@ -93,103 +134,200 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <span class="kw">const</span> blocked = responses.<span class="fn">filter</span>(r => r.status === <span class="num">429</span>)
 
     <span class="fn">expect</span>(blocked.length).<span class="fn">toBeGreaterThan</span>(<span class="num">0</span>)
-  {"}"})
-{"}"})</code></pre>
+  &#125;)
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { hitlimit } from '@joint-ops/hitlimit-bun'
+
+describe('API Rate Limiting', () => {
+  let server: ReturnType<typeof Bun.serve>
+
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,  // any free port
+      fetch: hitlimit({ limit: 100, window: '1m' }, () => Response.json({ ok: true }))
+    })
+  })
+
+  afterAll(() => server.stop())
+
+  it('returns rate limit headers', async () => {
+    const res = await fetch(server.url)
+
+    expect(res.status).toBe(200)
+    expect(res.headers.get('ratelimit-limit')).toBe('100')
+    expect(res.headers.get('ratelimit-remaining')).not.toBeNull()
+    expect(res.headers.get('ratelimit-reset')).not.toBeNull()
+  })
+
+  it('returns 429 when rate limited', async () => {
+    const requests = Array(101).fill(null).map(() => fetch(server.url))
+
+    const responses = await Promise.all(requests)
+    const blocked = responses.filter(r => r.status === 429)
+
+    expect(blocked.length).toBeGreaterThan(0)
+  })
+})`}</code></pre>
+  </div>
   </div>
 
   <h2 id="mocking">Mocking the Store</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} vi {"}"} <span class="kw">from</span> <span class="str">'vitest'</span>
+    <pre><code><span class="kw">import</span> &#123; vi &#125; <span class="kw">from</span> <span class="str">'vitest'</span>
 
-<span class="cm">// A store needs hit(key, windowMs, limit) → {"{"} count, resetAt {"}"} and reset(key)</span>
-<span class="kw">const</span> mockStore = {"{"}
+<span class="cm">// A store needs hit(key, windowMs, limit) → &#123; count, resetAt &#125; and reset(key)</span>
+<span class="kw">const</span> mockStore = &#123;
   hit: vi.<span class="fn">fn</span>(),
   reset: vi.<span class="fn">fn</span>()
-{"}"}
+&#125;
 
 <span class="cm">// Simulate rate limited state (count above limit = blocked)</span>
-mockStore.hit.<span class="fn">mockResolvedValue</span>({"{"}
+mockStore.hit.<span class="fn">mockResolvedValue</span>(&#123;
   count: <span class="num">101</span>,
   resetAt: Date.<span class="fn">now</span>() + <span class="num">60000</span>
-{"}"})
+&#125;)
 
 <span class="cm">// Simulate a store outage (handled by onStoreError, which defaults to 'allow')</span>
 <span class="cm">// mockStore.hit.mockRejectedValue(new Error('store down'))</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: mockStore
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { mock } from 'bun:test'
+
+// A store needs hit(key, windowMs, limit) → { count, resetAt } and reset(key)
+const mockStore = {
+  hit: mock(),
+  reset: mock()
+}
+
+// Simulate rate limited state (count above limit = blocked)
+mockStore.hit.mockResolvedValue({
+  count: 101,
+  resetAt: Date.now() + 60000
+})
+
+// Simulate a store outage (handled by onStoreError, which defaults to 'allow')
+// mockStore.hit.mockRejectedValue(new Error('store down'))
+
+const limited = hitlimit({
+  limit: 100,
+  window: '1m',
+  store: mockStore
+}, () => new Response('OK'))`}</code></pre>
+  </div>
   </div>
 
   <h2 id="test-helpers">Test Helpers</h2>
 
+  <div data-runtime-content="node">
   <div class="code-block">
     <pre><code><span class="cm">// test/helpers/ratelimit.ts</span>
-<span class="kw">import</span> {"{"} memoryStore, <span class="kw">type</span> HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> &#123; memoryStore, <span class="kw">type</span> HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
 
 <span class="cm">// memoryStore() takes only &#123; maxKeys &#125;; call store.shutdown() after each test</span>
-<span class="kw">export function</span> <span class="fn">createTestStore</span>() {"{"}
+<span class="kw">export function</span> <span class="fn">createTestStore</span>() &#123;
   <span class="kw">return</span> <span class="fn">memoryStore</span>()
-{"}"}
+&#125;
 
 <span class="kw">export async function</span> <span class="fn">exhaustLimit</span>(
   store: HitLimitStore,
   key: <span class="kw">string</span>,
   limit: <span class="kw">number</span>,
   windowMs: <span class="kw">number</span>
-) {"{"}
-  <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; limit; i++) {"{"}
+) &#123;
+  <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; limit; i++) &#123;
     <span class="kw">await</span> store.<span class="fn">hit</span>(key, windowMs, limit)
-  {"}"}
-{"}"}
+  &#125;
+&#125;
 
-<span class="kw">export async function</span> <span class="fn">waitForReset</span>(resetTime: <span class="kw">number</span>) {"{"}
+<span class="kw">export async function</span> <span class="fn">waitForReset</span>(resetTime: <span class="kw">number</span>) &#123;
   <span class="kw">const</span> waitMs = resetTime - Date.<span class="fn">now</span>() + <span class="num">100</span>
-  <span class="kw">if</span> (waitMs > <span class="num">0</span>) {"{"}
+  <span class="kw">if</span> (waitMs > <span class="num">0</span>) &#123;
     <span class="kw">await</span> <span class="kw">new</span> <span class="fn">Promise</span>(r => <span class="fn">setTimeout</span>(r, waitMs))
-  {"}"}
-{"}"}</code></pre>
+  &#125;
+&#125;</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code><span class="cm">// test/helpers/ratelimit.ts</span>
+<span class="kw">import</span> &#123; memoryStore, <span class="kw">type</span> HitLimitStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="cm">// memoryStore() takes only &#123; maxKeys &#125;; call store.shutdown() after each test</span>
+<span class="kw">export function</span> <span class="fn">createTestStore</span>() &#123;
+  <span class="kw">return</span> <span class="fn">memoryStore</span>()
+&#125;
+
+<span class="kw">export async function</span> <span class="fn">exhaustLimit</span>(
+  store: HitLimitStore,
+  key: <span class="kw">string</span>,
+  limit: <span class="kw">number</span>,
+  windowMs: <span class="kw">number</span>
+) &#123;
+  <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; limit; i++) &#123;
+    <span class="kw">await</span> store.<span class="fn">hit</span>(key, windowMs, limit)
+  &#125;
+&#125;
+
+<span class="kw">export async function</span> <span class="fn">waitForReset</span>(resetTime: <span class="kw">number</span>) &#123;
+  <span class="kw">const</span> waitMs = resetTime - Date.<span class="fn">now</span>() + <span class="num">100</span>
+  <span class="kw">if</span> (waitMs > <span class="num">0</span>) &#123;
+    <span class="kw">await</span> <span class="kw">new</span> <span class="fn">Promise</span>(r => <span class="fn">setTimeout</span>(r, waitMs))
+  &#125;
+&#125;</code></pre>
+  </div>
   </div>
 
   <h2 id="skip-in-tests">Skipping Rate Limits in Tests</h2>
 
   <div class="code-block">
     <pre><code><span class="cm">// Disable rate limiting in test environment</span>
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   skip: () => process.env.NODE_ENV === <span class="str">'test'</span>
-{"}"})
+&#125;)
 
 <span class="cm">// Or use a very high limit</span>
 <span class="kw">const</span> testLimit = process.env.NODE_ENV === <span class="str">'test'</span>
   ? <span class="num">1000000</span>
   : <span class="num">100</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>(&#123;
   limit: testLimit,
   window: <span class="str">'1m'</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="e2e-testing">E2E Testing</h2>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} test, expect {"}"} <span class="kw">from</span> <span class="str">'@playwright/test'</span>
+    <pre><code><span class="kw">import</span> &#123; test, expect &#125; <span class="kw">from</span> <span class="str">'@playwright/test'</span>
 
-<span class="fn">test</span>(<span class="str">'shows rate limit error message'</span>, <span class="kw">async</span> ({"{"} page {"}"}) => {"{"}
+<span class="fn">test</span>(<span class="str">'shows rate limit error message'</span>, <span class="kw">async</span> (&#123; page &#125;) => &#123;
   <span class="cm">// Make requests until rate limited</span>
-  <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; <span class="num">101</span>; i++) {"{"}
+  <span class="kw">for</span> (<span class="kw">let</span> i = <span class="num">0</span>; i &lt; <span class="num">101</span>; i++) &#123;
     <span class="kw">await</span> page.<span class="fn">goto</span>(<span class="str">'/api/test'</span>)
-  {"}"}
+  &#125;
 
   <span class="cm">// The default 429 body is JSON with this message (unless you set `response`)</span>
   <span class="kw">await</span> <span class="fn">expect</span>(page.<span class="fn">locator</span>(<span class="str">'text=Whoa there! Rate limit exceeded.'</span>))
     .<span class="fn">toBeVisible</span>()
-{"}"})</code></pre>
+&#125;)</code></pre>
   </div>
 
   <h2 id="best-practices">Testing Best Practices</h2>

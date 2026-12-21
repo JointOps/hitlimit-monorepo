@@ -11,75 +11,148 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>Define custom key functions to rate limit by user ID, API key, or any other identifier.</p>
 
   <h2 id="default-behavior">Default Behavior</h2>
-  <p>By default, hitlimit uses the client's IP address as the rate limit key. Behind a proxy or CDN, set <a href="/docs/guides/proxies"><code>trustProxy</code></a> instead of writing a key that reads <code>X-Forwarded-For</code>: it counts from the right, so entries a client forged are ignored. The <a href="/docs/adapters/web">Web adapter</a> has no connection address; without <code>trustProxy</code> or <code>key</code> it reads the first <code>X-Forwarded-For</code> entry and warns once. A <code>key</code> function always wins over <code>trustProxy</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a> for each adapter's default key. An IPv6 client is counted by its /56 network (the key is then <code>2001:db8:abcd:1200::/56</code>), see <a href="/docs/configuration/options#ipv6-subnet"><code>ipv6Subnet</code></a>; in your own <code>key</code> function, the exported <code>ipv6Subnet(ip)</code> does the same.</p>
+  <p>By default, hitlimit uses the client's IP address as the rate limit key. Behind a proxy or CDN, set <a href="/docs/guides/proxies"><code>trustProxy</code></a> instead of writing a key that reads <code>X-Forwarded-For</code>: it counts from the right, so entries a client forged are ignored. <span data-runtime-inline="node">The <a href="/docs/adapters/web">Web adapter</a> has no connection address; without <code>trustProxy</code> or <code>key</code> it reads the first <code>X-Forwarded-For</code> entry and warns once. </span>A <code>key</code> function always wins over <code>trustProxy</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a> for each adapter's default key. An IPv6 client is counted by its /56 network (the key is then <code>2001:db8:abcd:1200::/56</code>), see <a href="/docs/configuration/options#ipv6-subnet"><code>ipv6Subnet</code></a>; in your own <code>key</code> function, the exported <code>ipv6Subnet(ip)</code> does the same.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
   <span class="cm">// key defaults to req.ip (then the socket address, then 'unknown')</span>
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m'
+  // key defaults to the client IP from server.requestIP(req), then 'unknown'
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="user-id">Rate Limit by User ID</h2>
   <p>Track rate limits per authenticated user instead of IP address.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   key: (req) => req.user?.id || req.ip
-{"}"})</code></pre>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m',
+  key: async (req) => {
+    // getUserFromToken is your own auth lookup
+    const user = await getUserFromToken(req.headers.get('authorization'))
+    return user?.id || 'anonymous'
+  }
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="api-key">Rate Limit by API Key</h2>
   <p>Use API keys from headers for per-client rate limiting.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
-  key: (req) => {"{"}
+  key: (req) => &#123;
     <span class="kw">const</span> apiKey = req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span> | <span class="kw">undefined</span>;
     <span class="kw">return</span> apiKey || req.ip;
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 1000,
+  window: '1h',
+  key: (req) => req.headers.get('x-api-key') || 'anonymous'
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="composite-key">Composite Keys</h2>
   <p>Combine multiple identifiers for more granular rate limiting.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">50</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.user?.id ?? req.ip<span class="str">{"}"}:${"{"}</span>req.method<span class="str">{"}"}:${"{"}</span>req.path<span class="str">{"}"}`</span>
-{"}"})</code></pre>
+  key: (req) => <span class="str">`$&#123;</span>req.user?.id ?? req.ip<span class="str">&#125;:$&#123;</span>req.method<span class="str">&#125;:$&#123;</span>req.path<span class="str">&#125;`</span>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 50,
+  window: '1m',
+  key: (req) => \`\${req.headers.get('x-api-key') ?? 'anonymous'}:\${req.method}:\${new URL(req.url).pathname}\`
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="endpoint-specific">Endpoint-Specific Limits</h2>
   <p>Give each endpoint its own counter by including the path in the key.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.ip<span class="str">{"}"}:${"{"}</span>req.baseUrl + req.path<span class="str">{"}"}`</span>
-{"}"})</code></pre>
+  key: (req) => <span class="str">`$&#123;</span>req.ip<span class="str">&#125;:$&#123;</span>req.baseUrl + req.path<span class="str">&#125;`</span>
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m',
+  key: (req) => \`\${req.headers.get('x-api-key') ?? 'anonymous'}:\${new URL(req.url).pathname}\`
+}, handler)`}</code></pre>
+  </div>
   </div>
 
   <h2 id="async-key">Async Key Functions</h2>
   <p>Key functions can be async if you need to look up user data.</p>
 
+  <div data-runtime-content="node">
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="fn">hitlimit</span>(&#123;
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: <span class="kw">async</span> (req) => {"{"}
+  key: <span class="kw">async</span> (req) => &#123;
     <span class="kw">const</span> user = <span class="kw">await</span> <span class="fn">getUserFromToken</span>(req.headers.authorization);
     <span class="kw">return</span> user?.organizationId || req.ip;
-  {"}"}
-{"}"})</code></pre>
+  &#125;
+&#125;)</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m',
+  key: async (req) => {
+    const user = await getUserFromToken(req.headers.get('authorization'));
+    return user?.organizationId || 'anonymous';
+  }
+}, handler)`}</code></pre>
+  </div>
   </div>
 </DocsLayout>
 
