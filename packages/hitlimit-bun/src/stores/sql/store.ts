@@ -2,7 +2,7 @@ import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, Stor
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 import { postgresStatements, slidingState, decodeHitWithBan } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
-import { mysqlStatements, bucketValues, convertMySQLKeyColumns, MYSQL_KEY_LENGTH, MYSQL_KEY_BYTES } from './mysql.js'
+import { mysqlStatements, bucketValues, convertMySQLKeyColumns, checkMySQLKey } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
 import { sqliteStatements, slideStep, bucketStep } from './sqlite.js'
 import type { SqliteStatements } from './sqlite.js'
@@ -414,10 +414,7 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
   // A longer key would be refused by a strict server and cut short (onto another key's row)
   // by a non-strict one: refused here, before anything is sent.
   protected checkKey(key: string): void {
-    const length = [...key].length
-    if (length > MYSQL_KEY_LENGTH) {
-      throw new StoreError(`Key is ${length} characters long; the MySQL key column holds at most ${MYSQL_KEY_LENGTH} (VARBINARY(${MYSQL_KEY_BYTES}): ${MYSQL_KEY_LENGTH} characters of up to 4 bytes)`)
-    }
+    checkMySQLKey(key)
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {

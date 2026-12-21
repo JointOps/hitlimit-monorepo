@@ -1,7 +1,7 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { VALID_PREFIX } from './sql/postgres.js'
-import { mysqlStatements, convertMySQLKeyColumns } from './sql/mysql.js'
+import { mysqlStatements, convertMySQLKeyColumns, checkMySQLKey } from './sql/mysql.js'
 import type { MySQLStatements } from './sql/mysql.js'
 
 export interface MySQLStoreOptions {
@@ -72,6 +72,8 @@ class MySQLStore implements HitLimitStore {
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    // A key longer than the key column is refused here, before anything is sent (see checkMySQLKey).
+    checkMySQLKey(key)
     if (cost !== undefined && cost !== 1) return this.hitCost(key, windowMs, cost)
     if (!this.ready) await this.tables()
     const now = Date.now()
@@ -118,6 +120,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async peek(key: string): Promise<StoreResult | null> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(this.s.peek, [key, Date.now()])
     const row = (rows as any)[0]
@@ -125,6 +128,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     if (cost === 0) {
       // A read: the same refill, nothing written and nothing created.
@@ -164,6 +168,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
@@ -227,24 +232,28 @@ class MySQLStore implements HitLimitStore {
   }
 
   async isBanned(key: string): Promise<boolean> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(this.s.isBanned, [key, Date.now()])
     return rows.length > 0
   }
 
   async banExpiresAt(key: string): Promise<number | null> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const [rows] = await this.pool.execute(this.s.banExpiresAt, [key, Date.now()])
     return rows.length > 0 ? Number(rows[0].expires_at) : null
   }
 
   async ban(key: string, durationMs: number): Promise<void> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const expiresAt = Date.now() + durationMs
     await this.pool.execute(this.s.ban, [key, expiresAt, expiresAt])
   }
 
   async recordViolation(key: string, windowMs: number): Promise<number> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     const now = Date.now()
     const resetAt = now + windowMs
@@ -259,6 +268,7 @@ class MySQLStore implements HitLimitStore {
   }
 
   async reset(key: string): Promise<void> {
+    checkMySQLKey(key)
     if (!this.ready) await this.tables()
     await Promise.all([
       this.pool.execute(this.s.reset[0], [key]),

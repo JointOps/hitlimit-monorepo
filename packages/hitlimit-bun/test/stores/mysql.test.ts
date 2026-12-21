@@ -509,7 +509,6 @@ function tapped(pool: any, tap: Tap) {
 describeKeyColumns({ describe, it, expect, beforeAll, afterAll }, {
   name: 'mysqlStore',
   create: (pool, options, tap) => mysqlStore({ pool: tap ? tapped(pool, tap) : pool, ...options }),
-  refusesLongKeys: false,
   warnSpy
 })
 

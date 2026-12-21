@@ -1,4 +1,4 @@
-import { ConfigError } from '@joint-ops/hitlimit-types'
+import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 import { VALID_PREFIX } from './postgres.js'
 import { logSetupWarning } from '../../core/log.js'
 
@@ -7,10 +7,40 @@ import { logSetupWarning } from '../../core/log.js'
 // the repeated hour of a DST fall-back to one epoch. Not UNIX_TIMESTAMP(UTC_TIMESTAMP())
 // either: that is off by the zone's offset. The difference between two UTC datetimes
 // involves no time zone.
-/** The longest key, in characters, that every hitlimit MySQL table can hold. */
+/** The widest VARCHAR/CHAR key column, in characters, that `convertMySQLKeyColumns` converts (the 2.0.0 column). */
 export const MYSQL_KEY_LENGTH = 255
-/** The key column: `key` VARBINARY(MYSQL_KEY_BYTES), compared byte for byte. MYSQL_KEY_LENGTH characters of up to 4 bytes (utf8mb4). */
+/**
+ * The key column: `key` VARBINARY(MYSQL_KEY_BYTES), compared byte for byte. The longest key,
+ * in bytes of UTF-8, that `checkMySQLKey` lets through.
+ */
 export const MYSQL_KEY_BYTES = 1020
+
+/**
+ * Throws a StoreError for a key whose UTF-8 encoding is longer than the key column. A strict
+ * server would refuse it; a non-strict one cuts it short, onto another key's row. Called
+ * before anything is sent.
+ */
+export function checkMySQLKey(key: string): void {
+  // A UTF-16 code unit is at most 3 bytes of UTF-8, so a short key always fits.
+  if (key.length <= MYSQL_KEY_BYTES / 3) return
+  // One byte per code unit, plus what each needs beyond that.
+  let bytes = key.length
+  for (let i = 0; i < key.length; i++) {
+    const c = key.charCodeAt(i)
+    if (c < 0x80) continue
+    if (c < 0x800) {
+      bytes += 1
+    } else {
+      // A surrogate pair is 2 units and 4 bytes; any other unit (a lone surrogate is sent as
+      // U+FFFD) is 3 bytes.
+      bytes += 2
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < key.length && (key.charCodeAt(i + 1) & 0xfc00) === 0xdc00) i++
+    }
+  }
+  if (bytes > MYSQL_KEY_BYTES) {
+    throw new StoreError(`Key is ${bytes} bytes long in UTF-8; the MySQL key column holds at most ${MYSQL_KEY_BYTES} bytes (VARBINARY(${MYSQL_KEY_BYTES}))`)
+  }
+}
 
 export const SERVER_NOW_MS = "(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6)) DIV 1000)"
 

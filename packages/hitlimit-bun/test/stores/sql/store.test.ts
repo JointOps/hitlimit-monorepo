@@ -419,7 +419,6 @@ function tappedExecutor(ex: SqlExecutor, tap: Tap): SqlExecutor {
 describeKeyColumns(t, {
   name: "sqlStore('mysql')",
   create: (pool, options, tap) => sqlStore('mysql', tap ? tappedExecutor(mysqlExecutor(pool), tap) : mysqlExecutor(pool), { ...options, cleanupInterval: 1e9 }),
-  refusesLongKeys: true,
   warnSpy
 })
 
@@ -610,18 +609,20 @@ describe('sqlStore: retrying lock conflicts', () => {
   it('MySQL: a key longer than the key column is a StoreError before anything is sent', async () => {
     const ex = recording()
     const store = sqlStore('mysql', ex, { skipTableCreation: true, cleanupInterval: 1e9 })
-    for (const key of ['a'.repeat(256), 'é'.repeat(256), '😀'.repeat(256)]) {
+    for (const key of ['a'.repeat(1021), 'é'.repeat(511), '😀'.repeat(256)]) {
       for (const call of [() => store.hit(key, 1000, 1), () => store.peek!(key), () => store.reset(key), () => store.hitWithBan!(key, 1000, 1, 1, 1000)]) {
         const err = await Promise.resolve().then(call).catch(e => e)
         expect(err).toBeInstanceOf(StoreError)
-        expect(err.message).toMatch(/Key is 256 characters long; the MySQL key column holds at most 255/)
+        expect(err.message).toMatch(/^Key is (1021|1022|1024) bytes long in UTF-8; the MySQL key column holds at most 1020 bytes \(VARBINARY\(1020\)\)$/)
         expect(err.message).toMatch(KEY_PROBLEM)
       }
     }
     expect(ex.texts).toEqual([])
-    // 255 characters (of any width) is sent.
+    // 1020 bytes are sent: 255 characters of 4 bytes, or 1020 of 1.
     await store.peek!('😀'.repeat(255))
     expect(ex.texts.length).toBe(1)
+    await store.peek!('a'.repeat(1020))
+    expect(ex.texts.length).toBe(2)
     store.shutdown?.()
   })
 
@@ -1166,11 +1167,11 @@ for (const d of dialects) {
           `INSERT INTO ${prefix}_hits (\`key\`, count, reset_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE count = count + 1`,
           ['\u{1F600}'.repeat(300), Date.now() + 60_000])
         expect((await store.peek!(short))!.count).toBe(2)
-        for (const long of ['a'.repeat(1000), 'a'.repeat(999) + 'b', 'a'.repeat(256)]) {
+        for (const long of ['a'.repeat(1021), 'a'.repeat(1020) + 'b', '\u{1F600}'.repeat(256)]) {
           for (const call of [() => store.hit(long, 60_000, 10), () => store.hitBucket!(long, 10, 0.01, 1), () => store.hitWithBan!(long, 60_000, 10, 3, 60_000), () => store.recordViolation!(long, 60_000), () => store.ban!(long, 60_000)]) {
             const err = await Promise.resolve().then(call).catch(e => e)
             expect(err).toBeInstanceOf(StoreError)
-            expect(err.message).toMatch(/^Key is \d+ characters long; the MySQL key column holds at most 255/)
+            expect(err.message).toMatch(/^Key is \d+ bytes long in UTF-8; the MySQL key column holds at most 1020 bytes/)
           }
         }
         expect((await store.hit(short, 60_000, 10)).count).toBe(3)
@@ -1237,13 +1238,11 @@ for (const d of dialects) {
               : m === 'reset' ? read('ok')
                 : error]))
       }
-      const tooLong = 'error: Key is 1000 characters long; the MySQL key column holds at most 255 (VARBINARY(1020): 255 characters of up to 4 bytes)'
       const pinned: Record<SqlDialect, Record<string, object>> = {
         // Postgres refuses a NUL byte in any text parameter, on reads too.
         postgres: { 'a\u0000b': refused('error: The database call failed: invalid byte sequence for encoding "UTF8": 0x00', 'refused') },
-        // The store takes at most 255 characters: it refuses a longer key, for every method,
-        // before anything is sent.
-        mysql: { ['a'.repeat(1000)]: refused(tooLong, 'refused'), ['a'.repeat(999) + 'b']: refused(tooLong, 'refused') },
+        // Up to 1020 bytes fit the key column: the 1000-byte keys work like any other.
+        mysql: {},
         sqlite: {}
       }
       const seen: Record<string, object> = {}

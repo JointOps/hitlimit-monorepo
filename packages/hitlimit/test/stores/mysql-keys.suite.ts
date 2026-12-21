@@ -1,10 +1,11 @@
 // Shared tests for the MySQL key column. Keys compare byte for byte (the column is
 // VARBINARY), and a table created by 2.0.0 (VARCHAR, in the database's collation) is
-// converted when a store creates its tables. The test framework is passed in so the Node
+// converted when a store creates its tables, and a key longer than the column is refused
+// before anything is sent. The test framework is passed in so the Node
 // (vitest) and Bun (bun:test) packages run this exact file, for the MySQL driver store and
 // for sqlStore('mysql').
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
-import { mysqlStatements, convertMySQLKeyColumns, SERVER_NOW_MS } from '../../src/stores/sql/mysql.js'
+import { mysqlStatements, convertMySQLKeyColumns, checkMySQLKey, MYSQL_KEY_BYTES, SERVER_NOW_MS } from '../../src/stores/sql/mysql.js'
 
 interface KeyTestApi {
   describe: (name: string, fn: () => void) => void
@@ -30,8 +31,6 @@ export interface KeyColumnsCase {
   name: string
   /** A store on the mysql2 pool. With `tap`, the store's single statements (table setup included) go through it. */
   create(pool: any, options: { tablePrefix: string; skipTableCreation?: boolean }, tap?: Tap): HitLimitStore
-  /** Whether the store itself refuses a key of more than 255 characters. */
-  refusesLongKeys: boolean
   warnSpy(): WarnSpy
 }
 
@@ -65,6 +64,57 @@ export const mysqlTestOptions = () => ({
   connectionLimit: 20
 })
 
+/** A mysql2 pool whose every connection runs with `sql_mode = ''` (not strict). `pool` must be used for nothing else. */
+export function nonStrictPool(pool: any) {
+  const getConnection = async () => {
+    const conn = await pool.getConnection()
+    await conn.query("SET SESSION sql_mode = ''")
+    return conn
+  }
+  const on = async (f: (conn: any) => Promise<any>) => {
+    const conn = await getConnection()
+    try { return await f(conn) } finally { conn.release() }
+  }
+  return {
+    getConnection,
+    query: (sql: any, values?: any) => on(conn => conn.query(sql, values)),
+    execute: (sql: any, values?: any) => on(conn => conn.execute(sql, values))
+  }
+}
+
+/** The error for a key of `bytes` bytes of UTF-8, more than the key column holds. */
+export const keyTooLong = (bytes: number): string =>
+  `Key is ${bytes} bytes long in UTF-8; the MySQL key column holds at most 1020 bytes (VARBINARY(1020))`
+
+/** Every store call that takes a key. */
+const keyCalls = (store: HitLimitStore, key: string): Array<[string, () => Promise<unknown>]> => [
+  ['hit', () => store.hit(key, 60_000, 10)],
+  ['hit cost 2', () => store.hit(key, 60_000, 10, 2)],
+  ['hit cost 0', () => store.hit(key, 60_000, 10, 0)],
+  ['hit cost -1', () => store.hit(key, 60_000, 10, -1)],
+  ['hitBucket', () => store.hitBucket!(key, 10, 0.01, 1)],
+  ['hitBucket cost 0', () => store.hitBucket!(key, 10, 0.01, 0)],
+  ['hitWithBan', () => store.hitWithBan!(key, 60_000, 10, 3, 60_000)],
+  ['recordViolation', () => store.recordViolation!(key, 60_000)],
+  ['ban', () => store.ban!(key, 60_000)],
+  ['isBanned', () => store.isBanned!(key)],
+  ['banExpiresAt', () => store.banExpiresAt!(key)],
+  ['peek', () => store.peek!(key)],
+  ['reset', () => store.reset(key) as Promise<unknown>]
+]
+
+/** What each call of `keyCalls` did: 'resolved', or the error's name and message. */
+const outcomes = async (store: HitLimitStore, key: string): Promise<Record<string, string>> => {
+  const got: Record<string, string> = {}
+  for (const [name, call] of keyCalls(store, key)) {
+    got[name] = await Promise.resolve().then(call).then(() => 'resolved', (e: any) => `${e?.name}: ${e?.message}`)
+  }
+  return got
+}
+
+const allRefused = (store: HitLimitStore, bytes: number): Record<string, string> =>
+  Object.fromEntries(keyCalls(store, '').map(([name]) => [name, `StoreError: ${keyTooLong(bytes)}`]))
+
 const denied = (text: string): Error | undefined => /^\s*ALTER TABLE/.test(text)
   ? Object.assign(new Error("ALTER command denied to user 'x'@'%' for table 't'"), { code: 'ER_TABLEACCESS_DENIED_ERROR', errno: 1142 })
   : undefined
@@ -79,6 +129,8 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
     let pool: any
     // A second pool for the store that stands in for a process that was already running.
     let oldPool: any
+    // A third pool, for sessions that are not strict (see nonStrictPool).
+    let loosePool: any
     let available = false
 
     beforeAll(async () => {
@@ -88,6 +140,7 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
         const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))
         await Promise.race([pool.query('SELECT 1'), timeout])
         oldPool = mysql.default.createPool({ ...mysqlTestOptions(), connectionLimit: 4 })
+        loosePool = mysql.default.createPool({ ...mysqlTestOptions(), connectionLimit: 4 })
         available = true
       } catch {
         available = false
@@ -95,6 +148,7 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
     }, 10_000)
 
     afterAll(async () => {
+      await loosePool?.end().catch(() => {})
       await oldPool?.end().catch(() => {})
       await pool?.end().catch(() => {})
     })
@@ -398,7 +452,7 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
       expect(await ctx.run(`SELECT COUNT(*) AS n FROM ${p}_hits`)).toEqual([{ n: 205 }])
 
       // A first step that arrives late (another process finished both steps meanwhile) is harmless.
-      const long = 'x'.repeat(c.refusesLongKeys ? 255 : 300)
+      const long = 'x'.repeat(300)
       expect((await stores[0].hit('a ', 60_000, 100)).count).toBe(1)
       expect((await stores[0].hit(long, 60_000, 100)).count).toBe(1)
       for (const text of k.transcode) await ctx.run(text)
@@ -437,7 +491,9 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
       expect(conversion(tap.texts)).toEqual([k.check, k.alter[1], k.alter[2], k.alter[3]])
       expect(await ctx.columns()).toEqual({ ...BINARY, hits: 'varchar(400) utf8mb4' })
       expect(await ctx.run(`SELECT LENGTH(\`key\`) AS n, count FROM ${p}_hits WHERE count = 7`)).toEqual([{ n: 1200, count: 7 }])
-      if (!c.refusesLongKeys) expect((await store.peek!(long))!.count).toBe(7)
+      // The store takes at most 1020 bytes, whatever the column was widened to: the row stays as it is.
+      const err = await store.peek!(long).catch((e: any) => e)
+      expect([err?.name, err?.message]).toEqual(['StoreError', keyTooLong(1200)])
       const warned = ctx.warned()
       expect(warned.length).toBe(1)
       expect(warned[0]).toContain(`${p}_hits: key column is varchar(400)`)
@@ -445,8 +501,95 @@ export function describeKeyColumns(t: KeyTestApi, c: KeyColumnsCase): void {
       expect(warned[0]).not.toContain('could not make')
       for (const i of [1, 2, 3]) expect(warned[0]).not.toContain(k.tables[i])
     })
+
+    scenario('a key longer than the key column never reaches the tables on a server that is not strict', async ctx => {
+      const { p, far } = ctx
+      const loose = nonStrictPool(loosePool)
+      const store = ctx.store({ pool: loose })
+      const fits: string[] = []
+      for (const [fit, over, bytes] of [
+        ['a'.repeat(1020), 'a'.repeat(1021), 1021],
+        ['\u{1F600}'.repeat(255), '\u{1F600}'.repeat(256), 1024]
+      ] as const) {
+        fits.push(fit)
+        expect((await store.hit(fit, 60_000, 10)).count).toBe(1)
+        // The hole, without the store: this server cuts the longer key to 1020 bytes, onto the row of `fit`.
+        await loose.query(`INSERT INTO ${p}_hits (\`key\`, count, reset_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE count = count + 1`, [over, far])
+        expect((await store.peek!(fit))!.count).toBe(2)
+
+        expect(await outcomes(store, over)).toEqual(allRefused(store, bytes))
+
+        expect((await store.peek!(fit))!.count).toBe(2)
+        expect(await store.isBanned!(fit)).toBe(false)
+        for (const n of ['bans', 'violations', 'buckets']) expect(await ctx.run(`SELECT COUNT(*) AS n FROM ${p}_${n}`)).toEqual([{ n: 0 }])
+        const rows = await ctx.run(`SELECT HEX(\`key\`) AS h, count FROM ${p}_hits`)
+        expect(rows.map((r: any) => `${r.h}:${r.count}`).sort()).toEqual(fits.map(k => `${hex(k)}:2`).sort())
+      }
+      expect(ctx.warned()).toEqual([])
+    })
+
+    scenario('a key of exactly 1020 bytes works like any other, on a strict server too', async ctx => {
+      const { p } = ctx
+      const store = ctx.store()
+      const keys = ['a'.repeat(1020), '\u{1F600}'.repeat(255), '\ud800'.repeat(340), 'é'.repeat(510)]
+      for (const key of keys) {
+        expect((await store.hit(key, 60_000, 10)).count).toBe(1)
+        expect((await store.hit(key, 60_000, 10)).count).toBe(2)
+        expect((await store.peek!(key))!.count).toBe(2)
+        await store.ban!(key, 60_000)
+        expect(await store.isBanned!(key)).toBe(true)
+      }
+      expect(await ctx.run(`SELECT MIN(LENGTH(\`key\`)) AS lo, MAX(LENGTH(\`key\`)) AS hi, COUNT(*) AS n FROM ${p}_hits`)).toEqual([{ lo: 1020, hi: 1020, n: 4 }])
+      for (const key of keys) {
+        await store.reset(key)
+        expect(await store.peek!(key)).toBeNull()
+        expect(await store.isBanned!(key)).toBe(false)
+      }
+      // Two keys that differ in their last byte only.
+      const other = 'a'.repeat(1019) + 'b'
+      expect((await store.hit(other, 60_000, 10)).count).toBe(1)
+      for (const n of [1, 2, 3]) expect((await store.hit(keys[0], 60_000, 10)).count).toBe(n)
+      expect((await store.peek!(other))!.count).toBe(1)
+      expect((await store.peek!(keys[0]))!.count).toBe(3)
+      expect(ctx.warned()).toEqual([])
+    })
+
+    it('a key longer than the key column is refused before anything is sent, by every method', async () => {
+      const calls: string[] = []
+      const answer = (name: string) => async () => { calls.push(name); return [[]] }
+      const pool = {
+        execute: answer('execute'),
+        query: answer('query'),
+        getConnection: async () => {
+          calls.push('getConnection')
+          return { execute: answer('execute'), query: answer('query'), beginTransaction: answer('begin'), commit: answer('commit'), rollback: answer('rollback'), release: () => {} }
+        }
+      }
+      const store = c.create(pool, { tablePrefix: 'f3', skipTableCreation: true })
+      try {
+        for (const [key, bytes] of [
+          ['a'.repeat(1021), 1021],
+          ['é'.repeat(511), 1022],
+          ['あ'.repeat(341), 1023],
+          ['\u{1F600}'.repeat(256), 1024],
+          ['\ud800'.repeat(341), 1023],
+          ['a'.repeat(1017) + '\u{1F600}', 1021],
+          ['x'.repeat(100_000), 100_000]
+        ] as const) {
+          expect(await outcomes(store, key)).toEqual(allRefused(store, bytes))
+        }
+        expect(calls).toEqual([])
+        // The longest key that fits is sent.
+        expect(await store.peek!('\u{1F600}'.repeat(255))).toBeNull()
+        expect(calls.length).toBe(1)
+      } finally {
+        store.shutdown?.()
+      }
+    })
   })
 }
+
+const hex = (s: string): string => Array.from(new TextEncoder().encode(s), b => b.toString(16).padStart(2, '0')).join('').toUpperCase()
 
 /** Answers the check with `answers` in turn (the last one again after that); records every text. */
 function fake(answers: Array<unknown | Error>, refuse: (text: string) => Error | undefined = () => undefined) {
@@ -487,6 +630,63 @@ export function describeKeyColumnDecisions(t: Pick<KeyTestApi, 'describe' | 'it'
       spy.restore()
     }
   }
+
+  describe('checkMySQLKey: the longest key', () => {
+    const thrown = (key: string): any => { try { checkMySQLKey(key) } catch (e) { return e } return undefined }
+    const utf8 = (s: string): number => new TextEncoder().encode(s).length
+
+    it('a key of at most 1020 bytes of UTF-8 passes', () => {
+      expect(MYSQL_KEY_BYTES).toBe(1020)
+      for (const key of [
+        '', 'a', 'a'.repeat(340), 'あ'.repeat(340), 'a'.repeat(1020), 'é'.repeat(510), '\u{1F600}'.repeat(255),
+        '\ud800'.repeat(340), '\udc00'.repeat(340), 'a'.repeat(1016) + '\u{1F600}',
+        // 342 code units: a lone low surrogate, 170 pairs, a lone high surrogate = 686 bytes
+        '\udc00\ud800'.repeat(171)
+      ]) {
+        expect(utf8(key)).toBeLessThanOrEqual(1020)
+        expect(thrown(key)).toBeUndefined()
+      }
+      expect(utf8('\udc00\ud800'.repeat(171))).toBe(686)
+    })
+
+    it('a longer key is a StoreError that gives its length in bytes', () => {
+      for (const [key, bytes] of [
+        ['a'.repeat(1021), 1021],
+        ['é'.repeat(511), 1022],
+        ['あ'.repeat(341), 1023],
+        ['\u{1F600}'.repeat(256), 1024],
+        ['\ud800'.repeat(341), 1023],
+        ['\udc00'.repeat(341), 1023],
+        ['a'.repeat(1017) + '\u{1F600}', 1021]
+      ] as const) {
+        expect(utf8(key)).toBe(bytes)
+        const err = thrown(key)
+        expect([err?.name, err?.message]).toEqual(['StoreError', keyTooLong(bytes)])
+        expect(err.cause).toBeUndefined()
+      }
+    })
+
+    it('counts as an encoder does, for mixed keys with lone surrogates', () => {
+      const pieces = ['a', 'é', 'あ', '\u{1F600}', '\ud800', '\udc00']
+      let over = 0
+      for (let n = 0; n < 300; n++) {
+        let key = ''
+        const length = 300 + (n * 7) % 201
+        for (let i = 0; key.length < length; i++) key += pieces[(i * (n % 5 + 1) + (i >> 2) * n + n) % pieces.length]
+        const bytes = utf8(key)
+        const err = thrown(key)
+        if (bytes > 1020) {
+          over++
+          expect(err?.message).toBe(keyTooLong(bytes))
+        } else {
+          expect(err).toBeUndefined()
+        }
+      }
+      // both sides of the limit are covered
+      expect(over).toBeGreaterThan(20)
+      expect(over).toBeLessThan(280)
+    })
+  })
 
   describe('convertMySQLKeyColumns: which key columns are converted', () => {
     it('nothing to convert: the check only, no warning', async () => {
