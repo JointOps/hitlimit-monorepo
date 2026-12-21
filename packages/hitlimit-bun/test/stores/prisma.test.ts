@@ -829,7 +829,7 @@ if ('reason' in loaded || 'reason' in adapters) {
           if (!available) return
           const prefix = await ready()
           // Postgres refuses a NUL byte in a key; MySQL a key longer than its column (refused before anything is sent).
-          const bad = d.dialect === 'postgres' ? 'a\u0000b' : 'a'.repeat(300)
+          const bad = d.dialect === 'postgres' ? 'a\u0000b' : 'a'.repeat(1021)
           await d.client().$transaction(async (tx: any) => {
             const store = inTx(prefix, tx)
             await store.hit('k', 60_000, 10)
