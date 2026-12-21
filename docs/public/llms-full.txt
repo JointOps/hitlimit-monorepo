@@ -428,7 +428,7 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - Options: db (required; never closed by the store), dialect ('postgres' | 'mysql' | 'sqlite'; read from db; ConfigError when it cannot be detected or contradicts db), tablePrefix ('hitlimit'), skipTableCreation (false), cleanupInterval (60000 ms)
 - Tables (created on first use unless skipTableCreation): Postgres <prefix>_hits, _bans, _violations, _buckets, _sliding; MySQL the same without _sliding; SQLite <prefix> (the counters), <prefix>_bans, _violations, _buckets, _sliding. The DDL is on the Postgres, MySQL and SQLite store pages
 - db may be the tx of your own db.transaction() on Postgres and MySQL: your commit or rollback decides, nothing is visible to other connections before you commit; a lock conflict is a StoreError at once and is not retried (retry your transaction); no cleanup timer; on MySQL it needs skipTableCreation: true (ConfigError without it). A Drizzle SQLite transaction is refused with a ConfigError
-- MySQL: keys of at most 255 characters (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
+- MySQL: keys of at most 1020 bytes of UTF-8, compared byte for byte (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
 - Tested with drizzle-orm 0.45.4 on node-postgres, mysql2 and better-sqlite3 (Node.js) and on node-postgres, mysql2 and bun:sqlite (Bun); no other Drizzle driver is tested. Asynchronous SQLite drivers are refused with a ConfigError (tested with drizzle-orm/sqlite-proxy)
 - Requires: drizzle-orm (>=0.44.0) peer dependency and your database's driver
 - No benchmark has been run for this store
@@ -455,7 +455,7 @@ app.use(hitlimit({
 - Options: client (required), dialect (required: 'postgres' | 'mysql' | 'sqlite'; ConfigError when missing, unknown or contradicting the client), tablePrefix ('hitlimit'), skipTableCreation (false; with it, a missing table is a StoreError that names the table and the option), cleanupInterval (60000 ms)
 - Tables (created on first use unless skipTableCreation): Postgres <prefix>_hits, _bans, _violations, _buckets, _sliding; MySQL the same without _sliding; SQLite <prefix> (the counters), <prefix>_bans, _violations, _buckets, _sliding. The DDL is on the Postgres, MySQL and SQLite store pages
 - client may be the transaction client of your own prisma.$transaction(): your commit or rollback decides, nothing is visible to other connections before you commit; on Postgres and MySQL a lock conflict is a StoreError at once and is not retried (retry your transaction); no cleanup timer; on MySQL it needs skipTableCreation: true (ConfigError without it)
-- MySQL: keys of at most 255 characters (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
+- MySQL: keys of at most 1020 bytes of UTF-8, compared byte for byte (a longer key is a StoreError); no hitSliding, so the sliding window uses hit + peek
 - SQLite: the store's calls on one client run one at a time; each of its transactions begins with DELETE FROM <tablePrefix> WHERE 0
 - Tested with Prisma 7.10.1 (prisma-client generator) and the adapters @prisma/adapter-pg, @prisma/adapter-mariadb (against MySQL 8.4) and @prisma/adapter-libsql (a SQLite file); other adapters and Prisma 6 are not tested. Prisma 7 needs Node.js 20.19+, 22.12+ or 24+
 - Requires: @prisma/client (>=7.0.0) peer dependency and a driver adapter
