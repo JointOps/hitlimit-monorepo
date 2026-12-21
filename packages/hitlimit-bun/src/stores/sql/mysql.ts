@@ -6,6 +6,9 @@ import { VALID_PREFIX } from './postgres.js'
 // the repeated hour of a DST fall-back to one epoch. Not UNIX_TIMESTAMP(UTC_TIMESTAMP())
 // either: that is off by the zone's offset. The difference between two UTC datetimes
 // involves no time zone.
+/** The length of the key column, in characters: `key` VARCHAR(MYSQL_KEY_LENGTH) in every table. */
+export const MYSQL_KEY_LENGTH = 255
+
 export const SERVER_NOW_MS = "(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6)) DIV 1000)"
 
 /**
@@ -103,27 +106,27 @@ export function mysqlStatements(tablePrefix: string): MySQLStatements {
     ddl: [
       `
       CREATE TABLE IF NOT EXISTS ${p}_hits (
-        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
         count INT NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_bans (
-        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
         expires_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_violations (
-        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
         count INT NOT NULL DEFAULT 1,
         reset_at BIGINT NOT NULL
       ) ENGINE=InnoDB
     `,
       `
       CREATE TABLE IF NOT EXISTS ${p}_buckets (
-        \`key\` VARCHAR(255) NOT NULL PRIMARY KEY,
+        \`key\` VARCHAR(${MYSQL_KEY_LENGTH}) NOT NULL PRIMARY KEY,
         tokens DOUBLE NOT NULL,
         updated_at DOUBLE NOT NULL,
         expires_at BIGINT NOT NULL,

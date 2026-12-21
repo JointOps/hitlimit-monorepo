@@ -24,7 +24,7 @@ export interface DoneCase {
 /** The hostile keys, the long one twice: a key cut short must not land on another key's count. */
 export const HOSTILE_KEYS: readonly string[] = ['', 'a'.repeat(1000), 'a'.repeat(999) + 'b', 'a b', 'a\nb', 'a\u0000b', 'a/b#c', 'ключ', 'a']
 
-/** A rejected key's error must say what is wrong with it: the key, its length, a byte or character it cannot hold. */
+/** A rejected key's error is a StoreError that says what is wrong with it: the key, its length, a byte or character it cannot hold. */
 export const KEY_PROBLEM = /\bkey\b|too long|length|0x00|\bnul(l)? (byte|character)|invalid byte|encoding|character/i
 
 const N = 200
@@ -154,10 +154,12 @@ export function describeDone(t: TestApi, c: DoneCase): void {
         else if (errors.length !== outcomes[i].length) problems.push(`${label(key)} was rejected on some hits only: ${JSON.stringify(counts)}`)
         for (const err of errors) {
           const msg = err instanceof Error ? err.message : String(err)
-          if (!(err instanceof Error) || !KEY_PROBLEM.test(msg)) problems.push(`${label(key)} was rejected with an error that does not name the key problem: ${msg}`)
+          if (!(err instanceof StoreError)) problems.push(`${label(key)} was rejected with ${(err as any)?.name ?? typeof err}, not a StoreError: ${msg}`)
+          else if (!KEY_PROBLEM.test(msg)) problems.push(`${label(key)} was rejected with an error that does not name the key problem: ${msg}`)
         }
       }
-      expect(problems.join('\n')).toBe('')
+      // Thrown as it is, so the whole list shows in either framework's report.
+      if (problems.length > 0) throw new Error(`hostile keys:\n${problems.join('\n')}`)
     }, 60_000)
 
     it('shutdown leaves nothing open', async () => {

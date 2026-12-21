@@ -2,7 +2,7 @@ import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, Stor
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 import { postgresStatements, slidingState, decodeHitWithBan } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
-import { mysqlStatements, bucketValues } from './mysql.js'
+import { mysqlStatements, bucketValues, MYSQL_KEY_LENGTH } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
 import { sqliteStatements, slideStep, bucketStep } from './sqlite.js'
 import type { SqliteStatements } from './sqlite.js'
@@ -202,15 +202,25 @@ abstract class BaseSqlStore {
     for (const ddl of this.common.ddl) await this.q(ddl, [])
   }
 
-  /** Runs a store operation once the tables are there, translating a missing table. */
-  protected async run<T>(op: () => Promise<T>): Promise<T> {
+  /**
+   * Runs a store operation on `key` once the tables are there. Every error leaves as a
+   * StoreError (or the ConfigError it is): a missing table is named, and any other error
+   * keeps its message and is the StoreError's `cause`.
+   */
+  protected async run<T>(key: string, op: () => Promise<T>): Promise<T> {
     try {
+      this.checkKey(key)
       if (!this.ready) await this.tables()
       return await op()
     } catch (err) {
-      throw this.translate(err)
+      const e = this.translate(err)
+      if (e instanceof StoreError || e instanceof ConfigError) throw e
+      throw new StoreError(`The database call failed: ${message(e) || String(e)}`, e as Error)
     }
   }
+
+  /** Throws a StoreError for a key the tables cannot hold. */
+  protected checkKey(_key: string): void {}
 
   /** One statement on its own, retried on a lock conflict. */
   protected q(text: string, values: readonly unknown[]): Promise<Rows> {
@@ -239,22 +249,22 @@ abstract class BaseSqlStore {
   }
 
   peek(key: string): Promise<StoreResult | null> {
-    return this.run(() => this.peekAt(key, Date.now()))
+    return this.run(key, () => this.peekAt(key, Date.now()))
   }
 
   isBanned(key: string): Promise<boolean> {
-    return this.run(async () => (await this.q(this.common.isBanned, [key, Date.now()])).length > 0)
+    return this.run(key, async () => (await this.q(this.common.isBanned, [key, Date.now()])).length > 0)
   }
 
   banExpiresAt(key: string): Promise<number | null> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const row = (await this.q(this.common.banExpiresAt, [key, Date.now()]))[0]
       return row === undefined ? null : Number(row.expires_at)
     })
   }
 
   reset(key: string): Promise<void> {
-    return this.run(async () => { for (const text of this.common.reset) await this.q(text, [key]) })
+    return this.run(key, async () => { for (const text of this.common.reset) await this.q(text, [key]) })
   }
 
   protected abstract cleanup(): Promise<void>
@@ -276,7 +286,7 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const now = Date.now()
       const resetAt = now + windowMs
       if (cost === undefined || cost === 1) return stored((await this.q(this.s.hit, [key, resetAt, now]))[0])
@@ -289,7 +299,7 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       if (cost === 0) {
         const row = (await this.q(this.s.bucket.read, [key, capacity, refillPerMs]))[0]
         return { allowed: true, tokens: row === undefined ? capacity : Number(row.tokens), retryAfterMs: 0 }
@@ -300,7 +310,7 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       if (cost > 0) {
         const row = (await this.q(this.s.sliding.write, [key, windowMs, limit, cost]))[0]
         return slidingState(row, windowMs, Number(row.ts), limit, cost, flag(row.allowed))
@@ -315,7 +325,7 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const now = Date.now()
       const banExpiresAt = now + banDurationMs
       const rows = await this.q(this.s.hitWithBan, [key, now + windowMs, now, banExpiresAt, limit, banThreshold])
@@ -324,11 +334,11 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   ban(key: string, durationMs: number): Promise<void> {
-    return this.run(async () => { await this.q(this.s.ban, [key, Date.now() + durationMs]) })
+    return this.run(key, async () => { await this.q(this.s.ban, [key, Date.now() + durationMs]) })
   }
 
   recordViolation(key: string, windowMs: number): Promise<number> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const now = Date.now()
       return Number((await this.q(this.s.violation, [key, now + windowMs, now]))[0].count)
     })
@@ -360,6 +370,8 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
    * LAST_INSERT_ID() is that live ban's expiry, or 0 when this statement set the ban.
    */
   private readonly banUnlessBanned: string
+  /** [key, now]: a refund's result, as a locking read (the refund's UPDATE has locked the row or its gap). */
+  private readonly peekLocked: string
 
   constructor(ex: SqlExecutor, private readonly s: MySQLStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, ['hits', 'bans', 'violations', 'buckets'].map(n => `${prefix}_${n}`), skip, interval)
@@ -368,10 +380,20 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
       INSERT INTO ${prefix}_bans (\`key\`, expires_at) VALUES (?, ? + LAST_INSERT_ID(0))
       ON DUPLICATE KEY UPDATE expires_at = IF(expires_at > ?, LAST_INSERT_ID(expires_at), ?)
     `
+    this.peekLocked = `${s.peek} FOR UPDATE`
+  }
+
+  // A longer key would be refused by a strict server and cut short (onto another key's row)
+  // by a non-strict one: refused here, before anything is sent.
+  protected checkKey(key: string): void {
+    const length = [...key].length
+    if (length > MYSQL_KEY_LENGTH) {
+      throw new StoreError(`Key is ${length} characters long; the MySQL key column holds at most ${MYSQL_KEY_LENGTH} (VARCHAR(${MYSQL_KEY_LENGTH}))`)
+    }
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const now = Date.now()
       const resetAt = now + windowMs
       if (cost === 0) return (await this.peekAt(key, now)) ?? { count: 0, resetAt }
@@ -382,9 +404,10 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
           await tx.query(this.s.hitCost, [key, cost, resetAt, now, cost, cost, now, resetAt])
         } else {
           // A refund changes only a live window, never below 0; the row it left (if any) is
-          // read back under its lock.
+          // read back under its lock, with a locking read: the latest committed row whenever
+          // the snapshot was taken. It locks nothing the UPDATE did not, so it never waits.
           await tx.query(this.s.refund, [cost, key, now])
-          const row = (await tx.query(this.s.peek, [key, now]))[0]
+          const row = (await tx.query(this.peekLocked, [key, now]))[0]
           return row === undefined ? { count: 0, resetAt } : stored(row)
         }
         return stored((await tx.query(this.s.hitRead, [key]))[0])
@@ -393,7 +416,7 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const b = this.s.bucket
       const params = { key, cap: capacity, rate: refillPerMs, cost }
       if (cost === 0) {
@@ -410,7 +433,7 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       try {
         return await this.tx(async tx => {
           const now = Date.now()
@@ -455,14 +478,14 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   ban(key: string, durationMs: number): Promise<void> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       const expiresAt = Date.now() + durationMs
       await this.q(this.s.ban, [key, expiresAt, expiresAt])
     })
   }
 
   recordViolation(key: string, windowMs: number): Promise<number> {
-    return this.run(() => this.tx(async tx => {
+    return this.run(key, () => this.tx(async tx => {
       const now = Date.now()
       const resetAt = now + windowMs
       await tx.query(this.s.violation, [key, resetAt, now, now, resetAt])
@@ -485,7 +508,7 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       if (cost === 0) {
         const now = Date.now()
         return (await this.peekAt(key, now)) ?? { count: 0, resetAt: now + windowMs }
@@ -509,7 +532,7 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       if (cost === 0) {
         // A read: no transaction, no write, and nothing created for an unknown key.
         const row = (await this.q(this.s.bucket.get, [key]))[0]
@@ -527,7 +550,7 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
-    return this.run(async () => {
+    return this.run(key, async () => {
       if (cost === 0) {
         // A read needs no transaction and writes nothing
         const now = Date.now()
@@ -546,7 +569,7 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
 
   // Ban check, hit, violation and ban in one transaction, as the SQLite store.
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    return this.run(() => this.tx(async tx => {
+    return this.run(key, () => this.tx(async tx => {
       const now = Date.now()
       const ban = (await tx.query(this.s.banExpiresAt, [key, now]))[0]
       if (ban !== undefined) {
@@ -574,11 +597,11 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   ban(key: string, durationMs: number): Promise<void> {
-    return this.run(async () => { await this.q(this.s.ban, [key, Date.now() + durationMs]) })
+    return this.run(key, async () => { await this.q(this.s.ban, [key, Date.now() + durationMs]) })
   }
 
   recordViolation(key: string, windowMs: number): Promise<number> {
-    return this.run(() => this.tx(tx => this.violationIn(tx, key, windowMs, Date.now())))
+    return this.run(key, () => this.tx(tx => this.violationIn(tx, key, windowMs, Date.now())))
   }
 
   protected async cleanup(): Promise<void> {

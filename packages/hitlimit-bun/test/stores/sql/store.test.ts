@@ -415,7 +415,10 @@ describe('sqlStore: retrying lock conflicts', () => {
     const boom = new Error('boom')
     const { executor, state } = flaky(Infinity, () => boom)
     const store = sqlStore('sqlite', executor, { skipTableCreation: true, cleanupInterval: 1e9 })
-    await expect(store.recordViolation!('k', 60_000)).rejects.toBe(boom)
+    // Thrown as a StoreError with the error as its cause (follow-up 1: was the error itself).
+    const err = await Promise.resolve(store.recordViolation!('k', 60_000)).catch(e => e)
+    expect(err).toBeInstanceOf(StoreError)
+    expect(err.cause).toBe(boom)
     expect(state.attempts).toBe(1)
     store.shutdown?.()
   })
@@ -442,12 +445,64 @@ describe('sqlStore: retrying lock conflicts', () => {
     expect(calls).toBe(1)
     single.shutdown?.()
 
-    // Any other error is thrown as it is.
+    // Any other error is not retried either, and is the StoreError's cause.
     const boom = new Error('boom')
     const other = flaky(Infinity, () => boom)
     const plain = sqlStore('sqlite', { query: other.executor.query, transaction: other.executor.transaction, nested: true }, { skipTableCreation: true, cleanupInterval: 1e9 })
-    await expect(plain.recordViolation!('k', 60_000)).rejects.toBe(boom)
+    const plainErr = await Promise.resolve(plain.recordViolation!('k', 60_000)).catch(e => e)
+    expect(plainErr).toBeInstanceOf(StoreError)
+    expect(plainErr.cause).toBe(boom)
+    expect(other.state.attempts).toBe(1)
     plain.shutdown?.()
+  })
+
+  it('every error leaves as a StoreError that keeps the message and has the error as its cause, tried once', async () => {
+    for (const dialect of ['postgres', 'mysql', 'sqlite'] as const) {
+      const refused = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' })
+      let calls = 0
+      const executor: SqlExecutor = {
+        query: async () => { calls++; throw refused },
+        transaction: async () => { calls++; throw refused }
+      }
+      const store = sqlStore(dialect, executor, { skipTableCreation: true, cleanupInterval: 1e9 })
+      for (const call of [
+        () => store.hit('k', 60_000, 10), () => store.hit('k', 60_000, 10, 3), () => store.hit('k', 60_000, 10, -1),
+        () => store.peek!('k'), () => store.hitBucket!('k', 10, 0.01, 1), () => store.hitWithBan!('k', 60_000, 10, 3, 60_000),
+        () => store.isBanned!('k'), () => store.banExpiresAt!('k'), () => store.ban!('k', 1000),
+        () => store.recordViolation!('k', 1000), () => store.reset('k'),
+        ...(store.hitSliding ? [() => store.hitSliding!('k', 60_000, 10, 1)] : [])
+      ]) {
+        calls = 0
+        const err = await Promise.resolve().then(call).catch(e => e)
+        expect(err).toBeInstanceOf(StoreError)
+        expect(err.cause).toBe(refused)
+        expect(err.message).toContain('connect ECONNREFUSED 127.0.0.1:5432')
+        expect(calls).toBe(1)
+      }
+      store.shutdown?.()
+    }
+    // Table creation failing too (not skipTableCreation).
+    const failing = sqlStore('postgres', { query: async () => { throw new Error('connect ECONNREFUSED') }, transaction: async () => { throw new Error('unused') } }, { cleanupInterval: 1e9 })
+    await expect(failing.hit('k', 1000, 1)).rejects.toBeInstanceOf(StoreError)
+    failing.shutdown?.()
+  })
+
+  it('MySQL: a key longer than the key column is a StoreError before anything is sent', async () => {
+    const ex = recording()
+    const store = sqlStore('mysql', ex, { skipTableCreation: true, cleanupInterval: 1e9 })
+    for (const key of ['a'.repeat(256), 'é'.repeat(256), '😀'.repeat(256)]) {
+      for (const call of [() => store.hit(key, 1000, 1), () => store.peek!(key), () => store.reset(key), () => store.hitWithBan!(key, 1000, 1, 1, 1000)]) {
+        const err = await Promise.resolve().then(call).catch(e => e)
+        expect(err).toBeInstanceOf(StoreError)
+        expect(err.message).toMatch(/Key is 256 characters long; the MySQL key column holds at most 255/)
+        expect(err.message).toMatch(KEY_PROBLEM)
+      }
+    }
+    expect(ex.texts).toEqual([])
+    // 255 characters (of any width) is sent.
+    await store.peek!('😀'.repeat(255))
+    expect(ex.texts.length).toBe(1)
+    store.shutdown?.()
   })
 
   it('nested: false retries as before', async () => {
@@ -497,8 +552,37 @@ describe('sqlStore: retrying lock conflicts', () => {
   })
 })
 
+/** mysql2 Pool with `sql_mode = ''` (not strict) on the connection for each statement and transaction. */
+function nonStrict(pool: any): SqlExecutor {
+  const rows = (result: any): Rows => Array.isArray(result) ? result : []
+  const on = async <T>(f: (conn: any) => Promise<T>): Promise<T> => {
+    const conn = await pool.getConnection()
+    try {
+      await conn.query("SET SESSION sql_mode = ''")
+      return await f(conn)
+    } finally {
+      await conn.query('SET SESSION sql_mode = DEFAULT').catch(() => {})
+      conn.release()
+    }
+  }
+  return {
+    query: (text, values) => on(async conn => rows((await conn.query(text, values))[0])),
+    transaction: fn => on(async conn => {
+      await conn.query('START TRANSACTION')
+      try {
+        const result = await fn({ query: async (text, values) => rows((await conn.query(text, values))[0]) })
+        await conn.query('COMMIT')
+        return result
+      } catch (err) {
+        await conn.query('ROLLBACK').catch(() => {})
+        throw err
+      }
+    })
+  }
+}
+
 /** mysql2 Pool: transactions that run `begin` (which may take the snapshot early) before the store's statements. */
-function mysqlEarlySnapshot(pool: any, begin: readonly string[]): SqlExecutor {
+function mysqlEarlySnapshot(pool: any, begin: readonly string[], afterBegin?: () => Promise<void>): SqlExecutor {
   const rows = (result: any): Rows => Array.isArray(result) ? result : []
   return {
     query: async (text, values) => rows((await pool.query(text, values))[0]),
@@ -506,6 +590,7 @@ function mysqlEarlySnapshot(pool: any, begin: readonly string[]): SqlExecutor {
       const conn = await pool.getConnection()
       try {
         for (const text of begin) await conn.query(text)
+        await afterBegin?.()
         const result = await fn({ query: async (text, values) => rows((await conn.query(text, values))[0]) })
         await conn.query('COMMIT')
         return result
@@ -559,6 +644,8 @@ interface Fault {
   racy?: boolean
   /** shutdown() leaves a referenced timer running. */
   leakTimer?: boolean
+  /** What hit() throws for a key with a NUL byte. */
+  refuseNul?: () => unknown
 }
 
 /** A fixed-window store over a Map shared by every store on the same backend. */
@@ -570,6 +657,7 @@ function fakeStore(backend: { down: boolean; counts: Map<string, number> }, faul
     async hit(key: string, windowMs: number) {
       await Promise.resolve()
       check()
+      if (fault.refuseNul && key.includes('\u0000')) throw fault.refuseNul()
       const k = fault.truncate === undefined ? key : key.slice(0, fault.truncate)
       const count = (backend.counts.get(k) ?? 0) + 1
       if (fault.racy) await new Promise(resolve => setTimeout(resolve, 1))
@@ -653,6 +741,12 @@ describe('describeDone over a fake store', () => {
     const results = await runDone(fakeCase({ truncate: 255 }))
     expect(results[ALL[3]]).toMatch(/1000 chars/)
     expect(results[ALL[0]]).toBeNull()
+  })
+
+  it('a key refused with a StoreError naming the problem passes; refused with any other error, it fails', async () => {
+    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('the key contains a NUL byte') })))[ALL[3]]).toBeNull()
+    expect((await runDone(fakeCase({ refuseNul: () => new Error('the key contains a NUL byte') })))[ALL[3]]).toMatch(/not a StoreError/)
+    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('no') })))[ALL[3]]).toMatch(/does not name the key problem/)
   })
 
   it('fails the shutdown test for a store that leaves its timer running, or a client that no longer answers', async () => {
@@ -796,6 +890,54 @@ for (const d of dialects) {
     // An executor may take the transaction's snapshot before the store's first statement:
     // the ban read must still see a ban committed while the request waited for the row lock.
     if (d.dialect === 'mysql') {
+      it('refund: the result is read from committed state when the executor takes its snapshot early', async () => {
+        if (!available) return
+        const prefix = unique()
+        created.push([d, prefix])
+        let afterBegin: (() => Promise<void>) | undefined
+        const ex = mysqlEarlySnapshot(mysqlPool, ['START TRANSACTION WITH CONSISTENT SNAPSHOT'], async () => {
+          const f = afterBegin
+          afterBegin = undefined
+          await f?.()
+        })
+        const store = sqlStore(d.dialect, ex, { tablePrefix: prefix, cleanupInterval: 1e9 })
+        for (let i = 0; i < 5; i++) await store.hit('k', 60_000, 10)
+        // After the refund's snapshot is taken, another connection resets the key.
+        afterBegin = async () => { await d.run(`DELETE FROM ${prefix}_hits WHERE \`key\` = ?`, ['k']) }
+        expect((await store.hit('k', 60_000, 10, -1)).count).toBe(0)
+        expect(await store.peek!('k')).toBeNull()
+        // And a live window is refunded and read back as it is now.
+        for (let i = 0; i < 3; i++) await store.hit('k', 60_000, 10)
+        afterBegin = async () => { await d.run(`UPDATE ${prefix}_hits SET count = 7 WHERE \`key\` = ?`, ['k']) }
+        expect((await store.hit('k', 60_000, 10, -2)).count).toBe(5)
+        store.shutdown?.()
+      })
+
+      it('a key longer than the key column never reaches the table, also with a non-strict sql_mode', async () => {
+        if (!available) return
+        const prefix = unique()
+        created.push([d, prefix])
+        const store = sqlStore(d.dialect, nonStrict(mysqlPool), { tablePrefix: prefix, cleanupInterval: 1e9 })
+        const short = 'a'.repeat(255)
+        expect((await store.hit(short, 60_000, 10)).count).toBe(1)
+        // The hole: a non-strict server cuts a longer key to 255 characters, onto `short`'s row.
+        await nonStrict(mysqlPool).query(
+          `INSERT INTO ${prefix}_hits (\`key\`, count, reset_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE count = count + 1`,
+          ['a'.repeat(300), Date.now() + 60_000])
+        expect((await store.peek!(short))!.count).toBe(2)
+        for (const long of ['a'.repeat(1000), 'a'.repeat(999) + 'b', 'a'.repeat(256)]) {
+          for (const call of [() => store.hit(long, 60_000, 10), () => store.hitBucket!(long, 10, 0.01, 1), () => store.hitWithBan!(long, 60_000, 10, 3, 60_000), () => store.recordViolation!(long, 60_000), () => store.ban!(long, 60_000)]) {
+            const err = await Promise.resolve().then(call).catch(e => e)
+            expect(err).toBeInstanceOf(StoreError)
+            expect(err.message).toMatch(/^Key is \d+ characters long; the MySQL key column holds at most 255/)
+          }
+        }
+        expect((await store.hit(short, 60_000, 10)).count).toBe(3)
+        expect(await store.isBanned!(short)).toBe(false)
+        expect(await d.run(`SELECT COUNT(*) AS n FROM ${prefix}_buckets`)).toEqual([{ n: 0 }])
+        store.shutdown?.()
+      })
+
       for (const [label, begin] of [
         ['begins WITH CONSISTENT SNAPSHOT', () => ['START TRANSACTION WITH CONSISTENT SNAPSHOT']],
         ['reads the bans table first', (p: string) => ['START TRANSACTION', `SELECT 1 FROM ${p}_bans LIMIT 1`]]
@@ -825,7 +967,7 @@ for (const d of dialects) {
           const v = await f()
           return v === undefined ? 'ok' : v
         } catch (err: any) {
-          expect(err).toBeInstanceOf(Error)
+          expect(err).toBeInstanceOf(StoreError)
           expect(err.message).toMatch(KEY_PROBLEM)
           return `error: ${err.message}`
         }
@@ -852,13 +994,13 @@ for (const d of dialects) {
               : m === 'reset' ? read('ok')
                 : error]))
       }
-      const tooLong = "error: Data too long for column 'key' at row 1"
+      const tooLong = 'error: Key is 1000 characters long; the MySQL key column holds at most 255 (VARCHAR(255))'
       const pinned: Record<SqlDialect, Record<string, object>> = {
         // Postgres refuses a NUL byte in any text parameter, on reads too.
-        postgres: { 'a\u0000b': refused('error: invalid byte sequence for encoding "UTF8": 0x00', 'refused') },
-        // The key column is VARCHAR(255) and the server is in strict mode: a longer key is refused
-        // on writes, and reads find nothing.
-        mysql: { ['a'.repeat(1000)]: refused(tooLong, 'empty'), ['a'.repeat(999) + 'b']: refused(tooLong, 'empty') },
+        postgres: { 'a\u0000b': refused('error: The database call failed: invalid byte sequence for encoding "UTF8": 0x00', 'refused') },
+        // The key column is VARCHAR(255): the store refuses a longer key, for every method,
+        // before anything is sent.
+        mysql: { ['a'.repeat(1000)]: refused(tooLong, 'refused'), ['a'.repeat(999) + 'b']: refused(tooLong, 'refused') },
         sqlite: {}
       }
       const seen: Record<string, object> = {}
