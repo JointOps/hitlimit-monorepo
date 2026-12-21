@@ -16,10 +16,15 @@ try {
   process.exit(0)
 }
 
-const store = postgresStore({ client, tablePrefix: 'bench_bun_hono_hl' })
+// No cleanup tick during the run: on Bun 1.3.10 an extra query while 64 calls are in flight stalls Bun's SQL client
+const store = postgresStore({ client, tablePrefix: 'bench_bun_hono_hl', cleanupInterval: 3_600_000 })
 const app = new Hono()
 
 app.use(hitlimit({
+  // Same key source as the hono-rate-limiter benchmark's keyGenerator. Since 2.0 the
+  // default key no longer trusts X-Forwarded-For (and app.request() has no connection
+  // address), so without this every scenario would collapse to one key.
+  key: (c) => c.req.header('x-forwarded-for') || 'unknown',
   limit: 1_000_000,
   window: '1m',
   store,

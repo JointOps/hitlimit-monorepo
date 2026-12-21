@@ -3,7 +3,9 @@
 # ============================================================
 # HITLIMIT RELEASE SCRIPT
 # ============================================================
-# Releases all packages to npm
+# Verifies, tags and pushes. The tag starts .github/workflows/release.yml,
+# which runs the tests, publishes the three packages to npm and creates the
+# GitHub release. This script does not publish.
 # ============================================================
 
 set -e
@@ -42,9 +44,15 @@ if [ -n "$(git status --porcelain)" ]; then
     exit 1
 fi
 
-if ! npm whoami &> /dev/null; then
-    echo -e "${RED}Not logged in to npm${NC}"
-    echo "   Run: npm login"
+git fetch origin main --tags --quiet
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+    echo -e "${RED}Local main is not the same commit as origin/main${NC}"
+    echo "   Pull or push first: the tag must point at a commit that is on GitHub."
+    exit 1
+fi
+
+if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+    echo -e "${RED}Tag v$VERSION already exists${NC}"
     exit 1
 fi
 
@@ -65,10 +73,10 @@ fi
 # ============================================================
 
 echo ""
-echo -e "${YELLOW}About to release:${NC}"
+echo -e "${YELLOW}About to tag v$VERSION and push it. GitHub Actions will then test and publish:${NC}"
 echo "   - @joint-ops/hitlimit-types@$VERSION"
-echo "   - hitlimit@$VERSION"
-echo "   - hitlimit-bun@$VERSION"
+echo "   - @joint-ops/hitlimit@$VERSION"
+echo "   - @joint-ops/hitlimit-bun@$VERSION"
 echo ""
 read -p "Continue? (y/N) " -n 1 -r
 echo ""
@@ -77,43 +85,6 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     echo "Aborted."
     exit 1
 fi
-
-# ============================================================
-# Publish packages
-# ============================================================
-
-echo ""
-echo -e "${CYAN}Publishing packages...${NC}"
-echo ""
-
-echo "Publishing @joint-ops/hitlimit-types..."
-cd packages/types
-npm publish --access public
-cd ../..
-
-echo "Publishing hitlimit..."
-cd packages/hitlimit
-npm publish --access public
-cd ../..
-
-echo "Publishing hitlimit-bun..."
-# Temporarily update @joint-ops/hitlimit-types dependency to version number for npm
-node -e "
-const fs = require('fs');
-const pkg = require('./packages/hitlimit-bun/package.json');
-pkg.dependencies['@joint-ops/hitlimit-types'] = '$VERSION';
-fs.writeFileSync('./packages/hitlimit-bun/package.json', JSON.stringify(pkg, null, 2) + '\n');
-"
-cd packages/hitlimit-bun
-npm publish --access public
-cd ../..
-# Restore file: reference for local development
-node -e "
-const fs = require('fs');
-const pkg = require('./packages/hitlimit-bun/package.json');
-pkg.dependencies['@joint-ops/hitlimit-types'] = 'file:../types';
-fs.writeFileSync('./packages/hitlimit-bun/package.json', JSON.stringify(pkg, null, 2) + '\n');
-"
 
 # ============================================================
 # Create git tag
@@ -131,15 +102,16 @@ git push origin "v$VERSION"
 
 echo ""
 echo -e "${GREEN}============================================================${NC}"
-echo -e "${GREEN}Release v$VERSION complete!${NC}"
+echo -e "${GREEN}Tag v$VERSION pushed. The release workflow is running.${NC}"
 echo -e "${GREEN}============================================================${NC}"
 echo ""
-echo "Published:"
-echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit-types"
-echo "  - https://www.npmjs.com/package/hitlimit"
-echo "  - https://www.npmjs.com/package/hitlimit-bun"
+echo "Watch it: https://github.com/JointOps/hitlimit-monorepo/actions/workflows/release.yml"
 echo ""
-echo "Next steps:"
-echo "  1. Create GitHub release: https://github.com/hitlimit/hitlimit/releases/new?tag=v$VERSION"
-echo "  2. Announce on social media"
+echo "When it is green:"
+echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit-types"
+echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit"
+echo "  - https://www.npmjs.com/package/@joint-ops/hitlimit-bun"
+echo "  - https://github.com/JointOps/hitlimit-monorepo/releases/tag/v$VERSION"
+echo ""
+echo "If it fails: fix the cause and re-run the failed jobs. Packages already on npm are skipped."
 echo ""

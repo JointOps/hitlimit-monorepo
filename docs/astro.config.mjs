@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import mdx from '@astrojs/mdx';
 import expressiveCode from 'astro-expressive-code';
 import sitemap from '@astrojs/sitemap';
+import markdownPages from './integrations/markdown-pages.mjs';
 
 export default defineConfig({
   site: 'https://hitlimit.jointops.dev',
@@ -19,6 +20,7 @@ export default defineConfig({
     }),
     mdx(),
     sitemap(),
+    markdownPages(),
   ],
   vite: {
     plugins: [tailwindcss()],

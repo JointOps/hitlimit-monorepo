@@ -1,13 +1,28 @@
 ---
 import DocsLayout from '../../../../layouts/DocsLayout.astro';
 import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmarks';
+import BenchmarkNote from '../../../../components/BenchmarkNote.astro';
+import { bench, storeResult, formatOpsMeasured, notMeasuredText, topConcurrency } from '../../../../data/benchmarks';
+
+// Throughput from the generated data (store only, 10K unique IPs); stores without results say so.
+const storeRows = bench.stores.map((s) => {
+  const m = storeResult('bun', s.key);
+  const c = topConcurrency ? m?.concurrent?.[String(topConcurrency)] : undefined;
+  return {
+    label: s.label,
+    serial: m ? `${formatOpsMeasured(m)} ops/sec` : notMeasuredText(s.key, 'bun'),
+    inFlight: c ? `${formatOpsMeasured(c)} ops/sec` : m && !s.network ? 'n/a (in-process)' : '—',
+    persistent: s.key === 'memory' ? 'No' : 'Yes',
+    distributed: s.network ? 'Yes' : 'No',
+    sync: s.network ? 'No' : 'Yes',
+  };
+});
 ---
 
 <DocsLayout
-  title="Stores API (Bun) - hitlimit-bun | Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres Store Reference"
-  description="API reference for hitlimit-bun storage backends. HitLimitStore interface, memoryStore(), sqliteStore(), redisStore(), valkeyStore(), dragonflyStore(), and postgresStore() function signatures and options."
-  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun postgres store api, hitlimit store interface"
+  title="Bun Store API Reference | hitlimit"
+  description="Store functions in @joint-ops/hitlimit-bun: memory, bun:sqlite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash."
+  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun kividb store api, bun postgres store api, bun mongodb store api, bun mysql store api, bun upstash store api, hitlimit store interface"
 >
   <h1>Stores API (Bun)</h1>
 
@@ -19,14 +34,17 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <p>
     Stores manage rate limit data persistence in hitlimit-bun. Every store implements
-    the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) set
-    <code>isSync = true</code> so the limiter can skip <code>await</code> on the hot path
-    for maximum throughput.
+    the <code>HitLimitStore</code> interface. Synchronous stores (memory, SQLite) return plain results, and the
+    adapters do not await a plain result: with no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>,
+    cost function, <code>queue</code> or <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, and a
+    <code>key</code> and <code>skip</code> that return plain values, the store call costs no promise. These stores
+    also set <code>isSync = true</code>; the Elysia plugin reads it, together with the default key, no
+    <code>skip</code> and the default <code>onStoreError</code>, to register a hook that Elysia runs synchronously.
   </p>
 
   <h2 id="interface">HitLimitStore Interface</h2>
 
-  <p>All stores implement this interface from <code>@joint-ops/hitlimit-types</code>:</p>
+  <p>All stores implement this interface (types re-exported from <code>@joint-ops/hitlimit-bun</code>):</p>
 
   <div class="code-block">
     <div class="code-header">
@@ -41,8 +59,32 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <span class="cm">/** If true, hit() returns StoreResult synchronously (not a Promise) */</span>
   isSync?: <span class="kw">boolean</span>
 
-  <span class="cm">/** Increment the counter for a key. Returns count and reset timestamp. */</span>
-  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+  <span class="cm">/**
+   * Add cost (default 1) to the counter for a key. Returns count and reset timestamp.
+   * cost 0 reads without counting; a negative cost refunds, never below 0. For 0 and
+   * negative costs an unknown or expired key returns count 0 and creates nothing.
+   */</span>
+  <span class="fn">hit</span>(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost?: <span class="kw">number</span>): Promise&lt;StoreResult&gt; | StoreResult
+
+  <span class="cm">/** Read without counting. null when the key has no live window. */</span>
+  <span class="fn">peek</span>?(key: <span class="kw">string</span>): Promise&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+
+  <span class="cm">/** True when hit() honours the cost argument (including 0 and negative). */</span>
+  supportsCost?: <span class="kw">boolean</span>
+
+  <span class="cm">/**
+   * Token bucket: take cost tokens atomically. The bucket starts full (capacity tokens),
+   * refills at refillPerMs tokens per ms, never above capacity. Denied requests take nothing;
+   * cost 0 reads; a negative cost puts tokens back. Returns {"{"} allowed, tokens, retryAfterMs {"}"}.
+   */</span>
+  <span class="fn">hitBucket</span>?(key: <span class="kw">string</span>, capacity: <span class="kw">number</span>, refillPerMs: <span class="kw">number</span>, cost: <span class="kw">number</span>): Promise&lt;BucketResult&gt; | BucketResult
+
+  <span class="cm">/**
+   * Sliding window in one atomic call (optional: otherwise built from hit + peek). Returns
+   * {"{"} allowed, current, previous, window, elapsedMs {"}"}; a denied request counts nothing,
+   * cost 0 reads, a negative cost refunds the window an earlier call returned.
+   */</span>
+  <span class="fn">hitSliding</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>, cost: <span class="kw">number</span>, window?: <span class="kw">number</span>): Promise&lt;SlidingResult&gt; | SlidingResult
 
   <span class="cm">/** Reset all rate limit data for a key. */</span>
   <span class="fn">reset</span>(key: <span class="kw">string</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
@@ -53,6 +95,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <span class="cm">/** Check if a key is currently banned. */</span>
   <span class="fn">isBanned</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">boolean</span>&gt; | <span class="kw">boolean</span>
 
+  <span class="cm">/** When the ban ends (ms timestamp), null when not banned. Used instead of isBanned, so Retry-After is the time left. */</span>
+  <span class="fn">banExpiresAt</span>?(key: <span class="kw">string</span>): Promise&lt;<span class="kw">number</span> | <span class="kw">null</span>&gt; | <span class="kw">number</span> | <span class="kw">null</span>
+
   <span class="cm">/** Ban a key for the given duration in milliseconds. */</span>
   <span class="fn">ban</span>?(key: <span class="kw">string</span>, durationMs: <span class="kw">number</span>): Promise&lt;<span class="kw">void</span>&gt; | <span class="kw">void</span>
 
@@ -61,7 +106,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <span class="cm">/** Atomic hit + ban check in a single round-trip (Redis Lua). */</span>
   <span class="fn">hitWithBan</span>?(key: <span class="kw">string</span>, windowMs: <span class="kw">number</span>, limit: <span class="kw">number</span>,
-    banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt;
+    banThreshold: <span class="kw">number</span>, banDurationMs: <span class="kw">number</span>): Promise&lt;HitWithBanResult&gt; | HitWithBanResult
 {"}"}</code></pre>
   </div>
 
@@ -85,10 +130,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <h3>Signature</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(): HitLimitStore</code></pre>
+    <pre><code><span class="kw">function</span> <span class="fn">memoryStore</span>(options?: {"{"} maxKeys?: <span class="kw">number</span> {"}"}): HitLimitStore</code></pre>
   </div>
 
-  <p>No options. Returns a <code>HitLimitStore</code> instance.</p>
+  <p>One option, <code>maxKeys</code> (default <code>100_000</code>, <code>Infinity</code> for no cap): the most keys kept at once; when the store is full, the oldest key is dropped. Anything other than a positive number or <code>Infinity</code> throws a <code>ConfigError</code>. See <a href="/docs/stores/memory#options">Memory store</a>. Returns a <code>HitLimitStore</code> instance.</p>
 
   <h3>Import</h3>
 
@@ -107,9 +152,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">memory.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit, memoryStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">memoryStore</span>()  <span class="cm">// Default — can be omitted</span>
@@ -168,10 +213,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">sqlite.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">sqliteStore</span>({"{"}
@@ -222,7 +267,31 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Redis keys.</td>
+        <td>Prefix prepended to all Redis keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>timeout</code></td>
+        <td><code>number</code></td>
+        <td><code>2000</code></td>
+        <td>How long (ms) a command or connection attempt may take before it fails and goes to <code>onStoreError</code>. <code>commandTimeout</code> and <code>connectTimeout</code> in <code>redisOptions</code> take precedence. <code>0</code> disables. Ignored when <code>client</code> is given. See <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a>.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis | Cluster</code></td>
+        <td>-</td>
+        <td>An existing ioredis client, single-node or cluster, to use instead of creating one. The store does not close a client it did not create.</td>
+      </tr>
+      <tr>
+        <td><code>cluster</code></td>
+        <td><code>{"{"} nodes: ClusterNode[]; options?: ClusterOptions {"}"}</code></td>
+        <td>-</td>
+        <td>Connect to a Redis Cluster instead of <code>url</code>. <code>redisOptions</code> and <code>timeout</code> apply to every node.</td>
       </tr>
     </tbody>
   </table>
@@ -238,10 +307,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">redis.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">redisStore</span>({"{"}
@@ -249,6 +318,16 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
     keyPrefix: <span class="str">'rl:'</span>
   {"}"})
 {"}"})</code></pre>
+  </div>
+
+  <h3 id="redis-cluster">Redis Cluster</h3>
+
+  <p>Every key for one client shares a hash tag (<code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so hits, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code> all work on a cluster without <code>CROSSSLOT</code> errors. The repository's cluster tests run against a three-master Redis 7 cluster; Valkey cluster mode takes the same option but has no test setup in the repository. See <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>, including <code>natMap</code> for nodes behind NAT.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/redis'</span>
+
+<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} cluster: {"{"} nodes: [{"{"} host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> {"}"}, {"{"} host: <span class="str">'10.0.0.2'</span>, port: <span class="num">6379</span> {"}"}] {"}"} {"}"})</code></pre>
   </div>
 
   <h2 id="valkey-store">valkeyStore()</h2>
@@ -286,17 +365,31 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       <tr>
         <td><code>url</code></td>
         <td><code>string</code></td>
-        <td>—</td>
+        <td><code>'redis://localhost:6379'</code></td>
         <td>Valkey connection URL (uses <code>redis://</code> scheme).</td>
       </tr>
       <tr>
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all Valkey keys.</td>
+        <td>Prefix prepended to all Valkey keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis | Cluster</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
 
   <h3>Usage</h3>
 
@@ -309,10 +402,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">valkey.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} valkeyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/valkey'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">valkeyStore</span>({"{"}
@@ -324,9 +417,9 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
   <h2 id="dragonfly-store">dragonflyStore()</h2>
 
   <p>
-    DragonflyDB-backed storage for high-throughput distributed deployments. Thin wrapper over
-    <code>RedisStore</code> — uses the same ioredis client and Lua scripts. Benefits from
-    DragonflyDB's parallel Lua execution across different keys.
+    DragonflyDB-backed storage for distributed deployments. Thin wrapper over
+    <code>RedisStore</code> — uses the same ioredis client and Lua scripts. The <code>cluster</code>
+    option has not been tested with DragonflyDB.
   </p>
 
   <h3>Signature</h3>
@@ -356,17 +449,31 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       <tr>
         <td><code>url</code></td>
         <td><code>string</code></td>
-        <td>—</td>
+        <td><code>'redis://localhost:6379'</code></td>
         <td>DragonflyDB connection URL (uses <code>redis://</code> scheme).</td>
       </tr>
       <tr>
         <td><code>keyPrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit:'</code></td>
-        <td>Prefix prepended to all DragonflyDB keys.</td>
+        <td>Prefix prepended to all DragonflyDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis | Cluster</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
       </tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
 
   <h3>Usage</h3>
 
@@ -379,10 +486,10 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">dragonfly.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} dragonflyStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/dragonfly'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">dragonflyStore</span>({"{"}
@@ -391,11 +498,100 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 {"}"})</code></pre>
   </div>
 
+  <h2 id="kividb-store">kividbStore()</h2>
+
+  <p>
+    KiviDB-backed storage for distributed deployments. KiviDB is a Redis-compatible in-memory
+    database written in Rust. Thin wrapper over <code>RedisStore</code> — uses the same ioredis
+    client and Lua scripts. Needs a Lua-enabled KiviDB build (the <code>-lua</code> or
+    <code>-full</code> image, e.g. <code>kividb/kividb:v1.3.0-lua</code>); the default build
+    rejects <code>EVAL</code>. Tested against a single KiviDB node; the <code>cluster</code> option is accepted but KiviDB cluster mode has not been tested.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">kividbStore</span>(options?: KiviDBStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} kividbStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>url</code></td>
+        <td><code>string</code></td>
+        <td><code>'redis://localhost:6379'</code></td>
+        <td>KiviDB connection URL (uses <code>redis://</code> scheme). KiviDB listens on port 6380 by default, so set this explicitly.</td>
+      </tr>
+      <tr>
+        <td><code>keyPrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit:'</code></td>
+        <td>Prefix prepended to all KiviDB keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+      </tr>
+      <tr>
+        <td><code>redisOptions</code></td>
+        <td><code>RedisOptions</code></td>
+        <td>-</td>
+        <td>Extra ioredis options for the connection the store creates. Ignored when <code>client</code> is given.</td>
+      </tr>
+      <tr>
+        <td><code>client</code></td>
+        <td><code>Redis | Cluster</code></td>
+        <td>-</td>
+        <td>An existing ioredis client to use instead of creating one. The store does not close a client it did not create.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <p>These are the Redis store's options, so <code>timeout</code> and <code>cluster</code> are accepted here too, as described for <a href="#redis-store">redisStore()</a>.</p>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">kividb.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} kividbStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/kividb'</span>
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">kividbStore</span>({"{"}
+    url: <span class="str">'redis://localhost:6380'</span>
+  {"}"})
+{"}"})</code></pre>
+  </div>
+
   <h2 id="postgres-store">postgresStore()</h2>
 
   <p>
-    PostgreSQL-backed storage for distributed deployments. Uses named prepared statements
-    for query plan caching and atomic upserts for race-condition-free increments.
+    PostgreSQL-backed storage for distributed deployments. Uses atomic upserts for
+    race-condition-free increments. The native <code>url</code>/<code>client</code> modes run
+    parameterised queries via Bun <code>SQL.unsafe()</code>; only the deprecated <code>pool</code>
+    mode uses named prepared statements. Exactly one of <code>url</code>, <code>client</code> or
+    <code>pool</code> is required — the store throws otherwise.
   </p>
 
   <h3>Signature</h3>
@@ -444,7 +640,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
         <td><code>tablePrefix</code></td>
         <td><code>string</code></td>
         <td><code>'hitlimit'</code></td>
-        <td>Prefix for rate limit table names.</td>
+        <td>Prefix for rate limit table names. Must match <code>/^[A-Za-z_][A-Za-z0-9_]*$/</code>; the store throws a <code>ConfigError</code> otherwise.</td>
       </tr>
       <tr>
         <td><code>cleanupInterval</code></td>
@@ -456,7 +652,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
         <td><code>skipTableCreation</code></td>
         <td><code>boolean</code></td>
         <td><code>false</code></td>
-        <td>Skip automatic table creation on startup.</td>
+        <td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again.</td>
       </tr>
     </tbody>
   </table>
@@ -472,13 +668,258 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">postgres.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 <span class="kw">import</span> {"{"} postgresStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/postgres'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"}
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
   store: <span class="fn">postgresStore</span>({"{"} url: <span class="str">'postgres://localhost:5432/mydb'</span> {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="mongodb-store">mongoStore()</h2>
+
+  <p>
+    MongoDB-backed storage for distributed deployments. Increments use atomic
+    <code>findOneAndUpdate</code> with <code>$inc</code>/<code>$setOnInsert</code>. Expired documents
+    are removed by MongoDB TTL indexes — the store runs no cleanup timer. Requires the
+    <code>mongodb</code> driver (peer dependency, <code>&gt;=6.0.0</code>). The store does not close
+    the client on <code>shutdown()</code>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">mongoStore</span>(options: MongoStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>db</code></td>
+        <td><code>Db</code></td>
+        <td>—</td>
+        <td><strong>Required.</strong> A MongoDB <code>Db</code> instance from <code>MongoClient.db()</code>.</td>
+      </tr>
+      <tr>
+        <td><code>collectionPrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix for the <code>_hits</code>, <code>_bans</code>, <code>_violations</code>, <code>_buckets</code> and <code>_sliding</code> collections.</td>
+      </tr>
+      <tr>
+        <td><code>skipIndexCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Skip TTL and unique index creation. If skipped, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all five collections yourself.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">mongodb.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} mongoStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mongodb'</span>
+<span class="kw">import</span> {"{"} MongoClient {"}"} <span class="kw">from</span> <span class="str">'mongodb'</span>
+
+<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">'mongodb://localhost:27017'</span>)
+<span class="kw">await</span> client.<span class="fn">connect</span>()
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">mongoStore</span>({"{"} db: client.<span class="fn">db</span>(<span class="str">'myapp'</span>) {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="mysql-store">mysqlStore()</h2>
+
+  <p>
+    MySQL-backed storage for distributed deployments. Increments use atomic per-statement
+    <code>INSERT … ON DUPLICATE KEY UPDATE</code> with <code>LAST_INSERT_ID()</code> on InnoDB tables.
+    Expired rows are deleted by a periodic timer. Requires <code>mysql2</code> (peer dependency,
+    <code>&gt;=3.0.0</code>). The store does not close the pool on <code>shutdown()</code>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">mysqlStore</span>(options: MySQLStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>pool</code></td>
+        <td><code>Pool</code></td>
+        <td>—</td>
+        <td><strong>Required.</strong> A <code>mysql2/promise</code> Pool instance. Caller-owned.</td>
+      </tr>
+      <tr>
+        <td><code>tablePrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix for the <code>_hits</code>, <code>_bans</code>, <code>_violations</code> and <code>_buckets</code> tables. Must match <code>/^[A-Za-z_][A-Za-z0-9_]*$/</code>; the store throws a <code>ConfigError</code> otherwise.</td>
+      </tr>
+      <tr>
+        <td><code>cleanupInterval</code></td>
+        <td><code>number</code></td>
+        <td><code>60000</code></td>
+        <td>Interval (ms) to clean expired entries.</td>
+      </tr>
+      <tr>
+        <td><code>skipTableCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">mysql.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} mysqlStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/mysql'</span>
+<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">'mysql2/promise'</span>
+
+<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({"{"} host: <span class="str">'localhost'</span>, user: <span class="str">'root'</span>, database: <span class="str">'myapp'</span> {"}"})
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">mysqlStore</span>({"{"} pool {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="upstash-store">upstashStore()</h2>
+
+  <p>
+    Upstash Redis over its REST API. Uses <code>fetch</code> only (no driver, no dependencies) and runs the Redis
+    store's Lua scripts with <code>EVALSHA</code>, so every check is atomic and one HTTP request. The same module
+    runs on edge runtimes. Nothing to close on <code>shutdown()</code>. See
+    <a href="/docs/stores/upstash">Upstash store</a>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">upstashStore</span>(options?: UpstashStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>url</code></td>
+        <td><code>string</code></td>
+        <td><code>UPSTASH_REDIS_REST_URL</code></td>
+        <td>The database's REST URL (<code>https://...upstash.io</code>), not its <code>redis://</code> connection string.</td>
+      </tr>
+      <tr>
+        <td><code>token</code></td>
+        <td><code>string</code></td>
+        <td><code>UPSTASH_REDIS_REST_TOKEN</code></td>
+        <td>The database's REST token (not the read-only token).</td>
+      </tr>
+      <tr>
+        <td><code>keyPrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit:'</code></td>
+        <td>Key prefix for all rate limit keys. Must not contain <code>{"{"}</code> or <code>{"}"}</code>.</td>
+      </tr>
+      <tr>
+        <td><code>timeout</code></td>
+        <td><code>number</code></td>
+        <td><code>2000</code></td>
+        <td>How long (ms) one REST call may take before it fails and goes to <code>onStoreError</code>. <code>0</code> disables.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">upstash.ts</span>
+    </div>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} upstashStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/upstash'</span>
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">upstashStore</span>()  <span class="cm">// reads UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN</span>
 {"}"})</code></pre>
   </div>
 
@@ -486,7 +927,39 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <p>
     Implement the <code>HitLimitStore</code> interface to create a custom storage backend.
-    At minimum, provide <code>hit()</code> and <code>reset()</code> methods.
+    At minimum, provide <code>hit()</code> and <code>reset()</code> methods. To support the
+    <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and
+    <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> throws a <code>ConfigError</code> at start-up (<code>hitWithBan()</code> alone is enough only for the default fixed window: together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code>, <code>ban</code> needs the three methods).
+    With <code>banExpiresAt()</code> as well, a request that arrives while its key is banned reports
+    the time left as <code>Retry-After</code>; with only <code>isBanned()</code>, the full ban duration.
+  </p>
+
+  <p>
+    <code>hitSliding()</code> is optional: every built-in store except MySQL has it (the Redis family
+    and Upstash in one Lua script, Postgres in one upsert, MongoDB in one pipeline update, all on the
+    server's clock). Without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit()</code>
+    and <code>peek()</code>. See <a href="/docs/stores/custom#sliding-window">Custom Stores</a> for the rules.
+  </p>
+
+  <p>
+    Features that count a request as more or less than 1, or read a counter without counting,
+    also need <code>supportsCost: true</code> (with a <code>hit()</code> that honours its 4th
+    argument, <code>cost</code>) and <code>peek(key)</code>. Every built-in store has both. With a
+    custom store that lacks them, those features throw a <code>ConfigError</code> at start-up naming
+    what to add. The exact rules are on <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a>.
+  </p>
+
+  <p>
+    The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>, which every
+    built-in store has: memory and <code>bun:sqlite</code> synchronously, Redis-family stores and Upstash in one Lua script
+    on the server's clock (a hash under <code>&lt;keyPrefix&gt;{"{"}&lt;key&gt;{"}"}:bucket</code> with a TTL), Postgres in
+    one upsert on a <code>&lt;tablePrefix&gt;_buckets</code> table (all three connection modes), MySQL in one
+    upsert inside a short transaction, and MongoDB in one pipeline update on a <code>_buckets</code> collection.
+    The new tables and collection are created by the store's usual setup, also next to existing 1.x tables.
+    <code>tokens</code> is returned unrounded; a cost above capacity is always denied with
+    <code>retryAfterMs</code> equal to a full refill. With a custom store that lacks <code>hitBucket</code>,
+    <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. Rules and an example are on
+    <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.
   </p>
 
   <div class="code-block">
@@ -498,7 +971,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
       </div>
       <span class="code-filename">custom-store.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-types'</span>
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore, StoreResult {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
 <span class="kw">class</span> MyStore <span class="kw">implements</span> HitLimitStore {"{"}
   isSync = <span class="kw">true</span> <span class="kw">as const</span>
@@ -530,94 +1003,47 @@ import { bench, formatOps, formatLatencyApprox } from '../../../../data/benchmar
 
   <p>
     Set <code>isSync = true</code> if your store's <code>hit()</code> method returns
-    a <code>StoreResult</code> directly (not a <code>Promise</code>). This lets the
-    limiter skip <code>await</code> on the hot path for better performance.
+    a <code>StoreResult</code> directly (not a <code>Promise</code>). The adapters check the value
+    <code>hit()</code> returns and only await a promise, so a synchronous store is not awaited either way;
+    <code>isSync</code> additionally lets the Elysia plugin, with the default key, no <code>skip</code> and the
+    default <code>onStoreError</code>, register a hook that Elysia runs synchronously. Never set it on a store
+    whose <code>hit()</code> returns a promise.
   </p>
 
   <h2 id="store-comparison">Store Comparison</h2>
+
+  <p>Throughput is hitlimit-bun calling the store directly, {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs. Network stores ran against a server on the same machine; one call at a time is bound by the round-trip.</p>
 
   <table>
     <thead>
       <tr>
         <th>Store</th>
-        <th>Throughput</th>
-        <th>Latency</th>
+        <th>1 at a time</th>
+        <th>{topConcurrency ? `${topConcurrency} in flight` : 'In flight'}</th>
         <th>Persistent</th>
         <th>Distributed</th>
         <th>Sync</th>
       </tr>
     </thead>
     <tbody>
-      <tr>
-        <td><strong>Memory</strong></td>
-        <td>{formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec</td>
-        <td>{formatLatencyApprox(bench.bun.memory.singleIp.latencyAvgNs)}</td>
-        <td>No</td>
-        <td>No</td>
-        <td>Yes</td>
-      </tr>
-      <tr>
-        <td><strong>SQLite</strong></td>
-        <td>{formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec</td>
-        <td>{formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs)}</td>
-        <td>Yes</td>
-        <td>No</td>
-        <td>Yes</td>
-      </tr>
-      <tr>
-        <td><strong>Redis</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>Valkey</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>DragonflyDB</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>Postgres</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>MongoDB</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
-      <tr>
-        <td><strong>MySQL</strong></td>
-        <td>Network-bound</td>
-        <td>Network-bound</td>
-        <td>Yes</td>
-        <td>Yes</td>
-        <td>No</td>
-      </tr>
+      {storeRows.map((r) => (
+        <tr>
+          <td><strong>{r.label}</strong></td>
+          <td>{r.serial}</td>
+          <td>{r.inFlight}</td>
+          <td>{r.persistent}</td>
+          <td>{r.distributed}</td>
+          <td>{r.sync}</td>
+        </tr>
+      ))}
     </tbody>
   </table>
 
+  <BenchmarkNote variant="compact" />
+
   <p>
     Memory and SQLite stores run synchronously on Bun's main thread, avoiding
-    Promise overhead entirely. Redis and Postgres require network I/O, so they return Promises.
+    Promise overhead entirely. The network stores (Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash) require network I/O, so they return Promises.
     Choose based on whether you need persistence or distribution.
   </p>
 </DocsLayout>

@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="E-commerce Rate Limiting - hitlimit | Cart, Checkout & API Protection"
-  description="Protect your e-commerce platform from abuse. Rate limiting for cart operations, checkout, inventory checks, and product APIs with Redis for high availability."
+  title="E-commerce Rate Limiting: Cart and Checkout | hitlimit"
+  description="Rate limit cart, checkout, inventory and product APIs with hitlimit, with patterns for flash sales and bot traffic."
   keywords="ecommerce rate limit, cart rate limiting, checkout protection, inventory api rate limit, product api throttling, shopping cart abuse prevention"
 >
   <h1>E-commerce Rate Limiting</h1>
@@ -41,8 +41,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
   key: (req) => {"{"}
-    <span class="cm">// Use session ID for guests, user ID for logged in</span>
-    <span class="kw">return</span> req.user?.id || req.sessionID
+    <span class="cm">// Use session ID for guests, user ID for logged in.</span>
+    <span class="cm">// Prefix every key: these limiters share one store, and equal keys share a counter.</span>
+    <span class="kw">return</span> <span class="str">`cart:</span>${"{"} req.user?.id || req.sessionID {"}"}<span class="str">`</span>
   {"}"},
   response: () => ({"{"}
     error: <span class="str">'CART_RATE_LIMITED'</span>,
@@ -73,7 +74,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   store: redis,
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.user?.id || req.ip,
+  key: (req) => <span class="str">`coupon:</span>${"{"} req.user?.id || req.ip {"}"}<span class="str">`</span>,
   response: () => ({"{"}
     error: <span class="str">'COUPON_RATE_LIMITED'</span>,
     message: <span class="str">'Too many coupon attempts. Please slow down.'</span>
@@ -85,7 +86,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   store: redis,
   limit: <span class="num">60</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.ip,
+  key: (req) => <span class="str">`inventory:</span>${"{"} req.ip {"}"}<span class="str">`</span>,
   response: () => ({"{"}
     error: <span class="str">'INVENTORY_RATE_LIMITED'</span>,
     message: <span class="str">'Too many requests. Please try again shortly.'</span>
@@ -97,7 +98,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   store: redis,
   limit: <span class="num">30</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.user?.id || req.ip,
+  key: (req) => <span class="str">`search:</span>${"{"} req.user?.id || req.ip {"}"}<span class="str">`</span>,
   response: () => ({"{"}
     error: <span class="str">'SEARCH_RATE_LIMITED'</span>,
     message: <span class="str">'Too many searches. Please wait a moment.'</span>
@@ -112,7 +113,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   key: (req) => {"{"}
     <span class="cm">// Strict per-user for flash sales</span>
     <span class="kw">const</span> userId = req.user?.id
-    <span class="kw">if</span> (!userId) <span class="kw">return</span> <span class="str">'guest:'</span> + req.ip
+    <span class="kw">if</span> (!userId) <span class="kw">return</span> <span class="str">'flash:guest:'</span> + req.ip
     <span class="kw">return</span> <span class="str">`flash:</span>${"{"} userId {"}"}<span class="str">`</span>
   {"}"},
   response: () => ({"{"}
@@ -173,28 +174,31 @@ router.<span class="fn">post</span>(<span class="str">'/flash-sale/:id/buy'</spa
   keyPrefix: <span class="str">'flash:'</span>
 {"}"})
 
-<span class="cm">// Per-sale limits (one purchase per user per sale)</span>
+<span class="cm">// Per-sale limits (one purchase attempt per user per sale)</span>
+<span class="cm">// Mount behind auth middleware that rejects guests. Do not throw from `key`:</span>
+<span class="cm">// a thrown error is handled like a store error (onStoreError, default 'allow'),</span>
+<span class="cm">// so the guest would get through unlimited.</span>
 <span class="kw">export const</span> createSaleLimit = (saleId: <span class="type">string</span>) => <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">1</span>,
-  window: <span class="str">'24h'</span>, <span class="cm">// Sale duration</span>
-  key: (req) => {"{"}
-    <span class="kw">const</span> userId = req.user?.id
-    <span class="kw">if</span> (!userId) <span class="kw">throw new</span> <span class="fn">Error</span>(<span class="str">'Login required for flash sales'</span>)
-    <span class="kw">return</span> <span class="str">`sale:</span>${"{"} saleId {"}"}:<span class="str">user:</span>${"{"} userId {"}"}<span class="str">`</span>
-  {"}"},
+  window: <span class="str">'24h'</span>, <span class="cm">// Sale duration (counted from the first attempt)</span>
+  key: (req) => <span class="str">`sale:</span>${"{"} saleId {"}"}:<span class="str">user:</span>${"{"} req.user.id {"}"}<span class="str">`</span>,
   response: () => ({"{"}
-    error: <span class="str">'ALREADY_PURCHASED'</span>,
-    message: <span class="str">'You have already purchased from this flash sale.'</span>
-  {"}"})
+    error: <span class="str">'ALREADY_ATTEMPTED'</span>,
+    message: <span class="str">'You have already made a purchase attempt in this flash sale.'</span>
+  {"}"}),
+  onStoreError: () => <span class="str">'deny'</span>
 {"}"})
+
+<span class="cm">// Usage: auth first, so req.user is always set here</span>
+<span class="cm">// router.post('/flash-sale/:id/buy', requireAuth, createSaleLimit('summer-drop'), handler)</span>
 
 <span class="cm">// Global request rate (prevent DDoS during high-traffic sales)</span>
 <span class="kw">export const</span> globalFlashLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">100</span>,
   window: <span class="str">'1s'</span>,
-  key: () => <span class="str">'global:flash'</span>, <span class="cm">// Single key for all requests</span>
+  key: () => <span class="str">'global:flash'</span>, <span class="cm">// Single key for all requests (this counts all instances together)</span>
   response: () => ({"{"}
     error: <span class="str">'HIGH_DEMAND'</span>,
     message: <span class="str">'High demand - please refresh and try again.'</span>

@@ -1,12 +1,9 @@
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
-import { RedisStore } from './redis'
+import { RedisStore } from './redis.js'
+import type { RedisStoreOptions } from './redis.js'
 
-export interface DragonflyStoreOptions {
-  /** DragonflyDB connection URL. Default: 'redis://localhost:6379' */
-  url?: string
-  /** Key prefix for all rate limit keys. Default: 'hitlimit:' */
-  keyPrefix?: string
-}
+/** Same options as the Redis store: `url`, `keyPrefix`, `redisOptions`, `client`. */
+export type DragonflyStoreOptions = RedisStoreOptions
 
 export function dragonflyStore(options?: DragonflyStoreOptions): HitLimitStore {
   return new RedisStore(options)

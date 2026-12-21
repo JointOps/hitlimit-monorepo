@@ -1,28 +1,44 @@
 ---
+import BenchmarkNote from './BenchmarkNote.astro';
+import { pairing, vsText, bundleText } from '../data/benchmarks';
+
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const nodeBundle = bundleText('node');
 ---
 
 <section class="relative pt-32 pb-20 px-4 overflow-hidden">
   <div class="max-w-7xl mx-auto">
     <div class="text-center max-w-4xl mx-auto">
       <!-- Badge -->
-      <a href="https://github.com/JointOps/hitlimit-monorepo/releases" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-surface)] mb-8 animate-fade-in hover:border-[var(--color-border-hover)] hover:bg-white/5 transition-all duration-300 no-underline">
+      <a href="https://github.com/JointOps/hitlimit-monorepo/releases" target="_blank" rel="noopener noreferrer" class="inline-flex max-w-full items-center gap-2 px-4 py-2 rounded-full border border-[var(--color-border)] bg-[var(--color-bg-surface)] mb-8 animate-fade-in hover:border-[var(--color-border-hover)] hover:bg-white/5 transition-all duration-300 no-underline">
         <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
-        <span class="text-sm text-[var(--color-text-secondary)]">v1.5.0 — Bun native SQL for Postgres</span>
+        <span class="text-xs sm:text-sm text-[var(--color-text-secondary)]">v2.0.0 — new adapters, stores and algorithms</span>
         <svg class="w-4 h-4 text-[var(--color-text-muted)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </a>
 
       <!-- Heading -->
-      <h1 class="text-5xl sm:text-6xl lg:text-7xl font-black tracking-tight mb-6 animate-fade-in-up">
+      <h1 class="text-4xl min-[380px]:text-5xl sm:text-6xl lg:text-7xl font-black tracking-tight mb-6 animate-fade-in-up">
         <span class="block">Rate limiting that</span>
         <span class="block gradient-text animate-gradient">doesn't slow you down</span>
       </h1>
 
       <!-- Subheading -->
       <p class="text-lg sm:text-xl text-[var(--color-text-secondary)] max-w-2xl mx-auto mb-10 animate-fade-in-up animation-delay-100">
-        <span class="text-white font-medium">7M+ ops/sec</span> on a single core. Express, Fastify, Hono, NestJS, Bun.serve, Elysia — one API across every framework. <span class="text-white font-medium">~8KB</span> core, zero dependencies.
+        Express, Fastify, Hono, NestJS, Koa, h3, Web Request/Response handlers, Bun.serve, Elysia — one API across every framework, no third-party runtime dependencies.
+        {express && (
+          <>
+            {' '}<span class="text-white font-medium">{vsText(express)} ops/sec</span> against express-rate-limit through Express, on the memory store.
+          </>
+        )}
+        {nodeBundle && <> Entry file <span class="font-mono text-base">{nodeBundle}</span>.</>}
       </p>
+      {express && (
+        <div class="max-w-2xl mx-auto -mt-8 mb-10 px-2">
+          <BenchmarkNote variant="compact" />
+        </div>
+      )}
 
       <!-- CTA Buttons -->
       <div class="flex flex-col sm:flex-row items-center justify-center gap-4 mb-6 animate-fade-in-up animation-delay-200">
@@ -49,7 +65,7 @@
       </div>
 
       <!-- Trust signals -->
-      <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-[var(--color-text-muted)] mb-16 animate-fade-in-up animation-delay-200">
+      <div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-[var(--color-text-muted)] mb-4 animate-fade-in-up animation-delay-200">
         <span class="flex items-center gap-1.5">
           <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke-linecap="round" stroke-linejoin="round"/>
@@ -59,10 +75,16 @@
         <span class="w-1 h-1 rounded-full bg-[var(--color-text-muted)] hidden sm:block"></span>
         <span>TypeScript-first</span>
         <span class="w-1 h-1 rounded-full bg-[var(--color-text-muted)] hidden sm:block"></span>
-        <span>Zero dependencies</span>
+        <span>No third-party runtime dependencies</span>
         <span class="w-1 h-1 rounded-full bg-[var(--color-text-muted)] hidden sm:block"></span>
-        <span>8 storage backends</span>
+        <span>11 storage backends</span>
       </div>
+      <p class="text-sm text-[var(--color-text-secondary)] mb-16 px-2 animate-fade-in-up animation-delay-200">
+        A young project with a small community.
+        <a href="/docs/why-hitlimit" class="text-[var(--color-accent)] underline-offset-2 hover:underline">What to check before adopting it</a>
+        <span aria-hidden="true"> · </span>
+        <a href="/docs/comparison" class="text-[var(--color-accent)] underline-offset-2 hover:underline">How it compares</a>
+      </p>
 
       <!-- Code Preview with Runtime Tabs -->
       <div class="relative max-w-3xl mx-auto animate-fade-in-up animation-delay-300">
@@ -81,16 +103,16 @@
             </div>
             <!-- Runtime toggle tabs -->
             <div class="flex items-center gap-1 p-1 rounded-lg bg-white/5 border border-[var(--color-border)]" id="hero-runtime-tabs">
-              <button data-hero-tab="node" class="hero-tab-btn active flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200">
+              <button data-hero-tab="node" class="tap-target hero-tab-btn active flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M11.998 24c-.321 0-.641-.084-.922-.247l-2.936-1.737c-.438-.245-.224-.332-.08-.383.585-.203.703-.25 1.328-.604.065-.037.151-.023.218.017l2.256 1.339c.082.045.197.045.272 0l8.795-5.076c.082-.047.134-.141.134-.238V6.921c0-.099-.053-.192-.137-.242l-8.791-5.072c-.081-.047-.189-.047-.271 0L3.075 6.68c-.084.049-.137.142-.137.24v10.15c0 .097.054.189.139.235l2.409 1.392c1.307.654 2.108-.116 2.108-.89V7.787c0-.142.114-.253.256-.253h1.115c.139 0 .255.112.255.253v10.021c0 1.745-.95 2.745-2.604 2.745-.508 0-.909 0-2.026-.551L2.28 18.675c-.57-.329-.922-.945-.922-1.604V6.921c0-.659.353-1.275.922-1.603l8.795-5.082c.557-.315 1.296-.315 1.848 0l8.794 5.082c.57.329.924.944.924 1.603v10.15c0 .659-.354 1.273-.924 1.604l-8.794 5.078C12.643 23.916 12.324 24 11.998 24zM19.099 13.993c0-1.9-1.284-2.406-3.987-2.763-2.731-.361-3.009-.548-3.009-1.187 0-.528.235-1.233 2.258-1.233 1.807 0 2.473.389 2.747 1.607.024.115.129.199.247.199h1.141c.071 0 .138-.031.186-.081.048-.054.074-.123.067-.196-.177-2.098-1.571-3.076-4.388-3.076-2.508 0-4.004 1.058-4.004 2.833 0 1.925 1.488 2.457 3.895 2.695 2.88.282 3.103.703 3.103 1.269 0 .983-.789 1.402-2.642 1.402-2.327 0-2.839-.584-3.011-1.742-.02-.124-.126-.215-.253-.215h-1.137c-.141 0-.254.112-.254.253 0 1.482.806 3.248 4.655 3.248 2.855 0 4.453-1.097 4.453-2.98z"/></svg>
                 Node.js
               </button>
-              <button data-hero-tab="bun" class="hero-tab-btn flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200">
+              <button data-hero-tab="bun" class="tap-target hero-tab-btn flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all duration-200">
                 <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 22.596c6.628 0 12-4.338 12-9.688 0-3.318-2.057-6.248-5.219-7.986-1.286-.715-2.297-1.357-3.139-1.89C14.058 2.025 13.08 1.404 12 1.404c-1.097 0-2.334.785-3.966 1.821a49.92 49.92 0 0 1-2.816 1.697C2.057 6.66 0 9.59 0 12.908c0 5.35 5.372 9.687 12 9.687v.001ZM10.599 4.715c.334-.759.503-1.58.498-2.409 0-.145.202-.187.23-.029.658 2.783-.902 4.162-2.057 4.624-.124.048-.199-.121-.103-.209a5.763 5.763 0 0 0 1.432-1.977Zm2.058-.102a5.82 5.82 0 0 0-.782-2.306v-.016c-.069-.123.086-.263.185-.172 1.962 2.111 1.307 4.067.556 5.051-.082.103-.23-.003-.189-.126a5.85 5.85 0 0 0 .23-2.431Zm1.776-.561a5.727 5.727 0 0 0-1.612-1.806v-.014c-.112-.085-.024-.274.114-.218 2.595 1.087 2.774 3.18 2.459 4.407a.116.116 0 0 1-.049.071.11.11 0 0 1-.153-.026.122.122 0 0 1-.022-.083 5.891 5.891 0 0 0-.737-2.331Zm-5.087.561c-.617.546-1.282.76-2.063 1-.117 0-.195-.078-.156-.181 1.752-.909 2.376-1.649 2.999-2.778 0 0 .155-.118.188.085 0 .304-.349 1.329-.968 1.874Zm4.945 11.237a2.957 2.957 0 0 1-.937 1.553c-.346.346-.8.565-1.286.62a2.178 2.178 0 0 1-1.327-.62 2.955 2.955 0 0 1-.925-1.553.244.244 0 0 1 .064-.198.234.234 0 0 1 .193-.069h3.965a.226.226 0 0 1 .19.07c.05.053.073.125.063.197Zm-5.458-2.176a1.862 1.862 0 0 1-2.384-.245 1.98 1.98 0 0 1-.233-2.447c.207-.319.503-.566.848-.713a1.84 1.84 0 0 1 1.092-.11c.366.075.703.261.967.531a1.98 1.98 0 0 1 .408 2.114 1.931 1.931 0 0 1-.698.869v.001Zm8.495.005a1.86 1.86 0 0 1-2.381-.253 1.964 1.964 0 0 1-.547-1.366c0-.384.11-.76.32-1.079.207-.319.503-.567.849-.713a1.844 1.844 0 0 1 1.093-.108c.367.076.704.262.968.534a1.98 1.98 0 0 1 .4 2.117 1.932 1.932 0 0 1-.702.868Z"/></svg>
                 Bun
               </button>
             </div>
-            <span class="text-xs text-[var(--color-text-muted)] font-mono">server.ts</span>
+            <span class="hidden min-[360px]:inline text-xs text-[var(--color-text-muted)] font-mono">server.ts</span>
           </div>
 
           <!-- Node.js code -->
@@ -121,20 +143,20 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
           </div>
 
           <!-- Install bar -->
-          <div class="flex items-center gap-3 px-4 py-3 border-t border-[var(--color-border)] bg-[var(--color-bg-elevated)]">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 border-t border-[var(--color-border)] bg-[var(--color-bg-elevated)]">
             <div class="flex items-center gap-1" id="hero-install-tabs">
-              <button data-install-tab="npm" class="install-tab-btn active text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">npm</button>
-              <button data-install-tab="pnpm" class="install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">pnpm</button>
-              <button data-install-tab="yarn" class="install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">yarn</button>
-              <button data-install-tab="bun" class="install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">bun</button>
+              <button data-install-tab="npm" class="tap-target install-tab-btn active text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">npm</button>
+              <button data-install-tab="pnpm" class="tap-target install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">pnpm</button>
+              <button data-install-tab="yarn" class="tap-target install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">yarn</button>
+              <button data-install-tab="bun" class="tap-target install-tab-btn text-[10px] px-2 py-0.5 rounded font-semibold transition-all duration-200">bun</button>
             </div>
-            <div class="flex-1 flex items-center gap-2 font-mono text-sm">
+            <div class="flex-1 basis-48 min-w-0 flex items-center gap-2 font-mono text-xs sm:text-sm">
               <span class="text-[var(--color-text-muted)]">$</span>
               <code id="hero-install-command" class="text-[var(--color-text-secondary)]">npm i @joint-ops/hitlimit</code>
             </div>
             <button
               id="hero-copy-btn"
-              class="flex-shrink-0 p-1.5 rounded-md hover:bg-white/10 text-[var(--color-text-muted)] hover:text-white transition-all duration-200"
+              class="tap-target flex-shrink-0 p-1.5 rounded-md hover:bg-white/10 text-[var(--color-text-muted)] hover:text-white transition-all duration-200"
               aria-label="Copy install command"
             >
               <svg id="hero-copy-icon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

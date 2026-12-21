@@ -178,7 +178,7 @@ describe('Performance', () => {
 
     const store = redisStore({
       url: REDIS_URL,
-      keyPrefix: `hitlimit:perf:${Date.now()}:`
+      keyPrefix: `hitlimit:perf:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:`
     })
 
     app = express()

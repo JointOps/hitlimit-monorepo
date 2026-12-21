@@ -3,21 +3,21 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Custom Rate Limit Keys - hitlimit | User ID, API Key, IP Address"
-  description="Rate limit by user ID, API key, IP address, or custom identifiers. Create composite keys for granular rate limiting. Async key functions for database lookups."
+  title="Rate Limit by User ID, API Key or IP | hitlimit"
+  description="Choose what hitlimit counts against: the client IP (the default), a user ID, an API key, a composite key, a per-endpoint key or an async lookup."
   keywords="rate limit key, rate limit by user id, api key rate limit, ip rate limiting, custom rate limit identifier, per-user rate limit, composite key rate limit, rate limit key function"
 >
   <h1>Custom Key Functions</h1>
   <p>Define custom key functions to rate limit by user ID, API key, or any other identifier.</p>
 
   <h2 id="default-behavior">Default Behavior</h2>
-  <p>By default, hitlimit uses the client's IP address as the rate limit key.</p>
+  <p>By default, hitlimit uses the client's IP address as the rate limit key. Behind a proxy or CDN, set <a href="/docs/guides/proxies"><code>trustProxy</code></a> instead of writing a key that reads <code>X-Forwarded-For</code>: it counts from the right, so entries a client forged are ignored. The <a href="/docs/adapters/web">Web adapter</a> has no connection address; without <code>trustProxy</code> or <code>key</code> it reads the first <code>X-Forwarded-For</code> entry and warns once. A <code>key</code> function always wins over <code>trustProxy</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a> for each adapter's default key. An IPv6 client is counted by its /56 network (the key is then <code>2001:db8:abcd:1200::/56</code>), see <a href="/docs/configuration/options#ipv6-subnet"><code>ipv6Subnet</code></a>; in your own <code>key</code> function, the exported <code>ipv6Subnet(ip)</code> does the same.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>
-  <span class="cm">// key defaults to (req) => req.ip</span>
+  <span class="cm">// key defaults to req.ip (then the socket address, then 'unknown')</span>
 {"}"})</code></pre>
   </div>
 
@@ -40,7 +40,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   key: (req) => {"{"}
-    <span class="kw">const</span> apiKey = req.headers[<span class="str">'x-api-key'</span>];
+    <span class="kw">const</span> apiKey = req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span> | <span class="kw">undefined</span>;
     <span class="kw">return</span> apiKey || req.ip;
   {"}"}
 {"}"})</code></pre>
@@ -53,18 +53,18 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">50</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.user?.id<span class="str">{"}"}:${"{"}</span>req.method<span class="str">{"}"}:${"{"}</span>req.path<span class="str">{"}"}`</span>
+  key: (req) => <span class="str">`${"{"}</span>req.user?.id ?? req.ip<span class="str">{"}"}:${"{"}</span>req.method<span class="str">{"}"}:${"{"}</span>req.path<span class="str">{"}"}`</span>
 {"}"})</code></pre>
   </div>
 
   <h2 id="endpoint-specific">Endpoint-Specific Limits</h2>
-  <p>Apply different limits per endpoint by including the path in the key.</p>
+  <p>Give each endpoint its own counter by including the path in the key.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => <span class="str">`${"{"}</span>req.ip<span class="str">{"}"}:${"{"}</span>req.baseUrl<span class="str">{"}"}`</span>
+  key: (req) => <span class="str">`${"{"}</span>req.ip<span class="str">{"}"}:${"{"}</span>req.baseUrl + req.path<span class="str">{"}"}`</span>
 {"}"})</code></pre>
   </div>
 

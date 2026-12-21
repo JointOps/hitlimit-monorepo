@@ -2,6 +2,13 @@ import type { HitLimitInfo, HitLimitResult, ResolvedConfig } from '@joint-ops/hi
 import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
+import { logBan } from './log.js'
+import { attachReceipt, banEnd, checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import type { AbortHook } from './queue.js'
+import type { FallbackStore } from './fallback.js'
+
+const isThenable = <T>(value: unknown): value is Promise<T> =>
+  value !== null && typeof value === 'object' && typeof (value as Promise<T>).then === 'function'
 
 // Fast result for optimized path - minimal object creation
 export interface FastResult {
@@ -38,9 +45,10 @@ function resolveTier<TRequest>(
   if (tierName && config.tiers) {
     const tierConfig = config.tiers[tierName]
     if (tierConfig) {
+      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
       return {
         limit: tierConfig.limit,
-        windowMs: tierConfig.window ? parseWindow(tierConfig.window) : config.windowMs
+        windowMs: tierConfig.window === undefined ? config.windowMs : typeof tierConfig.window === 'number' ? tierConfig.window : parseWindow(tierConfig.window)
       }
     }
   }
@@ -52,6 +60,10 @@ export async function checkLimitFast<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest
 ): Promise<FastResult> {
+  if (!usesDefaultCounting(config)) {
+    const { allowed, info } = await checkLimit(config, req)
+    return { allowed, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn, resetAt: info.resetAt }
+  }
   const { key } = await resolveKey(config, req)
 
   let tierName: string | undefined
@@ -69,58 +81,91 @@ export async function checkLimitFast<TRequest>(
     const r = await config.store.hitWithBan(key, windowMs, limit, config.ban.threshold, config.ban.durationMs)
     if (r.banned && r.count === 0) {
       // Already banned
-      return { allowed: false, limit, remaining: 0, resetIn: Math.ceil((r.banExpiresAt - Date.now()) / 1000), resetAt: r.banExpiresAt }
+      return { allowed: false, limit, remaining: 0, resetIn: Math.max(0, Math.ceil((r.banExpiresAt - Date.now()) / 1000)), resetAt: r.banExpiresAt }
     }
     const allowed = r.count <= limit
     const now = Date.now()
+    // A ban applied by this request: the client can retry when the ban ends, not the window
+    const resetAt = r.banned ? r.banExpiresAt : r.resetAt
     return {
       allowed,
       limit,
       remaining: Math.max(0, limit - r.count),
-      resetIn: Math.max(0, Math.ceil((r.resetAt - now) / 1000)),
-      resetAt: r.resetAt
+      resetIn: Math.max(0, Math.ceil((resetAt - now) / 1000)),
+      resetAt
     }
   }
 
   // Fallback: separate calls for stores without hitWithBan
-  if (config.ban && config.store.isBanned) {
-    const banned = await config.store.isBanned(key)
-    if (banned) {
+  if (config.ban) {
+    const banEnds = await banEnd(config.store, key, config.ban.durationMs)
+    if (banEnds !== null) {
       return {
         allowed: false,
         limit,
         remaining: 0,
-        resetIn: Math.ceil(config.ban.durationMs / 1000),
-        resetAt: Date.now() + config.ban.durationMs
+        resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)),
+        resetAt: banEnds
       }
     }
   }
 
-  const result = await config.store.hit(key, windowMs, limit)
+  // Read count and resetAt before awaiting: a store may reuse one result object for every
+  // call (the memory store does), and other requests run while this one awaits
+  const hit = config.store.hit(key, windowMs, limit)
+  let count: number
+  let resetAt: number
+  if (isThenable(hit)) {
+    const result = await hit
+    count = result.count
+    resetAt = result.resetAt
+  } else {
+    count = hit.count
+    resetAt = hit.resetAt
+  }
   const now = Date.now()
-  const allowed = result.count <= limit
+  const allowed = count <= limit
 
   // Track violations for ban
   if (!allowed && config.ban && config.store.recordViolation) {
     const violations = await config.store.recordViolation(key, config.ban.durationMs)
     if (violations >= config.ban.threshold && config.store.ban) {
       await config.store.ban(key, config.ban.durationMs)
+      resetAt = now + config.ban.durationMs
     }
   }
 
   return {
     allowed,
     limit,
-    remaining: Math.max(0, limit - result.count),
-    resetIn: Math.max(0, Math.ceil((result.resetAt - now) / 1000)),
-    resetAt: result.resetAt
+    remaining: Math.max(0, limit - count),
+    resetIn: Math.max(0, Math.ceil((resetAt - now) / 1000)),
+    resetAt
   }
 }
 
-// Full check with complete info object
-export async function checkLimit<TRequest>(
+/**
+ * Full check with complete info object. With `queue`, a request that would be blocked waits
+ * for its turn first; `abort` (see core/queue.ts) drops it when the client goes away.
+ */
+export function checkLimit<TRequest>(
   config: ResolvedConfig<TRequest>,
-  req: TRequest
+  req: TRequest,
+  abort?: AbortHook
+): Promise<HitLimitResult> {
+  const fallback = config.fallback
+  if (!fallback) return check(config, req, abort)
+  // fallback: mark decisions made while counting on the fallback store
+  return check(config, req, abort).then(result => {
+    if (fallback.usingFallback) result.info.fallback = true
+    return result
+  })
+}
+
+async function check<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  req: TRequest,
+  abort: AbortHook | undefined
 ): Promise<HitLimitResult> {
   const { key, groupId } = await resolveKey(config, req)
 
@@ -131,7 +176,7 @@ export async function checkLimit<TRequest>(
   const { limit, windowMs } = resolveTier(config, tierName)
 
   // Infinity limit skips store entirely (no violations possible)
-  if (limit === Infinity) {
+  if (limit === Infinity && !config.limits) {
     return {
       allowed: true,
       info: { limit, remaining: Infinity, resetIn: 0, resetAt: 0, key, tier: tierName, group: groupId },
@@ -140,19 +185,29 @@ export async function checkLimit<TRequest>(
     }
   }
 
+  // cost, limits, sliding window, token bucket
+  if (!usesDefaultCounting(config)) {
+    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs, abort)
+  }
+
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip
+  // fallback + refunds: which store counts the request (see core/fallback.ts)
+  const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
+  const from = fallback !== null ? fallback.stamp() : 0
+
   if (config.ban && config.store.hitWithBan) {
     const r = await config.store.hitWithBan(key, windowMs, limit, config.ban.threshold, config.ban.durationMs)
+    const to = fallback !== null ? fallback.stamp() : 0
 
     if (r.banned && r.count === 0) {
       // Already banned
       const info: HitLimitInfo = {
         limit, remaining: 0,
-        resetIn: Math.ceil((r.banExpiresAt - Date.now()) / 1000),
+        resetIn: Math.max(0, Math.ceil((r.banExpiresAt - Date.now()) / 1000)),
         resetAt: r.banExpiresAt,
         key, tier: tierName, banned: true, banExpiresAt: r.banExpiresAt, group: groupId
       }
-      return { allowed: false, info, headers: buildHeaders(info, config.headers, false), body: buildBody(config.response, info) }
+      return { allowed: false, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
     }
 
     const now = Date.now()
@@ -165,47 +220,72 @@ export async function checkLimit<TRequest>(
       key, tier: tierName, group: groupId
     }
     if (r.violations > 0) info.violations = r.violations
-    if (r.banned) { info.banned = true; info.banExpiresAt = r.banExpiresAt }
+    if (r.banned) {
+      // A ban applied by this request: the client can retry when the ban ends, not the window
+      info.banned = true
+      info.banExpiresAt = r.banExpiresAt
+      info.resetAt = r.banExpiresAt
+      info.resetIn = Math.max(0, Math.ceil((r.banExpiresAt - now) / 1000))
+      logBan(config.logger, key, r.banExpiresAt)
+    }
 
-    return { allowed, info, headers: buildHeaders(info, config.headers, allowed), body: allowed ? {} : buildBody(config.response, info) }
+    const counted: HitLimitResult = { allowed, info, headers: buildHeaders(info, config.headers, allowed, windowMs, tierName), body: allowed ? {} : buildBody(config.response, info) }
+    if (allowed && config.refundWhen) {
+      attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [r.resetAt], via: fallback !== null ? [from, to] : undefined })
+    }
+    return counted
   }
 
-  // Fallback: separate calls for stores without hitWithBan
-  if (config.ban && config.store.isBanned) {
-    const banned = await config.store.isBanned(key)
-    if (banned) {
-      const banResetIn = Math.ceil(config.ban.durationMs / 1000)
+  // Fallback: separate calls for stores without hitWithBan. A store with banExpiresAt()
+  // reports when the ban ends; with only isBanned() the full ban duration is the best
+  // Retry-After available (built-in stores implement both hitWithBan and banExpiresAt).
+  if (config.ban) {
+    const banEnds = await banEnd(config.store, key, config.ban.durationMs)
+    if (banEnds !== null) {
       const info: HitLimitInfo = {
         limit,
         remaining: 0,
-        resetIn: banResetIn,
-        resetAt: Date.now() + config.ban.durationMs,
+        resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)),
+        resetAt: banEnds,
         key,
         tier: tierName,
         banned: true,
-        banExpiresAt: Date.now() + config.ban.durationMs,
+        banExpiresAt: banEnds,
         group: groupId
       }
       return {
         allowed: false,
         info,
-        headers: buildHeaders(info, config.headers, false),
+        headers: buildHeaders(info, config.headers, false, windowMs, tierName),
         body: buildBody(config.response, info)
       }
     }
   }
 
-  const result = await config.store.hit(key, windowMs, limit)
+  // Read count and resetAt before awaiting: a store may reuse one result object for every
+  // call (the memory store does), and other requests run while this one awaits
+  const hit = config.store.hit(key, windowMs, limit)
+  let count: number
+  let resetAt: number
+  if (isThenable(hit)) {
+    const result = await hit
+    count = result.count
+    resetAt = result.resetAt
+  } else {
+    count = hit.count
+    resetAt = hit.resetAt
+  }
+  const to = fallback !== null ? fallback.stamp() : 0
   const now = Date.now()
-  const resetIn = Math.max(0, Math.ceil((result.resetAt - now) / 1000))
-  const remaining = Math.max(0, limit - result.count)
-  const allowed = result.count <= limit
+  const resetIn = Math.max(0, Math.ceil((resetAt - now) / 1000))
+  const remaining = Math.max(0, limit - count)
+  const allowed = count <= limit
 
   const info: HitLimitInfo = {
     limit,
     remaining,
     resetIn,
-    resetAt: result.resetAt,
+    resetAt,
     key,
     tier: tierName,
     group: groupId
@@ -219,13 +299,21 @@ export async function checkLimit<TRequest>(
       await config.store.ban(key, config.ban.durationMs)
       info.banned = true
       info.banExpiresAt = now + config.ban.durationMs
+      info.resetAt = info.banExpiresAt
+      info.resetIn = Math.ceil(config.ban.durationMs / 1000)
+      logBan(config.logger, key, info.banExpiresAt)
     }
   }
 
-  return {
+  const counted: HitLimitResult = {
     allowed,
     info,
-    headers: buildHeaders(info, config.headers, allowed),
+    headers: buildHeaders(info, config.headers, allowed, windowMs, tierName),
     body: allowed ? {} : buildBody(config.response, info)
   }
+  // skipSuccessfulRequests / skipFailedRequests: remember what to give back
+  if (allowed && config.refundWhen) {
+    attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [resetAt], via: fallback !== null ? [from, to] : undefined })
+  }
+  return counted
 }

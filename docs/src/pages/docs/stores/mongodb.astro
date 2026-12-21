@@ -1,11 +1,13 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="MongoDB Rate Limiting Store - hitlimit | NoSQL Rate Limiter for Node.js & Bun"
-  description="MongoDB store for hitlimit distributed rate limiting. Atomic findOneAndUpdate operations, TTL indexes for auto-cleanup, and connection pooling. Works with MongoDB Atlas, self-hosted, and DocumentDB."
+  title="MongoDB Rate Limiting Store | hitlimit"
+  description="Distributed rate limiting on MongoDB: atomic findOneAndUpdate upserts and TTL indexes for cleanup, with notes on Atlas and on Bun's TLS issues."
   keywords="mongodb rate limit, mongodb rate limiter, mongodb throttle, nosql rate limit, mongoose rate limit, mongodb atlas rate limit, mongodb findOneAndUpdate rate limit, mongodb ttl index, bun mongodb rate limit, node mongodb rate limit, distributed rate limiting mongodb, mongodb api protection"
 >
   <h1>MongoDB Store</h1>
@@ -25,7 +27,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { mongoStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/mongodb&#39;</span>\n<span class="kw">import</span> { MongoClient } <span class="kw">from</span> <span class="str">&#39;mongodb&#39;</span>\n\n<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">&#39;mongodb://localhost:27017&#39;</span>)\n<span class="kw">await</span> client.<span class="fn">connect</span>()\n<span class="kw">const</span> db = client.<span class="fn">db</span>(<span class="str">&#39;myapp&#39;</span>)\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mongoStore</span>({ db })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mongoStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mongodb&#39;</span>\n<span class="kw">import</span> { MongoClient } <span class="kw">from</span> <span class="str">&#39;mongodb&#39;</span>\n\n<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">&#39;mongodb://localhost:27017&#39;</span>)\n<span class="kw">await</span> client.<span class="fn">connect</span>()\n<span class="kw">const</span> db = client.<span class="fn">db</span>(<span class="str">&#39;myapp&#39;</span>)\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mongoStore</span>({ db })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mongoStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mongodb&#39;</span>\n<span class="kw">import</span> { MongoClient } <span class="kw">from</span> <span class="str">&#39;mongodb&#39;</span>\n\n<span class="kw">const</span> client = <span class="kw">new</span> <span class="fn">MongoClient</span>(<span class="str">&#39;mongodb://localhost:27017&#39;</span>)\n<span class="kw">await</span> client.<span class="fn">connect</span>()\n<span class="kw">const</span> db = client.<span class="fn">db</span>(<span class="str">&#39;myapp&#39;</span>)\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mongoStore</span>({ db })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -37,7 +39,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     <tbody>
       <tr><td><code>db</code></td><td>Db</td><td>-</td><td>A MongoDB <code>Db</code> instance from <code>MongoClient.db()</code> (required)</td></tr>
       <tr><td><code>collectionPrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit collection names</td></tr>
-      <tr><td><code>skipIndexCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic TTL and unique index creation on startup</td></tr>
+      <tr><td><code>skipIndexCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic TTL and unique index creation on startup (if the database cannot be reached then, the next store call tries again). If you skip it, you must create <code>{"{"} key: 1 {"}"}, {"{"} unique: true {"}"}</code> and <code>{"{"} expireAt: 1 {"}"}, {"{"} expireAfterSeconds: 0 {"}"}</code> on all five collections (<code>_hits</code>, <code>_bans</code>, <code>_violations</code>, <code>_buckets</code>, <code>_sliding</code>) yourself — the unique index is required for correct counting, and without the TTL index expired documents are never deleted.</td></tr>
     </tbody>
   </table>
 
@@ -59,7 +61,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <h2 id="schema">Schema</h2>
 
-  <p>The store creates three collections (prefix defaults to <code>hitlimit</code>):</p>
+  <p>The store creates five collections (prefix defaults to <code>hitlimit</code>):</p>
 
   <div class="code-block">
     <pre><code><span class="cm">// hitlimit_hits</span>
@@ -69,7 +71,13 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 {"{"} key: <span class="str">"string"</span>, expiresAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}
 
 <span class="cm">// hitlimit_violations</span>
-{"{"} key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}</code></pre>
+{"{"} key: <span class="str">"string"</span>, count: <span class="num">number</span>, resetAt: <span class="num">number</span>, expireAt: <span class="str">Date</span> {"}"}
+
+<span class="cm">// hitlimit_buckets (token buckets, added in 2.0)</span>
+{"{"} key: <span class="str">"string"</span>, tokens: <span class="num">number</span>, updatedAt: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> {"}"}
+
+<span class="cm">// hitlimit_sliding (sliding windows, added in 2.0)</span>
+{"{"} key: <span class="str">"string"</span>, win: <span class="num">number</span>, ms: <span class="num">number</span>, curr: <span class="num">number</span>, prev: <span class="num">number</span>, ts: <span class="num">number</span>, allowed: <span class="kw">boolean</span>, expireAt: <span class="str">Date</span> {"}"}</code></pre>
   </div>
 
   <h2 id="mongodb-atlas">MongoDB Atlas</h2>
@@ -103,19 +111,21 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="characteristics">Characteristics</h2>
 
   <ul>
+    <li><strong>Speed:</strong> <StoreSpeed store="mongodb" /></li>
     <li><strong>Persistence:</strong> Full MongoDB durability (journaling, replica sets)</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> <code>findOneAndUpdate</code> via <code>$inc</code> and <code>$setOnInsert</code> ensures race-condition-free increments</li>
     <li><strong>Cleanup:</strong> Automatic via MongoDB TTL indexes (no timers needed)</li>
     <li><strong>Dependencies:</strong> Requires <code>mongodb</code> driver (>=6.0.0)</li>
   </ul>
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 
   <ul>
     <li>Teams already running MongoDB in production</li>
     <li>MEAN/MERN stack applications</li>
-    <li>MongoDB Atlas or DocumentDB users</li>
+    <li>MongoDB Atlas users (the store is tested against MongoDB 7; Amazon DocumentDB is not tested)</li>
     <li>When you want distributed rate limiting without adding Redis or Postgres</li>
     <li>NoSQL-first architectures</li>
   </ul>

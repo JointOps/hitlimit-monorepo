@@ -1,0 +1,181 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import Tabs from '../../../components/Tabs.astro';
+---
+
+<DocsLayout
+  title="Koa Rate Limit Middleware | hitlimit"
+  description="Koa rate limiting middleware keyed on ctx.ip (honours app.proxy): custom keys, skip rules, tiers, bans, custom 429 bodies and shared stores."
+  keywords="koa rate limit, koa rate limiter, koa middleware rate limiting, koa api rate limit, koa throttle, koa-ratelimit alternative, koa brute force protection"
+>
+  <h1>Koa Adapter</h1>
+
+  <p>The Koa adapter is a Koa middleware exported from <code>@joint-ops/hitlimit/koa</code>. It is tested on Koa 3; the peer dependency range is <code>koa &gt;=2</code>, but Koa 2 is not covered by the tests.</p>
+
+  <h2 id="installation">Installation</h2>
+
+  <Tabs
+    tabs={[
+      { label: 'npm', content: 'npm install @joint-ops/hitlimit koa' },
+      { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit koa' },
+      { label: 'yarn', content: 'yarn add @joint-ops/hitlimit koa' },
+      { label: 'bun', content: 'bun add @joint-ops/hitlimit koa' },
+    ]}
+  />
+
+  <h2 id="basic-usage">Basic Usage</h2>
+
+  <p>Register hitlimit with <code>app.use()</code> before the middleware it should protect:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">app.ts</span></div>
+    <pre><code><span class="kw">import</span> Koa <span class="kw">from</span> <span class="str">'koa'</span>
+<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
+
+<span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Koa</span>()
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>
+{"}"}))
+
+app.<span class="fn">use</span>((ctx) =&gt; {"{"}
+  ctx.body = <span class="str">'Hello'</span>
+{"}"})
+
+app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
+  </div>
+
+  <p>Allowed requests get the <code>RateLimit-*</code> and <code>X-RateLimit-*</code> headers (see <a href="/docs/configuration/headers">Headers</a>) and continue down the middleware chain. A blocked request gets status 429, a JSON body and a <code>Retry-After</code> header, and the rest of the chain does not run.</p>
+
+  <h2 id="default-key">Default Key and Proxies</h2>
+
+  <p>The default key is <code>ctx.ip</code>, falling back to <code>'unknown'</code>. <code>ctx.ip</code> follows Koa's <code>app.proxy</code> setting: without it, <code>ctx.ip</code> is the socket address; with <code>app.proxy = true</code>, it is the first entry of <code>X-Forwarded-For</code> (Koa's <code>app.proxyIpHeader</code>). Only turn on <code>app.proxy</code> behind a reverse proxy you trust, because clients can send that header themselves. If your proxy appends to the header instead of overwriting it, also set Koa's <code>app.maxIpsCount</code> to the number of proxies, so the entries a client sent are ignored.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Koa</span>()
+app.proxy = <span class="kw">true</span> <span class="cm">// only behind a trusted reverse proxy</span>
+app.maxIpsCount = <span class="num">1</span> <span class="cm">// one proxy that appends to X-Forwarded-For</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))</code></pre>
+  </div>
+
+  <p>Or leave <code>app.proxy</code> alone and set hitlimit's own <code>trustProxy</code>: the number of proxies in front of you, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. hitlimit then reads the client address from that header itself (counting <code>X-Forwarded-For</code> from the right) and falls back to the socket address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
+  </div>
+
+  <h2 id="custom-key">Custom Key Extraction</h2>
+
+  <p>The <code>key</code> function receives the Koa context and may return a string or a promise of one:</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  <span class="cm">// Rate limit by API key, falling back to the client IP</span>
+  key: (ctx) =&gt; ctx.<span class="fn">get</span>(<span class="str">'x-api-key'</span>) || ctx.ip
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="skip-requests">Skipping Requests</h2>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  skip: (ctx) =&gt; ctx.path === <span class="str">'/health'</span>
+{"}"}))</code></pre>
+  </div>
+
+  <p>Errors thrown by <code>skip</code> propagate to Koa like any other middleware error; they are not passed to <code>onStoreError</code>.</p>
+
+  <h2 id="tiered-limits">Tiered Limits, Bans and Groups</h2>
+
+  <p><code>tiers</code>, <code>ban</code> and <code>group</code> work as on the other adapters:</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  tiers: {"{"}
+    free: {"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span> {"}"},
+    pro: {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}
+  {"}"},
+  tier: (ctx) =&gt; ctx.<span class="fn">get</span>(<span class="str">'x-plan'</span>) || <span class="str">'free'</span>,
+  ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"}
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="custom-response">Custom Error Response</h2>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  response: (info) =&gt; ({"{"}
+    error: <span class="str">'RATE_LIMIT_EXCEEDED'</span>,
+    retryAfter: info.resetIn
+  {"}"})
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="error-handling">Error Handling</h2>
+
+  <p><code>onStoreError</code> is called when the store, the <code>key</code> function or the <code>response</code> formatter throws, for synchronous stores (memory, SQLite) as well as network stores. Return <code>'allow'</code> (the default) to continue down the chain, or <code>'deny'</code> to answer 429 with <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Errors thrown by downstream middleware are not sent to <code>onStoreError</code>.</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">5</span>,
+  window: <span class="str">'15m'</span>,
+  onStoreError: (error, ctx) =&gt; {"{"}
+    console.<span class="fn">error</span>(<span class="str">'rate limiter error'</span>, error)
+    <span class="kw">return</span> ctx.path.<span class="fn">startsWith</span>(<span class="str">'/auth'</span>) ? <span class="str">'deny'</span> : <span class="str">'allow'</span>
+  {"}"}
+{"}"}))</code></pre>
+  </div>
+
+  <h2 id="with-stores">Using with Stores</h2>
+
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/koa'</span>
+<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  store: <span class="fn">redisStore</span>({"{"} url: <span class="str">'redis://localhost:6379'</span> {"}"})
+{"}"}))</code></pre>
+  </div>
+
+  <p>With no <code>tiers</code>, <code>ban</code>, <code>group</code>, <code>limits</code>, <code>queue</code>, cost function, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, and a <code>key</code>, <code>skip</code> and store that return plain values (the memory store, for instance), the middleware calls <code>next()</code> without awaiting anything first. Anything that returns a promise, such as a network store, is awaited.</p>
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The middleware also has <code>get(keyOrCtx)</code> and <code>reset(keyOrCtx)</code>: pass <code>ctx</code> to reach the middleware's counter, or the string your <code>key</code> returns (with the default key, the IP address; for an IPv6 client its /56 network, which <code>ipv6Subnet(ip)</code> from <code>@joint-ops/hitlimit</code> returns). With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the request is refunded by <code>ctx.res</code>'s status once the response has finished. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+app.use(loginLimit)
+
+router.get('/login/status', async (ctx) => { ctx.body = await loginLimit.get(ctx) })
+router.post('/admin/unblock/:ip', async (ctx) => { await loginLimit.reset(ipv6Subnet(ctx.params.ip)); ctx.status = 204 })`}</code></pre>
+  </div>
+
+  <h2 id="next-steps">Next Steps</h2>
+
+  <ul>
+    <li><a href="/docs/configuration/options">Configuration Options</a> - All available options</li>
+    <li><a href="/docs/stores/overview">Stores</a> - Memory, SQLite, Redis and more</li>
+    <li><a href="/docs/adapters/h3">h3 Adapter</a> - h3 v1 and v2 integration</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+</style>

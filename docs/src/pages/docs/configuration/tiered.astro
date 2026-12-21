@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Tiered Rate Limits - hitlimit | Free, Pro, Enterprise API Limits"
-  description="Implement tiered rate limiting for SaaS applications. Set different API limits for free, pro, and enterprise users with hitlimit using the built-in tiers and tier options."
+  title="Tiered Rate Limits for SaaS Plans | hitlimit"
+  description="Give free, pro and enterprise users different limits with hitlimit's tiers and tier options: per-tier windows, async tier lookup and unknown-tier fallback."
   keywords="tiered rate limit, api tier limits, saas rate limiting, free pro enterprise limits, subscription rate limit, per-plan rate limiting, api quota management, usage tiers, plan-based throttling"
 >
   <h1>Tiered Rate Limits</h1>
@@ -12,7 +12,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="how-it-works">How It Works</h2>
 
-  <p>Define your tier configurations in <code>tiers</code>, then provide a <code>tier</code> resolver function that returns the tier name for each request. hitlimit picks the correct limit and window automatically.</p>
+  <p>Define your tier configurations in <code>tiers</code>, then provide a <code>tier</code> resolver function that returns the tier name for each request. hitlimit picks the correct limit and window automatically. <code>tier</code> is ignored unless <code>tiers</code> is also set, and the counter key does not include the tier, so a key that changes tier keeps its current count.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
@@ -32,10 +32,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><th>Field</th><th>Type</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>limit</code></td><td>number</td><td>Maximum requests per window for this tier (required)</td></tr>
+      <tr><td><code>limit</code></td><td>number</td><td>Maximum requests per window for this tier (required): a whole number, or <code>Infinity</code> for no limit (those requests skip the store). <code>0</code> blocks every request of the tier; with <code>algorithm: 'token-bucket'</code> the limit is the tier's bucket size, so at least 1.</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>Time window override for this tier. Falls back to the top-level <code>window</code> if omitted.</td></tr>
     </tbody>
   </table>
+
+  <p>Every tier is checked when the limiter is created: a <code>limit</code> or <code>window</code> that cannot work throws a <code>ConfigError</code> naming the tier (for example <code>tiers.pro.window: '1 hour' is not a window</code>).</p>
 
   <h2 id="different-windows">Different Windows per Tier</h2>
 

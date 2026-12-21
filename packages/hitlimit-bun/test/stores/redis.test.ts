@@ -1,5 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'bun:test'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'bun:test'
+import { createServer, type AddressInfo, type Server, type Socket } from 'node:net'
 import { redisStore } from '../../src/stores/redis'
+import { hitlimit } from '../../src/index'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379'
@@ -28,7 +30,7 @@ describe('RedisStore', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:test:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -116,7 +118,7 @@ describe('RedisStore Lua Scripts', () => {
 
   beforeEach(() => {
     if (!isRedisAvailable) return
-    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}:` })
+    store = redisStore({ url: REDIS_URL, keyPrefix: `hitlimit:lua:${Date.now()}-${Math.random().toString(36).slice(2, 8)}:` })
   })
 
   afterEach(async () => {
@@ -284,5 +286,255 @@ describe('RedisStore Lua Scripts', () => {
       const overLimit = results.filter(r => r.count > 1)
       expect(overLimit.length).toBe(9)
     })
+  })
+})
+
+// Redis outages: a server that accepts connections and never replies, and a port
+// where nothing listens. With the store's default `timeout`, a hit must settle within
+// roughly `timeout` ms so the default onStoreError ('allow') lets the request through.
+describe('RedisStore timeout', () => {
+  const sockets = new Set<Socket>()
+  let silent: Server
+  let silentUrl = ''
+  let closedUrl = ''
+  const stores: HitLimitStore[] = []
+
+  beforeAll(async () => {
+    silent = createServer(socket => { sockets.add(socket); socket.on('error', () => {}) })
+    await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve))
+    silentUrl = `redis://127.0.0.1:${(silent.address() as AddressInfo).port}`
+
+    const probe = createServer()
+    await new Promise<void>(resolve => probe.listen(0, '127.0.0.1', resolve))
+    const port = (probe.address() as AddressInfo).port
+    await new Promise<void>(resolve => probe.close(() => resolve()))
+    closedUrl = `redis://127.0.0.1:${port}`
+  })
+
+  afterEach(() => {
+    for (const s of stores.splice(0)) (s as any).redis.disconnect()
+  })
+
+  afterAll(async () => {
+    for (const socket of sockets) socket.destroy()
+    await new Promise<void>(resolve => silent.close(() => resolve()))
+  })
+
+  const make = (options: Parameters<typeof redisStore>[0]) => {
+    const s = redisStore(options)
+    ;(s as any).redis.on('error', () => {})
+    stores.push(s)
+    return s
+  }
+
+  // Resolves with how long the hit took to settle, or 'pending' after `waitMs`
+  const settle = async (s: HitLimitStore, waitMs: number): Promise<number | 'pending'> => {
+    const start = Date.now()
+    const hit = Promise.resolve(s.hit('k', 60000, 10)).then(() => Date.now() - start, () => Date.now() - start)
+    return Promise.race([hit, new Promise<'pending'>(resolve => setTimeout(() => resolve('pending'), waitMs))])
+  }
+
+  it('rejects within timeout when the server accepts but never replies', async () => {
+    const s = make({ url: silentUrl, timeout: 300 })
+    expect(await settle(s, 800)).not.toBe('pending')
+  })
+
+  it('rejects within timeout when nothing is listening', async () => {
+    const s = make({ url: closedUrl, timeout: 300 })
+    expect(await settle(s, 800)).not.toBe('pending')
+  })
+
+  it('defaults to a 2000 ms timeout', async () => {
+    const s = make({ url: silentUrl })
+    const took = await settle(s, 2500)
+    expect(took).not.toBe('pending')
+    expect(took as number).toBeGreaterThanOrEqual(1900)
+    const redis = (s as any).redis
+    // Commands are timed by the store's own timer, not ioredis' timer per command
+    expect(redis.options.commandTimeout).toBeUndefined()
+    expect(redis.options.connectTimeout).toBe(2000)
+    expect(took as number).toBeLessThan(2400)
+  }, 5000)
+
+  it('timeout: 0 leaves ioredis defaults alone', () => {
+    const s = make({ url: closedUrl, timeout: 0, redisOptions: { lazyConnect: true } })
+    const redis = (s as any).redis
+    expect(redis.options.commandTimeout).toBeUndefined()
+    expect(redis.options.connectTimeout).toBe(10000)
+  })
+
+  it('redisOptions.commandTimeout and connectTimeout win over timeout', async () => {
+    const shorter = make({ url: silentUrl, timeout: 5000, redisOptions: { commandTimeout: 200 } })
+    expect(await settle(shorter, 700)).not.toBe('pending')
+
+    const longer = make({ url: silentUrl, timeout: 200, redisOptions: { commandTimeout: 3000, connectTimeout: 4000 } })
+    expect(await settle(longer, 700)).toBe('pending')
+    expect((longer as any).redis.options.commandTimeout).toBe(3000)
+    expect((longer as any).redis.options.connectTimeout).toBe(4000)
+  })
+
+  it('does not modify a client passed in', async () => {
+    const { default: Redis } = await import('ioredis')
+    const client = new Redis(closedUrl, { lazyConnect: true })
+    const before = { commandTimeout: client.options.commandTimeout, connectTimeout: client.options.connectTimeout }
+    const s = redisStore({ client, timeout: 100 })
+    expect((s as any).redis).toBe(client)
+    expect(client.options.commandTimeout).toBe(before.commandTimeout)
+    expect(client.options.connectTimeout).toBe(before.connectTimeout)
+    client.disconnect()
+  })
+
+  it('rejects a negative, NaN or infinite timeout at start-up', () => {
+    for (const timeout of [-1, NaN, Infinity]) {
+      expect(() => redisStore({ url: closedUrl, timeout, redisOptions: { lazyConnect: true } }))
+        .toThrow('redisStore: timeout must be a non-negative finite number of milliseconds (0 disables)')
+    }
+  })
+
+  it('shutdown() resolves and closes the connection when Redis is unreachable', async () => {
+    for (const url of [silentUrl, closedUrl]) {
+      const s = make({ url, timeout: 200 })
+      await Promise.resolve(s.hit('k', 60000, 10)).catch(() => {})
+      const start = Date.now()
+      await s.shutdown!()
+      expect(Date.now() - start).toBeLessThan(700)
+      // no socket left open and no reconnect scheduled
+      const redis = (s as any).redis
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(!redis.stream || redis.stream.destroyed || redis.stream.writableEnded).toBe(true)
+      expect(redis.reconnectTimeout ?? null).toBeNull()
+    }
+  })
+
+  for (const outage of ['never replies', 'is not listening'] as const) {
+    it(`Bun.serve with the default onStoreError allows the request within the default timeout when Redis ${outage}`, async () => {
+      const s = make({ url: outage === 'never replies' ? silentUrl : closedUrl })
+      const server = Bun.serve({
+        port: 0,
+        fetch: hitlimit({ limit: 5, window: '1m', store: s }, () => new Response('OK'))
+      })
+      try {
+        const start = Date.now()
+        const res = await fetch(`http://localhost:${server.port}`)
+        expect(res.status).toBe(200)
+        expect(Date.now() - start).toBeLessThan(2500)
+      } finally {
+        server.stop(true)
+      }
+    }, 15000)
+  }
+})
+
+// A single-node connection the store creates sends its commands itself (EVALSHA with an
+// EVAL fallback, one shared timeout timer) instead of through ioredis' script wrapper.
+describe('RedisStore direct command path', () => {
+  let available = false
+  const stores: HitLimitStore[] = []
+  const prefix = () => `hitlimit:direct:${Date.now()}:${Math.random().toString(36).slice(2)}:`
+
+  beforeAll(async () => {
+    const probe = redisStore({ url: REDIS_URL, timeout: 1000 })
+    try {
+      await probe.hit('probe', 1000, 1)
+      await probe.reset('probe')
+      available = true
+    } catch {
+      available = false
+    }
+    await probe.shutdown?.()
+  }, 5000)
+
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.shutdown?.()
+  })
+
+  const make = (options: Parameters<typeof redisStore>[0] = {}) => {
+    const s = redisStore({ url: REDIS_URL, keyPrefix: prefix(), ...options })
+    stores.push(s)
+    return s
+  }
+
+  it('keeps counting after the server forgets its scripts (SCRIPT FLUSH)', async () => {
+    if (!available) return
+    const s = make()
+    expect((await s.hit('k', 60000, 10)).count).toBe(1)
+    const { default: Redis } = await import('ioredis')
+    const admin = new Redis(REDIS_URL)
+    await admin.script('FLUSH')
+    await admin.quit()
+    expect((await s.hit('k', 60000, 10)).count).toBe(2)
+    expect((await s.hit('k', 60000, 10, 3)).count).toBe(5)
+    expect((await s.peek!('k'))!.count).toBe(5)
+    const bucket = await (s as any).hitBucket('b', 5, 0.001, 1)
+    expect(bucket.allowed).toBe(true)
+    expect(bucket.tokens).toBeCloseTo(4, 1)
+    expect((await (s as any).hitSliding('s', 60000, 10, 1)).current).toBe(1)
+    expect((await (s as any).hitWithBan('w', 60000, 10, 3, 1000)).count).toBe(1)
+  })
+
+  it('rejects with the script error, not a retry, when a command fails for another reason', async () => {
+    if (!available) return
+    const s = make()
+    const { default: Redis } = await import('ioredis')
+    const admin = new Redis(REDIS_URL)
+    // A list where the counter should be: INCR fails with WRONGTYPE
+    const key = (s as any).prefix + '{bad}:hits'
+    await admin.rpush(key, 'x')
+    await expect(s.hit('bad', 60000, 10)).rejects.toThrow(/WRONGTYPE/)
+    await admin.del(key)
+    await admin.quit()
+  })
+
+  it('does not time out commands that were answered', async () => {
+    if (!available) return
+    const s = make({ timeout: 200 })
+    const results = await Promise.all(Array.from({ length: 2000 }, () => s.hit('many', 60000, 10000)))
+    expect(Math.max(...results.map(r => r.count))).toBe(2000)
+    // Longer than the timeout: the timer runs several times with nothing pending
+    await new Promise(resolve => setTimeout(resolve, 500))
+    expect((await s.hit('many', 60000, 10000)).count).toBe(2001)
+    // One hit can be two commands (EVALSHA, then EVAL when another test file has flushed the
+    // script cache), so count after the timer has run again: nothing answered is kept
+    await new Promise(resolve => setTimeout(resolve, 200))
+    expect((s as any).watchdog.commands.length).toBe(0)
+    // and the socket is no longer held back once the turn is over
+    expect((s as any).corked).toBeNull()
+  })
+
+  it('applies redisOptions.keyPrefix to every key, like ioredis does', async () => {
+    if (!available) return
+    const outer = prefix()
+    const s = make({ keyPrefix: 'inner:', redisOptions: { keyPrefix: outer } })
+    await s.hit('k', 60000, 10)
+    await (s as any).ban('k', 5000)
+    const { default: Redis } = await import('ioredis')
+    const admin = new Redis(REDIS_URL)
+    expect(await admin.get(outer + 'inner:{k}:hits')).toBe('1')
+    expect(await admin.exists(outer + 'inner:{k}:ban')).toBe(1)
+    expect(await (s as any).isBanned('k')).toBe(true)
+    await s.reset('k')
+    expect(await admin.exists(outer + 'inner:{k}:hits', outer + 'inner:{k}:ban')).toBe(0)
+    await admin.quit()
+  })
+
+  it('uses ioredis own methods with auto-pipelining, a client passed in, or redisOptions.commandTimeout', async () => {
+    if (!available) return
+    const piped = make({ redisOptions: { enableAutoPipelining: true } })
+    expect((piped as any).direct).toBe(false)
+    expect((await piped.hit('k', 60000, 10)).count).toBe(1)
+
+    const { default: Redis } = await import('ioredis')
+    const client = new Redis(REDIS_URL)
+    const shared = redisStore({ client, keyPrefix: prefix() })
+    expect((shared as any).direct).toBe(false)
+    expect((shared as any).watchdog).toBeNull()
+    expect((await shared.hit('k', 60000, 10)).count).toBe(1)
+    await client.quit()
+
+    const own = make({ redisOptions: { commandTimeout: 1500 } })
+    expect((own as any).direct).toBe(true)
+    expect((own as any).watchdog).toBeNull()
+    expect((own as any).redis.options.commandTimeout).toBe(1500)
+    expect((await own.hit('k', 60000, 10)).count).toBe(1)
   })
 })

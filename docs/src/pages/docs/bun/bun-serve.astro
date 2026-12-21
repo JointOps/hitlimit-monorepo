@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Bun.serve Rate Limiting - hitlimit-bun | HTTP Server Integration"
-  description="Rate limit Bun.serve HTTP servers with hitlimit-bun. Route-based limiting, IP extraction, WebSocket support, error handling, and production patterns."
+  title="Bun.serve Rate Limiting | hitlimit"
+  description="Rate limit Bun.serve with hitlimit-bun: route-based limits, the client IP from server.requestIP(), WebSocket connections and error handling."
   keywords="bun serve rate limit, bun http server rate limiting, bun api protection, bun websocket rate limit, bun serve middleware, bun request throttling, bun ip extraction"
 >
   <h1>Bun.serve Integration</h1>
@@ -86,7 +86,7 @@ Bun.<span class="fn">serve</span>({"{"}
 
   <h2 id="ip-extraction">IP Address Extraction</h2>
 
-  <p>Extract client IP from various headers:</p>
+  <p>By default, <code>hitlimit()</code> and <code>createHitLimit()</code> key on the socket address from <code>server.requestIP(req)</code>, falling back to <code>'unknown'</code>. You don't need a <code>key</code> for that. An IPv6 client is counted by its /56 network rather than its single address; <code>ipv6Subnet</code> changes the prefix length or, with <code>false</code>, turns the grouping off (see <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a>). Behind a proxy or CDN, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right, so entries a client forged are ignored), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to <code>server.requestIP(req)</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
 
   <div class="code-block">
     <div class="code-header">
@@ -97,25 +97,12 @@ Bun.<span class="fn">serve</span>({"{"}
       </div>
       <span class="code-filename">ip-extraction.ts</span>
     </div>
-    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
-  limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>,
-  <span class="fn">key</span>(req, server) {"{"}
-    <span class="cm">// Check for proxy headers first</span>
-    <span class="kw">const</span> forwarded = req.headers.<span class="fn">get</span>(<span class="str">'X-Forwarded-For'</span>)
-    <span class="kw">if</span> (forwarded) {"{"}
-      <span class="kw">return</span> forwarded.<span class="fn">split</span>(<span class="str">','</span>)[<span class="num">0</span>].<span class="fn">trim</span>()
-    {"}"}
-
-    <span class="cm">// Cloudflare</span>
-    <span class="kw">const</span> cfIP = req.headers.<span class="fn">get</span>(<span class="str">'CF-Connecting-IP'</span>)
-    <span class="kw">if</span> (cfIP) <span class="kw">return</span> cfIP
-
-    <span class="cm">// Fallback to Bun's socket address</span>
-    <span class="kw">return</span> server.requestIP(req)?.address || <span class="str">'unknown'</span>
-  {"}"}
+<span class="cm">// Behind Cloudflare: CF-Connecting-IP</span>
+Bun.<span class="fn">serve</span>({"{"}
+  port: <span class="num">3000</span>,
+  fetch: <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>))
 {"}"})</code></pre>
   </div>
 
@@ -157,23 +144,50 @@ Bun.<span class="fn">serve</span>({"{"}
 {"}"})</code></pre>
   </div>
 
-  <h2 id="error-handling">Error Handling</h2>
-
-  <p>Handle rate limiter errors gracefully:</p>
+  <p>The handler wrapped by <code>hitlimit(options, handler)</code> may also upgrade the connection itself and return <code>undefined</code>, as Bun expects after <code>server.upgrade(req)</code>. The limiter counts the upgrade request and passes the <code>undefined</code> through unchanged: no headers are added and, with <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, nothing is refunded for it.</p>
 
   <div class="code-block">
-    <pre><code><span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
-  <span class="kw">try</span> {"{"}
-    <span class="kw">const</span> response = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
-    <span class="kw">if</span> (response) <span class="kw">return</span> response
-  {"}"} <span class="kw">catch</span> (error) {"{"}
+    <pre><code>{`Bun.serve({
+  port: 3000,
+  fetch: hitlimit({ limit: 10, window: '1m' }, (req, server) => {
+    if (server.upgrade(req)) return undefined
+    return new Response('Use WebSocket')
+  }),
+  websocket: { message(ws, msg) { ws.send('Echo: ' + msg) } }
+})`}</code></pre>
+  </div>
+
+  <h2 id="error-handling">Error Handling</h2>
+
+  <p><code>check()</code> catches store and key-function errors itself and hands them to <code>onStoreError</code>. That handler returns <code>'allow'</code> (fail-open, the default) or <code>'deny'</code>, which sends a 429 <code>{"{"} hitlimit: true, message: 'Rate limit error' {"}"}</code>. Use it rather than wrapping <code>check()</code> in try/catch:</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  <span class="fn">onStoreError</span>(error) {"{"}
     <span class="cm">// Log error but allow request (fail-open)</span>
     console.<span class="fn">error</span>(<span class="str">'Rate limiter error:'</span>, error)
+    <span class="kw">return</span> <span class="str">'allow'</span>
   {"}"}
-
-  <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'OK'</span>)
-{"}"}</code></pre>
+{"}"})</code></pre>
   </div>
+
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p>The fetch handler <code>hitlimit()</code> returns has <code>get(keyOrRequest, server?)</code> and <code>reset(keyOrRequest, server?)</code>; <code>createHitLimit()</code> has them too, plus <code>refund(req, status?)</code>. With the default key, pass <code>server</code> along with a request so the client address can be read. With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>hitlimit()</code> refunds by the status of the <code>Response</code> your handler returns (a thrown error counts as its status, else 500; an aborted request is not refunded).</p>
+
+  <div class="code-block">
+    <pre><code>{`const fetch = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }, async (req, server) => {
+  const url = new URL(req.url)
+  if (url.pathname === '/login/status') return Response.json(await fetch.get(req, server))
+  return (await checkPassword(req)) ? new Response('ok') : new Response('no', { status: 401 })
+})
+
+Bun.serve({ port: 3000, fetch })`}</code></pre>
+  </div>
+
+  <p>See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

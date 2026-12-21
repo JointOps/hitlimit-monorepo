@@ -1,0 +1,129 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Count Only Failed or Successful Requests | hitlimit"
+  description="skipSuccessfulRequests and skipFailedRequests: count every request on the way in, then give the count back once the response shows it should not have counted. Login protection that only counts failed attempts."
+  keywords="skipSuccessfulRequests, skipFailedRequests, count failed logins, rate limit failed requests only, refund rate limit, brute force login protection, isFailure, hitlimit"
+>
+  <h1>Count Only Failed or Successful Requests</h1>
+
+  <p>By default every allowed request counts against the limit. Two options change that by looking at the response:</p>
+
+  <ul>
+    <li><code>skipSuccessfulRequests: true</code> counts only requests that <strong>fail</strong>. Use it for logins: five wrong passwords lock the client out, a correct one costs nothing.</li>
+    <li><code>skipFailedRequests: true</code> counts only requests that <strong>succeed</strong>. Use it when failures are not the client's fault (a dependency answering 503) and should not use up their quota.</li>
+  </ul>
+
+  <h2 id="login">Login protection</h2>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">server.ts</span></div>
+    <pre><code>{`import express from 'express'
+import { hitlimit } from '@joint-ops/hitlimit'
+
+const app = express()
+
+// 5 failed logins per 15 minutes; successful logins are not counted
+app.post('/login', hitlimit({
+  limit: 5,
+  window: '15m',
+  skipSuccessfulRequests: true
+}), loginHandler)`}</code></pre>
+  </div>
+
+  <p>A client that gets its password right on the third try has used 2 of its 5 attempts, not 3. The 6th failure in the window gets a 429.</p>
+
+  <h2 id="how">How it works</h2>
+
+  <p>Every request is counted on the way in, exactly as without these options, so concurrent requests can never get past the limit. When the response has been sent, hitlimit looks at its status and, if the request should not have counted, gives the count back (a refund):</p>
+
+  <ul>
+    <li>A response is a failure when <code>status &gt;= 400</code>, unless you pass <code>isFailure</code>.</li>
+    <li>An error thrown by the route handler counts as its <code>status</code> or <code>statusCode</code> property, else 500.</li>
+    <li>The 429 that hitlimit sends itself is never refunded: blocked requests were not counted as allowed requests in the first place.</li>
+    <li>A response the client aborted before it was sent is not refunded: there is no status to look at, so the request keeps counting.</li>
+    <li>The refund takes back what the request counted: its <code>cost</code>, in every rule of <code>limits</code>, in the window it was counted in (with the sliding window, even when that window has since rolled over; with the fixed window, nothing is refunded into a newer window), and tokens go back into the bucket (never above its size).</li>
+    <li>Refund errors (a store that fails) are logged with <code>logger.warn('hitlimit: refund failed', ...)</code> and never reach the client. An <code>isFailure</code> that throws is logged as <code>'hitlimit: isFailure threw'</code> and nothing is refunded.</li>
+  </ul>
+
+  <p>Because the refund happens after the response, the rate limit headers of a request describe the state with that request counted.</p>
+
+  <h2 id="is-failure">What counts as a failure</h2>
+
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1h',
+  skipFailedRequests: true,
+  // only server errors are failures; a 404 still counts
+  isFailure: (status) => status >= 500
+})`}</code></pre>
+  </div>
+
+  <h2 id="rules">Rules</h2>
+
+  <ul>
+    <li>Setting both <code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code> throws a <code>ConfigError</code> at start-up: every response would be refunded, so nothing would ever count. Use <code>skip</code> to let requests through without counting them.</li>
+    <li><code>isFailure</code> without one of the two options throws a <code>ConfigError</code>.</li>
+    <li>The store needs <code>supportsCost</code> (negative counts), checked at start-up; with the token bucket, <code>hitBucket</code>. Every built-in store has both. A custom store without them gets a <code>ConfigError</code> naming the missing method.</li>
+    <li>Works with every algorithm, <code>cost</code>, <code>limits</code>, <code>tiers</code>, <code>group</code> and <code>ban</code>. A refund does not undo a ban or a violation already recorded.</li>
+    <li>Without these options nothing changes: no work is done after the response.</li>
+  </ul>
+
+  <h2 id="adapters">Per adapter</h2>
+
+  <table class="headers-table">
+    <thead><tr><th>Adapter</th><th>Status read from</th></tr></thead>
+    <tbody>
+      <tr><td>Express, Koa, NestJS</td><td>The Node.js response when it emits <code>finish</code> (a <code>close</code> without <code>finish</code> is an aborted response). Listeners are removed either way.</td></tr>
+      <tr><td>Fastify</td><td>An <code>onResponse</code> hook, added only when one of the options is set (<code>reply.statusCode</code>).</td></tr>
+      <tr><td>Hono (Node.js and Bun)</td><td><code>c.res.status</code> after <code>await next()</code>; a thrown error by its status, else 500.</td></tr>
+      <tr><td>h3 v2</td><td>The returned <code>Response</code> or <code>event.res.status</code> after the handler; h3 v1 (Nuxt 3/4): the Node.js response.</td></tr>
+      <tr><td>Web <code>withHitLimit</code>, Bun.serve <code>hitlimit()</code></td><td>The <code>Response</code> your handler returns; a thrown error counts as 500 (or its status).</td></tr>
+      <tr><td>Elysia</td><td>An <code>onAfterResponse</code> hook: <code>set.status</code> or the returned <code>Response</code>.</td></tr>
+      <tr><td><code>createHitLimit().check()</code> (Node.js, Web, Bun)</td><td>Nothing: you call <code>limiter.refund(req, status)</code> yourself (below).</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="refund">refund() for check()</h2>
+
+  <p><code>createHitLimit()</code> (Node.js HTTP, Web and Bun) has a <code>check(req)</code> that never sees the response. With one of the options set, report the status when you have it:</p>
+
+  <div class="code-block">
+    <pre><code>{`import { createHitLimit } from '@joint-ops/hitlimit/node'
+
+const limiter = createHitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+const result = await limiter.check(req)
+if (!result.allowed) return send429(res, result)
+
+const status = await handleLogin(req, res)
+await limiter.refund(req, status)   // refunded only if the status is a success`}</code></pre>
+  </div>
+
+  <ul>
+    <li><code>refund(req, status)</code> refunds when the status says the request should not count; <code>refund(req)</code> without a status refunds unconditionally.</li>
+    <li>A request is refunded at most once; calling it for a blocked or skipped request does nothing.</li>
+    <li>Calling <code>refund()</code> on a limiter without <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> throws a <code>ConfigError</code>.</li>
+  </ul>
+
+  <h2 id="next-steps">Next Steps</h2>
+
+  <ul>
+    <li><a href="/docs/configuration/skip">Skip &amp; Whitelist</a> - let requests through without counting them</li>
+    <li><a href="/docs/api/hitlimit#get-reset">get() and reset()</a> - read or clear a client's count, for example after a successful login</li>
+    <li><a href="/docs/examples/auth">Authentication example</a></li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .headers-table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.875rem; }
+  .headers-table th, .headers-table td { padding: 0.5rem 0.75rem; border: 1px solid var(--color-border); text-align: left; vertical-align: top; }
+</style>

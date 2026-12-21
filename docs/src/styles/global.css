@@ -40,6 +40,12 @@
 /* Base styles */
 html {
   scroll-behavior: smooth;
+  /* Dark UA widgets (scrollbars, form controls, overscroll area) */
+  color-scheme: dark;
+  /* Keep hash-link targets clear of the fixed top nav (~88px tall) */
+  scroll-padding-top: 6.5rem;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 body {
@@ -48,6 +54,34 @@ body {
   color: var(--color-text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Safety net: stray decorative overflow must never make the page pan sideways
+     on phones. `clip` (unlike `hidden`) does not create a scroll container, so
+     position: sticky keeps working. Real content overflow is handled per component. */
+  overflow-x: clip;
+}
+
+/* Scroll containers: contain overscroll so swiping a wide table or code block
+   doesn't trigger browser back/forward or scroll the page behind. */
+pre,
+.overflow-x-auto {
+  overscroll-behavior-x: contain;
+}
+
+/* Enlarge the hit area of small icon buttons/tabs on touch screens to ~44px
+   without changing how they look. Add `tap-target` to the element. */
+@media (pointer: coarse) {
+  .tap-target {
+    position: relative;
+  }
+  .tap-target::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
 }
 
 /* Selection */
@@ -228,6 +262,10 @@ body {
 
 /* Reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .animate-gradient,
   .animate-float,
   .animate-pulse-glow {

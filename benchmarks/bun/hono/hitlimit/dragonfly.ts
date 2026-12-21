@@ -21,6 +21,10 @@ const store = dragonflyStore({ url: 'redis://localhost:6382', keyPrefix: 'bench:
 const app = new Hono()
 
 app.use(hitlimit({
+  // Same key source as the hono-rate-limiter benchmark's keyGenerator. Since 2.0 the
+  // default key no longer trusts X-Forwarded-For (and app.request() has no connection
+  // address), so without this every scenario would collapse to one key.
+  key: (c) => c.req.header('x-forwarded-for') || 'unknown',
   limit: 1_000_000,
   window: '1m',
   store,

@@ -4,8 +4,8 @@ import Tabs from '../../../components/Tabs.astro';
 ---
 
 <DocsLayout
-  title="NestJS Rate Limiting - hitlimit | Best NestJS Throttler Alternative"
-  description="NestJS rate limiting with hitlimit module, guard, and decorator. High-performance NestJS throttler alternative with Redis support, tiered limits, and TypeScript-first design."
+  title="NestJS Rate Limiting, a Throttler Alternative | hitlimit"
+  description="NestJS rate limiting with HitLimitModule, HitLimitGuard and @HitLimit(): async config, custom keys and Redis stores. An alternative to @nestjs/throttler."
   keywords="nestjs rate limit, nestjs throttler, nestjs rate limiting, nestjs guard rate limit, nestjs module rate limit, @nestjs/throttler alternative, nestjs api protection, nestjs redis rate limit, nestjs brute force"
 >
   <h1>NestJS Adapter</h1>
@@ -25,12 +25,13 @@ import Tabs from '../../../components/Tabs.astro';
 
   <h2 id="module-setup">Module Setup</h2>
 
-  <p>Import the HitLimitModule in your app module:</p>
+  <p>Import the HitLimitModule in your app module and register <code>HitLimitGuard</code> as a global guard:</p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">app.module.ts</span></div>
     <pre><code><span class="kw">import</span> {"{"} Module {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
-<span class="kw">import</span> {"{"} HitLimitModule {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+<span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
 @<span class="fn">Module</span>({"{"}
   imports: [
@@ -38,10 +39,15 @@ import Tabs from '../../../components/Tabs.astro';
       limit: <span class="num">100</span>,
       window: <span class="str">'1m'</span>
     {"}"})
+  ],
+  providers: [
+    {"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}
   ]
 {"}"})
 <span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
   </div>
+
+  <p><strong>Note:</strong> importing <code>HitLimitModule</code> on its own limits nothing. It only provides the options and the guard, and requests are limited only where <code>HitLimitGuard</code> runs. The <code>@HitLimit</code> decorator also only takes effect when the guard runs.</p>
 
   <h2 id="async-config">Async Configuration</h2>
 
@@ -61,20 +67,19 @@ import Tabs from '../../../components/Tabs.astro';
 
   <h2 id="guard">Using the Guard</h2>
 
-  <p>Apply rate limiting globally or per controller:</p>
+  <p>Register the guard through the <code>APP_GUARD</code> provider, as in <a href="#module-setup">Module Setup</a>, so Nest injects the module options. Do not call <code>new HitLimitGuard()</code> yourself: the guard needs the injected <code>HITLIMIT_OPTIONS</code> and throws without them.</p>
 
   <div class="code-block">
-    <div class="code-header"><span class="code-label">main.ts</span></div>
-    <pre><code><span class="kw">import</span> {"{"} HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+    <div class="code-header"><span class="code-label">app.module.ts</span></div>
+    <pre><code><span class="kw">import</span> {"{"} APP_GUARD {"}"} <span class="kw">from</span> <span class="str">'@nestjs/core'</span>
+<span class="kw">import</span> {"{"} HitLimitModule, HitLimitGuard {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
 
-<span class="kw">async function</span> <span class="fn">bootstrap</span>() {"{"}
-  <span class="kw">const</span> app = <span class="kw">await</span> NestFactory.<span class="fn">create</span>(AppModule)
-
+@<span class="fn">Module</span>({"{"}
+  imports: [HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})],
   <span class="cm">// Apply globally</span>
-  app.<span class="fn">useGlobalGuards</span>(<span class="kw">new</span> <span class="fn">HitLimitGuard</span>())
-
-  <span class="kw">await</span> app.<span class="fn">listen</span>(<span class="num">3000</span>)
-{"}"}</code></pre>
+  providers: [{"{"} provide: APP_GUARD, useClass: HitLimitGuard {"}"}]
+{"}"})
+<span class="kw">export class</span> AppModule {"{"}{"}"}</code></pre>
   </div>
 
   <h2 id="decorator">Using the Decorator</h2>
@@ -103,6 +108,24 @@ import Tabs from '../../../components/Tabs.astro';
 {"}"}</code></pre>
   </div>
 
+  <p><strong>Each decorated route counts on its own.</strong> A handler with <code>@HitLimit</code> gets its own counter per client: its keys are prefixed with <code>ControllerName.handlerName:</code> (here <code>UsersController.login:</code>), in whatever store it uses. In the example above, a hundred <code>GET /users</code> calls do not use up any of the five logins. The prefix applies to bans and groups too, so a ban earned on one decorated route does not block the others, and two routes with the same <code>group</code> keep separate counts. A handler inherited by two controllers gets one counter per controller. Routes without <code>@HitLimit</code> share the module-level counter.</p>
+
+  <p>To count a decorated route on the module-level counter instead, as 1.x did, pass <code>shared: true</code>. The route still applies its own <code>limit</code> and other options to that shared count:</p>
+
+  <div class="code-block">
+    <pre><code>@<span class="fn">HitLimit</span>({"{"} limit: <span class="num">20</span>, shared: <span class="kw">true</span> {"}"})</code></pre>
+  </div>
+
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>The default key is <code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> applies as usual. To let hitlimit read the client address itself, set <code>trustProxy</code> in the module options (or in a route's <code>@HitLimit()</code>): the number of proxies in front of your app, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+
+  <div class="code-block">
+    <pre><code>HitLimitModule.<span class="fn">register</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
+
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <p>Extract the rate limit key from the request:</p>
@@ -114,6 +137,8 @@ import Tabs from '../../../components/Tabs.astro';
   key: (req) => req.user?.id || req.ip
 {"}"})</code></pre>
   </div>
+
+  <p>A module-level <code>key</code> applies to every route, with any store. A route's <code>@HitLimit</code> options are merged over the module options, so a route without its own <code>key</code> uses the module <code>key</code>, and a route-level <code>key</code> replaces it for that route. On a decorated route the key, whichever it is, still gets the route's <code>ControllerName.handlerName:</code> prefix unless the route sets <code>shared: true</code>.</p>
 
   <h2 id="with-stores">Using with Stores</h2>
 
@@ -130,6 +155,62 @@ HitLimitModule.<span class="fn">register</span>({"{"}
   {"}"})
 {"}"})</code></pre>
   </div>
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p><code>HitLimitModule.register()</code> and <code>registerAsync()</code> also provide and export <code>HitLimitService</code>. Inject it to read a client's state without counting, or to clear it:</p>
+
+  <div class="code-block">
+    <pre><code>{`import { Controller, Post, Req, UnauthorizedException } from '@nestjs/common'
+import { HitLimit, HitLimitService } from '@joint-ops/hitlimit/nest'
+
+@Controller()
+export class LoginController {
+  constructor(private readonly hitlimit: HitLimitService) {}
+
+  @Post('login')
+  @HitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+  async login(@Req() req) {
+    if (!(await checkPassword(req.body))) {
+      const info = await this.hitlimit.get(req, 'LoginController.login')
+      throw new UnauthorizedException({ attemptsLeft: info?.remaining })
+    }
+    return { ok: true }   // 2xx: refunded once the response has finished
+  }
+
+  @Post('admin/unblock')
+  async unblock(@Req() req) {
+    await this.hitlimit.reset(req.body.ip)   // module counter and every route counter
+  }
+}`}</code></pre>
+  </div>
+
+  <ul>
+    <li><code>get(keyOrReq, route?)</code> reads the module-level counter, or with <code>route</code> (<code>'ControllerName.handlerName'</code>) a decorated handler's own counter.</li>
+    <li><code>reset(keyOrReq)</code> clears the key on the module-level counter and on the counter of every <code>@HitLimit</code> route. <code>reset(keyOrReq, 'ControllerName.handlerName')</code> clears only that route's counter; <code>reset(keyOrReq, '')</code> only the module-level counter. Routes with <code>shared: true</code> count on the module-level counter.</li>
+    <li>A request goes through <code>key</code>, <code>tier</code> and <code>group</code> like the guard; a string is what your <code>key</code> returns.</li>
+    <li>Every route's counter is reachable as soon as the app has started: the limiters of all <code>@HitLimit</code> handlers are built when the module initialises, so after a restart on a shared store (Redis, ...) <code>get</code> and <code>reset</code> work before the route has handled a request. Route options that cannot work (for example a module <code>cost: 5</code> with a route <code>limit: 2</code>) throw a <code>ConfigError</code> from <code>app.init()</code> / <code>app.listen()</code>.</li>
+    <li>Every guard built from one <code>HitLimitModule</code> registration (<code>APP_GUARD</code>, <code>@UseGuards</code> in several modules) counts on the same counters, and the service reads those.</li>
+    <li>The guard itself has the same <code>get</code> and <code>reset</code> methods.</li>
+  </ul>
+
+  <p>With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, the guard refunds a request by the response status once it has finished (Express or Fastify platform). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <h2 id="fastify">Fastify Platform</h2>
+
+  <p>The guard works the same with <code>@nestjs/platform-fastify</code>: on a <code>FastifyReply</code> it writes the headers with <code>reply.header()</code> and the 429 with <code>reply.code(429).send()</code>, and <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> and <code>queue</code> watch the underlying Node response (<code>reply.raw</code>). No option is needed:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">main.ts</span></div>
+    <pre><code>{`import { NestFactory } from '@nestjs/core'
+import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify'
+import { AppModule } from './app.module'
+
+const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter())
+await app.listen(3000)`}</code></pre>
+  </div>
+
+  <p>Only errors from the <code>key</code> function, the store and the <code>response</code> formatter go to <code>onStoreError</code>. An error while writing the response (a response object the guard cannot write to) is not a store error: it fails the request through Nest's exception handling instead of letting it through.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

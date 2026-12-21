@@ -1,36 +1,70 @@
 ---
-import { bench, formatOps, formatLatency, formatLatencyApprox, toMillions } from '../data/benchmarks';
+import BenchmarkNote from './BenchmarkNote.astro';
+import { bench, formatOpsMeasured, pairing, storeResult, topConcurrency, notMeasuredText } from '../data/benchmarks';
+
+/** "~5.3M" → counter parts; undefined if the figure is missing */
+function toCounter(text: string | undefined) {
+  const m = text?.match(/^(~?)([\d.]+)([MK]?)$/);
+  if (!m) return undefined;
+  const [, prefix, num, suffix] = m;
+  return { prefix, numericValue: parseFloat(num), decimals: num.includes('.') ? num.split('.')[1].length : 0, suffix };
+}
+
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
+const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
+const redisInFlight = topConcurrency ? storeResult('node', 'redis')?.concurrent?.[String(topConcurrency)] : undefined;
 
 const stats = [
-  { numericValue: toMillions(bench.node.memory.multi10k.opsPerSec), decimals: 2, suffix: 'M+', label: 'ops/sec', sublabel: 'Node.js (10K IPs)' },
-  { numericValue: toMillions(bench.bun.memory.multi10k.opsPerSec, 1), decimals: 1, suffix: 'M+', label: 'ops/sec', sublabel: 'Bun (10K IPs)' },
-  { numericValue: 1, decimals: 0, prefix: '<', suffix: 'ms', label: 'Latency', sublabel: 'p95 response time' },
-  { numericValue: 0, decimals: 0, suffix: '', label: 'Dependencies', sublabel: 'for core module' },
-];
+  express && { ...toCounter(formatOpsMeasured(express.hitlimit))!, label: 'ops/sec through Express', sublabel: `vs ${formatOpsMeasured(express.competitor)} for express-rate-limit` },
+  elysia && { ...toCounter(formatOpsMeasured(elysia.hitlimit))!, label: 'ops/sec on Elysia (Bun)', sublabel: `vs ${formatOpsMeasured(elysia.competitor)} for elysia-rate-limit` },
+  redisInFlight && { ...toCounter(formatOpsMeasured(redisInFlight))!, label: 'ops/sec on Redis', sublabel: `${topConcurrency} calls in flight, Node.js` },
+  { prefix: '', numericValue: 0, decimals: 0, suffix: '', label: 'Third-party deps', sublabel: 'at runtime' },
+].filter((s): s is { prefix: string; numericValue: number; decimals: number; suffix: string; label: string; sublabel: string } => !!s && s.numericValue !== undefined);
 
-const benchmarks = [
-  { store: 'Memory', nodeOps: formatOps(bench.node.memory.multi10k.opsPerSec), bunOps: formatOps(bench.bun.memory.multi10k.opsPerSec), nodeLatency: formatLatencyApprox(bench.node.memory.multi10k.latencyAvgNs), bunLatency: formatLatencyApprox(bench.bun.memory.multi10k.latencyAvgNs), note: 'Highest throughput', color: 'cyan' },
-  { store: 'SQLite', nodeOps: formatOps(bench.node.sqlite.multi10k.opsPerSec), bunOps: formatOps(bench.bun.sqlite.multi10k.opsPerSec), nodeLatency: formatLatencyApprox(bench.node.sqlite.multi10k.latencyAvgNs), bunLatency: formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs), note: 'Persistent storage', color: 'purple' },
-  { store: 'MongoDB', nodeOps: formatOps(bench.node.mongodb.multi10k.opsPerSec), bunOps: formatOps(bench.bun.mongodb.multi10k.opsPerSec), nodeLatency: formatLatencyApprox(bench.node.mongodb.multi10k.latencyAvgNs), bunLatency: formatLatencyApprox(bench.bun.mongodb.multi10k.latencyAvgNs), note: 'Distributed (NoSQL)', color: 'cyan' },
-];
+const bestFor: Record<string, string> = {
+  memory: 'Single server, highest throughput',
+  sqlite: 'Single server, persistent',
+  redis: 'Distributed',
+  valkey: 'Distributed (Redis-compatible)',
+  dragonfly: 'Distributed (Redis-compatible)',
+  kividb: 'Distributed (Redis-compatible)',
+  postgres: 'Distributed (SQL)',
+  mongodb: 'Distributed (NoSQL)',
+  mysql: 'Distributed (SQL)',
+};
+
+const cellFor = (runtime: 'node' | 'bun', key: string) => {
+  const m = storeResult(runtime, key);
+  if (!m) return { main: undefined, sub: undefined, missing: notMeasuredText(key, runtime) };
+  const c = topConcurrency ? m.concurrent?.[String(topConcurrency)] : undefined;
+  return { main: formatOpsMeasured(m), sub: c ? `${formatOpsMeasured(c)} with ${topConcurrency} in flight` : undefined, missing: undefined };
+};
+
+const benchmarks = bench.stores.map((s, i) => ({
+  store: s.label,
+  node: cellFor('node', s.key),
+  bun: cellFor('bun', s.key),
+  note: bestFor[s.key] ?? '',
+  color: i % 2 === 0 ? 'cyan' : 'purple',
+}));
 ---
 
 <section class="py-24 px-4 section-divider">
   <div class="max-w-7xl mx-auto">
     <!-- Stats counters in glass panel -->
-    <div class="relative rounded-3xl border border-[var(--color-border)] bg-white/[0.02] backdrop-blur-sm p-8 sm:p-12 mb-24 overflow-hidden reveal-scale">
+    <div class="relative rounded-3xl border border-[var(--color-border)] bg-white/[0.02] backdrop-blur-sm p-6 sm:p-12 mb-24 overflow-hidden reveal-scale">
       <div class="absolute inset-0 rounded-3xl bg-gradient-to-br from-[var(--color-accent)]/5 to-[var(--color-accent-secondary)]/5 pointer-events-none"></div>
-      <div class="relative grid grid-cols-2 lg:grid-cols-4 gap-8" id="stat-counters">
+      <div class={`relative grid grid-cols-2 ${stats.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-x-4 gap-y-8 sm:gap-8`} id="stat-counters">
         {stats.map((stat) => (
           <div class="text-center">
             <div
-              class="text-4xl sm:text-5xl lg:text-6xl font-black gradient-text mb-2 stat-counter"
+              class="text-[clamp(1.5rem,8vw,2.25rem)] sm:text-5xl lg:text-6xl font-black gradient-text mb-2 stat-counter whitespace-nowrap"
               data-target={stat.numericValue}
               data-prefix={stat.prefix || ''}
               data-suffix={stat.suffix}
               data-decimals={stat.decimals}
             >
-              {stat.prefix || ''}{stat.numericValue === 0 ? '0' : (stat.decimals ? '0.0' : '0')}{stat.suffix}
+              {stat.prefix}{stat.numericValue.toFixed(stat.decimals)}{stat.suffix}
             </div>
             <div class="text-lg font-semibold text-white mb-1">{stat.label}</div>
             <div class="text-sm text-[var(--color-text-muted)]">{stat.sublabel}</div>
@@ -46,7 +80,7 @@ const benchmarks = [
           Numbers you can <span class="gradient-text">reproduce</span>
         </h2>
         <p class="text-lg text-[var(--color-text-secondary)]">
-          Every benchmark is open source. Tested on Apple M1 Pro, single core. <a href="/docs/benchmarks" class="text-[var(--color-accent)] hover:underline">Run them yourself →</a>
+          Every benchmark is open source. hitlimit by store, {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs, ops/sec. <a href="/docs/benchmarks" class="text-[var(--color-accent)] hover:underline">Head-to-head results →</a>
         </p>
       </div>
 
@@ -81,14 +115,19 @@ const benchmarks = [
                       <span class="font-medium text-white">{bench.store}</span>
                     </div>
                   </td>
-                  <td class="p-4 sm:p-6 text-center">
-                    <span class="font-mono font-bold text-white">{bench.nodeOps}</span>
-                    <span class="text-[var(--color-text-muted)]"> ops/s</span>
-                  </td>
-                  <td class="p-4 sm:p-6 text-center">
-                    <span class="font-mono font-bold text-white">{bench.bunOps}</span>
-                    <span class="text-[var(--color-text-muted)]"> ops/s</span>
-                  </td>
+                  {[bench.node, bench.bun].map((c) => (
+                    <td class="p-4 sm:p-6 text-center">
+                      {c.main ? (
+                        <>
+                          <span class="font-mono font-bold text-white">{c.main}</span>
+                          <span class="text-[var(--color-text-muted)]"> ops/s</span>
+                          {c.sub && <span class="block text-xs text-[var(--color-text-muted)] mt-1">{c.sub}</span>}
+                        </>
+                      ) : (
+                        <span class="text-sm text-[var(--color-text-muted)]">{c.missing}</span>
+                      )}
+                    </td>
+                  ))}
                   <td class="p-4 sm:p-6 text-right text-sm text-[var(--color-text-muted)]">
                     {bench.note}
                   </td>
@@ -100,8 +139,9 @@ const benchmarks = [
       </div>
 
       <p class="text-center text-sm text-[var(--color-text-muted)] mt-4">
-        10K unique IPs. Node.js v24 / Bun v1.3.7, Apple M1. Redis is network-bound. Our benchmarks — done our best to keep them fair. <a href="/docs/benchmarks" class="text-[var(--color-accent)] hover:underline">Full results →</a> · <a href="https://github.com/JointOps/hitlimit-monorepo" class="text-[var(--color-accent)] hover:underline">Run them yourself</a>
+        Store only (no framework). Network stores ran on the same machine; one call at a time they are bound by the round-trip, so the in-flight figure is shown too.
       </p>
+      <BenchmarkNote class="mt-4" />
     </div>
   </div>
 </section>

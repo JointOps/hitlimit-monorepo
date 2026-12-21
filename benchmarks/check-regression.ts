@@ -14,7 +14,7 @@ interface BenchmarkResult {
 }
 
 function parseSemver(v: string): number[] {
-  return v.replace(/^v/, '').split('.').map(Number)
+  return v.replace(/^v/, '').split('.').map((n) => parseInt(n, 10))
 }
 
 function compareSemver(a: string, b: string): number {
@@ -23,7 +23,8 @@ function compareSemver(a: string, b: string): number {
   for (let i = 0; i < 3; i++) {
     if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0)
   }
-  return 0
+  // A tagged folder (v2.0.0-m1) sorts before the plain version
+  return Number(!a.includes('-')) - Number(!b.includes('-'))
 }
 
 function compareFiles(oldFile: string, newFile: string): { regressions: number; improvements: number } {

@@ -13,5 +13,6 @@ await run({
   versions: { hitlimit: version },
   fn: (key) => store.hit(key, 60000, 1_000_000),
   isSync: true,
+  blocked: { fn: (key) => store.hit(key, 60000, 1).count > 1, isSync: true },
   cleanup: () => store.shutdown?.()
 })

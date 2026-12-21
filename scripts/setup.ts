@@ -59,7 +59,7 @@ ${c.cyan}${c.bold}
   ╠═╣║ ║ ║  ║║║║║ ║
   ╩ ╩╩ ╩ ╩═╝╩╩ ╩╩ ╩
 ${c.reset}
-  ${c.dim}The fastest way to say no${c.reset}
+  ${c.dim}Say no, fast.${c.reset}
   ${c.dim}Development Environment Setup${c.reset}
 `)
 }
@@ -83,7 +83,7 @@ const requirements: Requirement[] = [
     name: 'Node.js',
     command: 'node',
     versionFlag: '--version',
-    minVersion: '18.0.0',
+    minVersion: '18.20.8',
     installUrl: 'https://nodejs.org',
     installInstructions: [
       'Download from https://nodejs.org (LTS recommended)',
@@ -96,7 +96,7 @@ const requirements: Requirement[] = [
     name: 'pnpm',
     command: 'pnpm',
     versionFlag: '--version',
-    minVersion: '8.0.0',
+    minVersion: '9.0.0',
     installUrl: 'https://pnpm.io/installation',
     installInstructions: [
       'Install via npm:',
@@ -244,22 +244,18 @@ function setupBunPackage(): boolean {
   return runCommand('cd packages/hitlimit-bun && bun install', 'bun install')
 }
 
-function buildPackages(): boolean {
-  log.step('Building packages')
-
-  // Build Node.js packages first
+// Must run before setupBunPackage: hitlimit-bun depends on
+// @joint-ops/hitlimit-types via "file:../types", and bun copies that folder
+// at install time, so its dist/ has to exist already.
+function buildNodePackages(): boolean {
+  log.step('Building Node.js packages')
   log.info('Building @joint-ops/hitlimit-types and @joint-ops/hitlimit...')
-  if (!runCommand('pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit', 'build Node.js packages')) {
-    return false
-  }
+  return runCommand('pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit', 'build Node.js packages')
+}
 
-  // Build Bun package
-  log.info('Building hitlimit-bun...')
-  if (!runCommand('cd packages/hitlimit-bun && bun run build', 'build hitlimit-bun')) {
-    return false
-  }
-
-  return true
+function buildBunPackage(): boolean {
+  log.step('Building hitlimit-bun')
+  return runCommand('cd packages/hitlimit-bun && bun run build', 'build hitlimit-bun')
 }
 
 function runTests(): boolean {
@@ -267,7 +263,7 @@ function runTests(): boolean {
 
   // Run Node.js tests
   log.info('Testing hitlimit...')
-  if (!runCommand('pnpm turbo run test --filter=hitlimit', 'Node.js tests')) {
+  if (!runCommand('pnpm turbo run test --filter=@joint-ops/hitlimit', 'Node.js tests')) {
     return false
   }
 
@@ -310,8 +306,9 @@ async function main() {
   // Run setup steps
   const steps = [
     { fn: setupNodePackages, name: 'Node.js dependencies' },
+    { fn: buildNodePackages, name: 'Build Node.js packages' },
     { fn: setupBunPackage, name: 'Bun dependencies' },
-    { fn: buildPackages, name: 'Build packages' },
+    { fn: buildBunPackage, name: 'Build hitlimit-bun' },
   ]
 
   for (const step of steps) {
@@ -345,7 +342,7 @@ ${c.bold}Quick Commands:${c.reset}
 
   ${c.cyan}pnpm test${c.reset}              Run all tests
   ${c.cyan}pnpm build${c.reset}             Build all packages
-  ${c.cyan}pnpm benchmark${c.reset}         Run benchmarks
+  ${c.cyan}pnpm benchmark:cli quick${c.reset} Run benchmarks
   ${c.cyan}pnpm docs:dev${c.reset}          Start docs dev server
 
 ${c.bold}Package-Specific:${c.reset}

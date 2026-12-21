@@ -16,13 +16,17 @@ try {
   process.exit(0)
 }
 
-const store = postgresStore({ client, tablePrefix: 'bench_bun_elysia_hl' })
+// No cleanup tick during the run: on Bun 1.3.10 an extra query while 64 calls are in flight stalls Bun's SQL client
+const store = postgresStore({ client, tablePrefix: 'bench_bun_elysia_hl', cleanupInterval: 3_600_000 })
 
 const app = new Elysia()
   .use(hitlimit({
     limit: 1_000_000,
     window: '1m',
     store,
+    // Same key source as the elysia-rate-limit benchmark's generator. Without it the
+    // adapter's default key is a constant and every scenario collapses to one key.
+    key: ({ request }) => request.headers.get('x-forwarded-for') ?? 'unknown',
     headers: { standard: false, legacy: false }
   }))
   .get('/test', () => 'ok')

@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { postgresStore } from '../../src/stores/postgres.js'
-import type { HitLimitStore } from '@joint-ops/hitlimit-types'
+import { ConfigError, type HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const POSTGRES_URL = process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
 
@@ -266,6 +266,34 @@ describe('PostgresStore hitWithBan', () => {
     expect(r.banExpiresAt).toBeGreaterThan(Date.now())
   })
 
+  it('hitWithBan on an already-banned key returns the ban expiry as resetAt', async () => {
+    if (!isPostgresAvailable) return
+    // window 10s, ban 60s: the reset must be the ban's expiry, not now + window.
+    await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    const banned = await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    expect(banned.banned).toBe(true)
+    const r = await store.hitWithBan!('kb', 10000, 1, 1, 60000)
+    expect(r.banned).toBe(true)
+    expect(r.count).toBe(0)
+    expect(r.resetAt).toBe(r.banExpiresAt)
+    expect(r.resetAt).toBeGreaterThan(Date.now() + 30000)
+  })
+
+  it('does not count hits while banned', async () => {
+    if (!isPostgresAvailable) return
+
+    await store.hitWithBan!('k1', 60000, 1, 1, 60000)
+    await store.hitWithBan!('k1', 60000, 1, 1, 60000) // banned here, count is 2
+    for (let i = 0; i < 3; i++) {
+      const r = await store.hitWithBan!('k1', 60000, 1, 1, 60000)
+      expect(r.banned).toBe(true)
+      expect(r.count).toBe(0)
+    }
+
+    const after = await store.hit('k1', 60000, 1)
+    expect(after.count).toBe(3)
+  })
+
   it('independent keys do not share ban state', async () => {
     if (!isPostgresAvailable) return
 
@@ -349,5 +377,90 @@ describe('PostgresStore concurrent', () => {
     // Exactly 9 should be over limit (counts 2-10)
     const overLimit = results.filter(r => r.count > 1)
     expect(overLimit.length).toBe(9)
+  })
+})
+
+describe('PostgresStore hitSliding at a window boundary', () => {
+  let pool: any
+  let available = false
+  const prefix = `hl_swlock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+
+  beforeAll(async () => {
+    try {
+      const pg = await import('pg')
+      pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 4 })
+      await pool.query('SELECT 1')
+      available = true
+    } catch {
+      available = false
+    }
+  }, 5000)
+
+  afterAll(async () => {
+    if (available) {
+      for (const table of ['hits', 'bans', 'violations', 'buckets', 'sliding']) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${table}`)
+    }
+    await pool?.end()
+  })
+
+  // A request reads the clock, then waits for the row lock; meanwhile a request whose
+  // clock was already in the next window rolls the row over. The late request must be
+  // counted in the row's (newer) window, not move it back and wipe its counts.
+  it('a request that waited for the row lock does not move the window back', async () => {
+    if (!available) return
+    const store = postgresStore({ pool, tablePrefix: prefix, cleanupInterval: 3_600_000 })
+    try {
+      const W = 600_000
+      const key = 'sliding-lock'
+      const seed = await store.hitSliding!(key, W, 1000, 50)
+      const c = await pool.connect()
+      let late: Promise<any>
+      try {
+        await c.query('BEGIN')
+        await c.query(`SELECT 1 FROM ${prefix}_sliding WHERE key = $1 FOR UPDATE`, [key])
+        late = store.hitSliding!(key, W, 1000, 1)
+        await new Promise(resolve => setTimeout(resolve, 300))
+        await c.query(`UPDATE ${prefix}_sliding SET win = win + 1, prev = curr, curr = 60, ts = (win + 1) * ms + 5 WHERE key = $1`, [key])
+        await c.query('COMMIT')
+      } finally {
+        c.release()
+      }
+      expect(await late).toMatchObject({ allowed: true, current: 61, previous: 50, window: seed.window + 1 })
+      const row = (await pool.query(`SELECT win, curr, prev FROM ${prefix}_sliding WHERE key = $1`, [key])).rows[0]
+      expect([Number(row.win), Number(row.curr), Number(row.prev)]).toEqual([seed.window + 1, 61, 50])
+    } finally {
+      store.shutdown?.()
+    }
+  })
+})
+
+// Needs no database: the prefix goes into every statement as an identifier, so anything
+// that is not a plain identifier is refused when the store is built.
+describe('postgresStore tablePrefix validation', () => {
+  const calls: unknown[] = []
+  const record = async (...args: unknown[]) => { calls.push(args); return { rows: [], rowCount: 0 } }
+  const fakePool = { query: record, execute: record }
+
+  for (const bad of ['bad-prefix', 'bad;prefix', 'bad prefix', 'bad.prefix', '1bad', '', 'x; DROP TABLE users; --', 'a`b', 'a"b']) {
+    it(`rejects ${JSON.stringify(bad)} with a ConfigError before any SQL runs`, () => {
+      calls.length = 0
+      let thrown: unknown
+      try { postgresStore({ pool: fakePool, tablePrefix: bad }) } catch (error) { thrown = error }
+      expect(thrown).toBeInstanceOf(ConfigError)
+      expect((thrown as ConfigError).code).toBe('CONFIG_ERROR')
+      expect((thrown as ConfigError).message).toBe(`Invalid tablePrefix: ${bad}`)
+      expect(calls).toEqual([])
+    })
+  }
+
+  it('rejects a tablePrefix that is not a string', () => {
+    expect(() => postgresStore({ pool: fakePool, tablePrefix: 5 as any })).toThrow(ConfigError)
+  })
+
+  it('accepts letters, digits and underscores, and the default', () => {
+    for (const tablePrefix of ['my_app_v2', '_private', 'A1', undefined]) {
+      const store = postgresStore({ pool: fakePool, tablePrefix, skipTableCreation: true })
+      store.shutdown?.()
+    }
   })
 })

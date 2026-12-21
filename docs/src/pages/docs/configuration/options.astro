@@ -1,12 +1,24 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps } from '../../../data/benchmarks';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
+import { storeResult, storeInfo, formatOpsMeasured, notMeasuredText, topConcurrency, type Runtime } from '../../../data/benchmarks';
+
+/** Store-only throughput at 10K unique IPs from the generated data, or why there is none */
+function throughput(runtime: Runtime, store: string): string {
+  const m = storeResult(runtime, store);
+  if (!m) return notMeasuredText(store, runtime);
+  const c = topConcurrency ? m.concurrent?.[String(topConcurrency)] : undefined;
+  if (storeInfo(store)?.network) {
+    return `${formatOpsMeasured(m)} ops/s one at a time${c ? `, ${formatOpsMeasured(c)} with ${topConcurrency} in flight` : ''}`;
+  }
+  return `${formatOpsMeasured(m)} ops/s`;
+}
 ---
 
 <DocsLayout
-  title="Rate Limiter Configuration Options - hitlimit | Complete API Reference"
-  description="Complete configuration reference for hitlimit rate limiter. All options for limit, window, key, store, skip, headers, and custom responses. Examples for Express, NestJS, and Bun."
+  title="Rate Limiter Options and Defaults | hitlimit"
+  description="Every hitlimit option and its default: limit, window, key, skip, skipSuccessfulRequests and skipFailedRequests, tiers and tier, ban, group, response, headers, store and onStoreError."
   keywords="rate limit configuration, hitlimit options, rate limiter settings, api rate limit config, express rate limit options, nodejs rate limit configuration, bun rate limit config, middleware options, throttle settings"
 >
   <h1>Configuration Options</h1>
@@ -22,8 +34,12 @@ import { bench, formatOps } from '../../../data/benchmarks';
     <tbody>
       <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Maximum requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window (e.g., '1m', '1h', '1d')</td></tr>
-      <tr><td><code>key</code></td><td>function</td><td>req.ip</td><td>Function to extract rate limit key</td></tr>
+      <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>The client address, per adapter (see <a href="#trust-proxy"><code>trustProxy</code></a>)</td><td>Function to extract rate limit key. When set, <code>trustProxy</code> is ignored</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
+      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
+      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> only: the bucket size; the refill rate stays <code>limit</code> per <code>window</code></td></tr>
+      <tr><td><code>limits</code></td><td>Array&lt;{"{"} limit, window, name? {"}"}&gt;</td><td>undefined</td><td>Several limits on one route, all of which must allow the request. Use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
+      <tr><td><code>cost</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. A request that does not fit is blocked without being counted. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
     </tbody>
   </table>
 
@@ -35,12 +51,118 @@ import { bench, formatOps } from '../../../data/benchmarks';
     </thead>
     <tbody>
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
-      <tr><td><code>headers</code></td><td>HeadersConfig</td><td>-</td><td>Rate limit response headers configuration</td></tr>
-      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td>-</td><td>Custom response body</td></tr>
-      <tr><td><code>onStoreError</code></td><td>(error, req) =&gt; void</td><td>-</td><td>Handler when the store throws</td></tr>
-      <tr><td><code>logger</code></td><td>{"{"} warn(msg): void {"}"}</td><td>-</td><td>Logger for internal events</td></tr>
+      <tr><td><code>skipSuccessfulRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response fails; successful ones are refunded once the response is sent. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a></td></tr>
+      <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Setting both throws a <code>ConfigError</code></td></tr>
+      <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>Which response statuses are failures for the two options above</td></tr>
+      <tr><td><code>trustProxy</code></td><td>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</td><td>unset (connection address)</td><td>Where the default key reads the client address from behind a proxy. See <a href="#trust-proxy">Trusted proxies</a></td></tr>
+      <tr><td><code>ipv6Subnet</code></td><td>number | false</td><td>56</td><td>How the default key groups IPv6 clients: by their /56 network, so changing address inside it does not dodge the limit. A number from 1 to 128 is the prefix length; <code>false</code> counts every address on its own. Ignored when <code>key</code> is set. See <a href="#ipv6-subnet">IPv6 clients</a></td></tr>
+      <tr><td><code>headers</code></td><td>HeadersConfig</td><td><code>{"{"} standard: true, legacy: true, retryAfter: true {"}"}</code></td><td>Rate limit response headers. <code>standard</code> also takes <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code> to send that IETF draft's <code>RateLimit</code> / <code>RateLimit-Policy</code> headers. See <a href="/docs/configuration/headers">Headers</a></td></tr>
+      <tr><td><code>response</code></td><td>object | (info) =&gt; object</td><td><code>{"{"} hitlimit: true, message: 'Whoa there! Rate limit exceeded.' {"}"}</code></td><td>Custom response body. Object responses also get <code>limit</code>, <code>remaining</code> and <code>resetIn</code> added</td></tr>
+      <tr><td><code>onStoreError</code></td><td>(error: Error, req) =&gt; 'allow' | 'deny' | Promise&lt;'allow' | 'deny'&gt;</td><td><code>() =&gt; 'allow'</code> (fail open)</td><td>Called when the store (sync or async), the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter throws. Errors thrown by <code>skip</code> propagate instead. Return <code>'deny'</code> to respond 429</td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td>undefined</td><td>Logs blocked requests, store errors and bans. See <a href="#logging">Logging</a></td></tr>
+      <tr><td><code>queue</code></td><td>boolean | {"{"} maxWait?: string | number; maxQueue?: number {"}"}</td><td>unset (off)</td><td>A request over the limit waits until it fits instead of getting a 429. <code>true</code> waits up to <code>'5s'</code>, at most 100 waiting per key. Not on <code>check()</code>-style APIs. See <a href="/docs/configuration/queue">Request Queueing</a></td></tr>
+      <tr><td><code>fallback</code></td><td>boolean | 'memory' | HitLimitStore</td><td>unset (off)</td><td>A store to count on while <code>store</code> is failing (<code>true</code>: in memory), instead of going to <code>onStoreError</code>. See <a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
+      <tr><td><code>fallbackRetry</code></td><td>string | number</td><td><code>'1s'</code></td><td>With <code>fallback</code>: how long the failing store is skipped before one request tries it again</td></tr>
     </tbody>
   </table>
+
+  <h2 id="trust-proxy">Trusted Proxies</h2>
+
+  <p>
+    The default key is the client's IP address. Behind a load balancer or CDN the connection comes from the proxy, and the
+    client's address is in a header the proxy sets. <code>trustProxy</code> says which header to believe; a <code>key</code> function,
+    when you pass one, always wins.
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Value</th><th>Client address</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>unset / <code>false</code></td><td>The connection address. When unset, Express, NestJS and Fastify keep using <code>req.ip</code>, so their own <code>trust proxy</code> setting applies; Koa uses <code>ctx.ip</code>; h3 uses <code>getRequestIP(event)</code>. The Web adapter has no connection address: when unset it reads the first <code>X-Forwarded-For</code> entry, which a client can forge, and warns once. An explicit <code>false</code> skips those and uses the socket address (on the Web adapter, <code>false</code> without a <code>key</code> throws a <code>ConfigError</code>)</td></tr>
+      <tr><td><code>1</code>, <code>2</code>, ...</td><td>You run that many proxies: the <em>n</em>-th <code>X-Forwarded-For</code> entry from the right. Entries further left came from the client and are ignored</td></tr>
+      <tr><td><code>true</code></td><td>Same as <code>1</code></td></tr>
+      <tr><td><code>'cloudflare'</code></td><td><code>CF-Connecting-IP</code></td></tr>
+      <tr><td><code>'vercel'</code></td><td><code>X-Vercel-Forwarded-For</code></td></tr>
+      <tr><td><code>'fly'</code></td><td><code>Fly-Client-IP</code></td></tr>
+      <tr><td><code>'aws'</code></td><td>Right-most <code>X-Forwarded-For</code> entry, the one an Application Load Balancer appends</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="cm">// One load balancer in front of the app</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> })\n\n<span class="cm">// On Cloudflare</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;cloudflare&#39;</span> })'
+    bun='<span class="cm">// One load balancer in front of the app</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }, handler)\n\n<span class="cm">// On Fly.io</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;fly&#39;</span> }, handler)'
+  />
+
+  <p>
+    A missing header, a list shorter than the number of proxies, or an entry that is not an IP address falls back to the
+    connection address (or <code>'unknown'</code> where there is none), so a client can never choose its own key.
+    With <code>trustProxy</code> set, IPv6 addresses are lower-cased and IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) become plain IPv4. An invalid value throws a
+    <code>ConfigError</code> at start-up. The <a href="/docs/guides/proxies">proxies guide</a> covers each adapter and platform.
+  </p>
+
+  <h2 id="ipv6-subnet">IPv6 clients</h2>
+
+  <p>
+    One IPv6 customer usually controls a whole /56 or /64 network, so a limit counted per address is dodged by changing
+    address. The default key therefore counts an IPv6 client by its /56 network: <code>2001:db8:abcd:12ff::1</code> is counted
+    under <code>2001:db8:abcd:1200::/56</code>. That string is the key: it is what <code>info.key</code> and the logger show, and
+    what <code>limiter.get()</code> and <code>limiter.reset()</code> take.
+  </p>
+
+  <table>
+    <thead>
+      <tr><th><code>ipv6Subnet</code></th><th>IPv6 clients are counted by</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>unset</td><td>Their /56 network</td></tr>
+      <tr><td><code>1</code> to <code>127</code></td><td>The network of that prefix length, for example <code>64</code></td></tr>
+      <tr><td><code>false</code> or <code>128</code></td><td>Their full address, as in 1.x</td></tr>
+    </tbody>
+  </table>
+
+  <p>
+    IPv4 clients are not affected, and neither are IPv4 clients that reach a dual-stack socket as
+    <code>::ffff:1.2.3.4</code>. The loopback address <code>::1</code> stays <code>::1</code>. Any other value throws a
+    <code>ConfigError</code> at start-up. The option only applies to the default key; in your own <code>key</code> function,
+    use the exported helper:
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit, ipv6Subnet } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="fn">hitlimit</span>({\n  key: (req) =&gt; `${req.params.tenant}:${<span class="fn">ipv6Subnet</span>(req.ip ?? <span class="str">&#39;unknown&#39;</span>)}`\n})\n\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>)      <span class="cm">// &#39;2001:db8:abcd:1200::/56&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>, <span class="num">64</span>)  <span class="cm">// &#39;2001:db8:abcd:12ff::/64&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;203.0.113.7&#39;</span>)                <span class="cm">// &#39;203.0.113.7&#39;</span>'
+    bun='<span class="kw">import</span> { hitlimit, ipv6Subnet } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="fn">hitlimit</span>({\n  key: (req) =&gt; `${req.headers.get(<span class="str">&#39;x-tenant&#39;</span>)}:${<span class="fn">ipv6Subnet</span>(req.headers.get(<span class="str">&#39;fly-client-ip&#39;</span>) ?? <span class="str">&#39;unknown&#39;</span>)}`\n}, handler)\n\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>)      <span class="cm">// &#39;2001:db8:abcd:1200::/56&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;2001:db8:abcd:12ff::1&#39;</span>, <span class="num">64</span>)  <span class="cm">// &#39;2001:db8:abcd:12ff::/64&#39;</span>\n<span class="fn">ipv6Subnet</span>(<span class="str">&#39;203.0.113.7&#39;</span>)                <span class="cm">// &#39;203.0.113.7&#39;</span>'
+  />
+
+  <h2 id="logging">Logging</h2>
+
+  <p>
+    Pass a <code>logger</code> and hitlimit reports these events. Allowed requests are never logged, and without a
+    logger nothing extra runs. A logger that throws (or returns a rejected promise) never fails the request.
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Level</th><th>Message</th><th>Meta</th><th>When</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>info</code></td><td><code>hitlimit: limit exceeded</code></td><td><code>{"{"} key, limit, resetIn {"}"}</code></td><td>A request is rejected with 429, including requests rejected because their key is banned. <code>resetIn</code> is in seconds</td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: store error</code></td><td><code>{"{"} error, action {"}"}</code></td><td>The store, the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter threw. <code>action</code> is what <code>onStoreError</code> decided: <code>'allow'</code> or <code>'deny'</code></td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: banned</code></td><td><code>{"{"} key, banExpiresAt {"}"}</code></td><td>A request pushes a key over <code>ban.threshold</code>. Logged once per ban; <code>banExpiresAt</code> is a millisecond timestamp</td></tr>
+      <tr><td><code>warn</code></td><td><code>hitlimit: store failed, counting on the fallback store</code></td><td><code>{"{"} error, retryInMs {"}"}</code></td><td>With <a href="/docs/configuration/fallback"><code>fallback</code></a>: once when counting moves to the fallback store</td></tr>
+      <tr><td><code>info</code></td><td><code>hitlimit: store recovered, counting on it again</code></td><td><code>{"{"}{"}"}</code></td><td>With <code>fallback</code>: once when the store answers again</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { consoleLogger } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/loggers/console&#39;</span>\n<span class="cmt">// or pinoLogger(pino()) from &#39;@joint-ops/hitlimit/loggers/pino&#39;,</span>\n<span class="cmt">// or winstonLogger(winston) from &#39;@joint-ops/hitlimit/loggers/winston&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, logger: <span class="fn">consoleLogger</span>() }))'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { consoleLogger } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/loggers/console&#39;</span>\n\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, logger: <span class="fn">consoleLogger</span>() }, handler)\n})'
+  />
+
+  <p>
+    Any object with <code>debug</code>, <code>info</code>, <code>warn</code> and <code>error</code> methods taking
+    <code>(message, meta)</code> works. <code>consoleLogger()</code> writes through <code>console.info</code> /
+    <code>console.warn</code> with a <code>[hitlimit]</code> prefix.
+  </p>
 
   <h2 id="ban-options">Ban Options</h2>
 
@@ -51,7 +173,7 @@ import { bench, formatOps } from '../../../data/benchmarks';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>ban.threshold</code></td><td>number</td><td>-</td><td>Number of rate limit violations before triggering a ban</td></tr>
+      <tr><td><code>ban.threshold</code></td><td>number</td><td>-</td><td>Number of rejected (over-limit) requests, counted within the ban duration, before the client is banned. Each 429 counts as one violation</td></tr>
       <tr><td><code>ban.duration</code></td><td>string | number</td><td>-</td><td>How long the ban lasts (e.g., '1h', '30m', or milliseconds)</td></tr>
     </tbody>
   </table>
@@ -61,57 +183,61 @@ import { bench, formatOps } from '../../../data/benchmarks';
   limit: <span class="num">10</span>,
   window: <span class="str">'1m'</span>,
   ban: {"{"}
-    threshold: <span class="num">5</span>,   <span class="cmt">// Ban after 5 violations</span>
+    threshold: <span class="num">5</span>,   <span class="cmt">// Ban after 5 rejected requests within 1 hour</span>
     duration: <span class="str">'1h'</span>    <span class="cmt">// Ban lasts 1 hour</span>
   {"}"}
 {"}"})</code></pre>
   </div>
 
-  <p>When a client is banned, the response includes <code>X-RateLimit-Ban: true</code> and <code>X-RateLimit-Ban-Expires</code> headers, plus <code>banned: true</code> in the response body.</p>
+  <p>With <code>limit: 10</code> and <code>threshold: 5</code>, a client that sends 15 requests within one minute is banned for 1 hour.</p>
+
+  <p>When a client is banned, the response includes <code>X-RateLimit-Ban: true</code> and <code>X-RateLimit-Ban-Expires</code> headers. If <code>response</code> is an object, the body also gets <code>banned: true</code> and <code>banExpiresAt</code>, and its <code>message</code> is replaced with "You have been temporarily banned due to repeated rate limit violations". If <code>response</code> is a function, the body is whatever the function returns.</p>
 
   <h2 id="group-options">Group Options</h2>
 
-  <p>Group multiple clients under a shared rate limit key prefix. Useful for per-API-key limits, per-tenant throttling, or per-organization quotas.</p>
+  <p>Namespaces the rate limit key as <code>group:&lt;id&gt;:&lt;key&gt;</code>. The <code>key</code> still defaults to the client IP, so <code>group</code> alone does not make clients share a counter: each IP keeps its own bucket inside the group. To share one limit across all clients in a group (e.g. per API key, per tenant), also set <code>key</code> to a constant.</p>
 
   <table class="options-table">
     <thead>
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>group</code></td><td>string | function</td><td>undefined</td><td>Static group name or function returning a group ID per request</td></tr>
+      <tr><td><code>group</code></td><td>string | function</td><td>undefined</td><td>Static group name or function returning a group ID (or a Promise of one) per request</td></tr>
     </tbody>
   </table>
 
   <div class="code-block">
-    <pre><code><span class="cmt">// Static group — all keys prefixed with "api:"</span>
+    <pre><code><span class="cmt">// Static group — all keys prefixed with "group:api:" (still one bucket per IP)</span>
 <span class="fn">hitlimit</span>({"{"} group: <span class="str">'api'</span>, limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
 
-<span class="cmt">// Dynamic group — per API key</span>
+<span class="cmt">// Dynamic group — one shared limit per API key</span>
 <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
-  group: (req) => req.headers[<span class="str">'x-api-key'</span>] || <span class="str">'anonymous'</span>
+  group: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || <span class="str">'anonymous'</span>,
+  key: () => <span class="str">'shared'</span>  <span class="cmt">// constant key: all clients in the group share one counter</span>
 {"}"})</code></pre>
   </div>
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit supports four storage backends. Memory is the default and fastest option:</p>
+  <p>hitlimit has 11 built-in stores on Node.js (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/upstash">Upstash</a> and <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>) and 10 on Bun (all but Cloudflare Durable Objects). Memory is the default and the fastest of them. The tables list the stores in the current benchmark run:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Best For</th><th>Throughput</th></tr>
+        <tr><th>Store</th><th>Best For</th><th>Throughput (store only, 10K IPs)</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{formatOps(bench.node.memory.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts</td><td>{formatOps(bench.node.sqlite.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>Network-bound</td></tr>
-        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>Network-bound</td></tr>
-        <tr><td><code>dragonflyStore()</code></td><td>High-throughput distributed</td><td>Network-bound</td></tr>
-        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres</td><td>Network-bound</td></tr>
-        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>Network-bound</td></tr>
-        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>Network-bound</td></tr>
+        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{throughput('node', 'memory')}</td></tr>
+        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts</td><td>{throughput('node', 'sqlite')}</td></tr>
+        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>{throughput('node', 'redis')}</td></tr>
+        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>{throughput('node', 'valkey')}</td></tr>
+        <tr><td><code>dragonflyStore()</code></td><td>Distributed, multi-threaded Redis-compatible</td><td>{throughput('node', 'dragonfly')}</td></tr>
+        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>{throughput('node', 'kividb')}</td></tr>
+        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres</td><td>{throughput('node', 'postgres')}</td></tr>
+        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>{throughput('node', 'mongodb')}</td></tr>
+        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>{throughput('node', 'mysql')}</td></tr>
       </tbody>
     </table>
   </div>
@@ -119,39 +245,45 @@ import { bench, formatOps } from '../../../data/benchmarks';
   <div data-runtime-content="bun">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Best For</th><th>Throughput</th></tr>
+        <tr><th>Store</th><th>Best For</th><th>Throughput (store only, 10K IPs)</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{formatOps(bench.bun.memory.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts (bun:sqlite)</td><td>{formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/s</td></tr>
-        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>Network-bound</td></tr>
-        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>Network-bound</td></tr>
-        <tr><td><code>dragonflyStore()</code></td><td>High-throughput distributed</td><td>Network-bound</td></tr>
-        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres (Bun native)</td><td>Network-bound</td></tr>
-        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>Network-bound</td></tr>
-        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>Network-bound</td></tr>
+        <tr><td><code>memoryStore()</code></td><td>Single-process, highest performance</td><td class="highlight">{throughput('bun', 'memory')}</td></tr>
+        <tr><td><code>sqliteStore()</code></td><td>Persistence across restarts (bun:sqlite)</td><td>{throughput('bun', 'sqlite')}</td></tr>
+        <tr><td><code>redisStore()</code></td><td>Distributed / multi-server deployments</td><td>{throughput('bun', 'redis')}</td></tr>
+        <tr><td><code>valkeyStore()</code></td><td>Distributed, open-source Redis alternative</td><td>{throughput('bun', 'valkey')}</td></tr>
+        <tr><td><code>dragonflyStore()</code></td><td>Distributed, multi-threaded Redis-compatible</td><td>{throughput('bun', 'dragonfly')}</td></tr>
+        <tr><td><code>kividbStore()</code></td><td>Distributed, Rust Redis-compatible (Lua build)</td><td>{throughput('bun', 'kividb')}</td></tr>
+        <tr><td><code>postgresStore()</code></td><td>Teams already using Postgres (Bun native)</td><td>{throughput('bun', 'postgres')}</td></tr>
+        <tr><td><code>mongoStore()</code></td><td>Teams already using MongoDB</td><td>{throughput('bun', 'mongodb')}</td></tr>
+        <tr><td><code>mysqlStore()</code></td><td>Teams already using MySQL/MariaDB</td><td>{throughput('bun', 'mysql')}</td></tr>
       </tbody>
     </table>
   </div>
 
+  <BenchmarkNote variant="compact" />
+
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cmt">// Memory (default) — no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cmt">// SQLite — persistent storage</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cmt">// Redis — distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})'
-    bun='<span class="kw">import</span> { hitlimit, sqliteStore, redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cmt">// Memory (default) — no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cmt">// SQLite — persistent storage via bun:sqlite</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cmt">// Redis — distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> handler = (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;ok&#39;</span>)\n\n<span class="cmt">// Memory (default) — no config needed</span>\nBun.<span class="fn">serve</span>({ fetch: <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> }, handler) })\n\n<span class="cmt">// SQLite — persistent storage via bun:sqlite</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>,\n    store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n  }, handler)\n})\n\n<span class="cmt">// Redis — distributed</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>,\n    store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n  }, handler)\n})'
   />
 
   <h2 id="example">Full Example</h2>
 
   <div class="code-block">
-    <pre><code><span class="fn">hitlimit</span>({"{"}
+    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/sqlite'</span>
+
+<span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  key: (req) => req.headers[<span class="str">'x-api-key'</span>] || req.ip,
+  key: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || req.ip || <span class="str">'unknown'</span>,
   store: <span class="fn">sqliteStore</span>({"{"} path: <span class="str">'./limits.db'</span> {"}"}),
   skip: (req) => req.path === <span class="str">'/health'</span>,
   headers: {"{"} standard: <span class="kw">true</span>, retryAfter: <span class="kw">true</span> {"}"},
   response: (info) => ({"{"} error: <span class="str">'Too many requests'</span>, retryAfter: info.resetIn {"}"}),
   ban: {"{"} threshold: <span class="num">5</span>, duration: <span class="str">'1h'</span> {"}"},
-  group: (req) => req.headers[<span class="str">'x-api-key'</span>] || <span class="str">'default'</span>
+  group: (req) => (req.headers[<span class="str">'x-api-key'</span>] <span class="kw">as</span> <span class="kw">string</span>) || <span class="str">'default'</span>
 {"}"})</code></pre>
   </div>
 </DocsLayout>

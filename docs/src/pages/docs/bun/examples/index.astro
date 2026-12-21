@@ -4,8 +4,8 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
 ---
 
 <DocsLayout
-  title="Bun Rate Limiting Examples - hitlimit-bun | Production Patterns"
-  description="Production-ready rate limiting examples for Bun. Copy-paste code for Bun.serve, Elysia, and Hono with tiered limits, authentication protection, and SaaS patterns."
+  title="Bun Rate Limiting Examples | hitlimit"
+  description="Copy-paste rate limiting examples for Bun.serve, Elysia and Hono on Bun, with tiered SaaS limits and login protection."
   keywords="bun rate limit example, bun serve rate limit, elysia rate limit example, hitlimit-bun examples, bun api protection"
 >
   <h1>Examples (Bun)</h1>
@@ -29,18 +29,11 @@ import RuntimeBanner from '../../../../components/RuntimeBanner.astro';
     <div class="code-header"><span class="code-label">Bun.serve</span></div>
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
-<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
-
+<span class="cm">// hitlimit(options, handler) wraps your fetch handler: 100 req/min per IP</span>
+<span class="cm">// (keyed on server.requestIP), with rate limit headers on every response</span>
 Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
-    <span class="kw">const</span> ip = <span class="kw">this</span>.<span class="fn">requestIP</span>(req)?.<span class="fn">address</span> ?? <span class="str">'127.0.0.1'</span>
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(ip)
-    <span class="kw">if</span> (!result.allowed) {"{"}
-      <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Too Many Requests'</span>, {"{"} status: <span class="num">429</span> {"}"})
-    {"}"}
-    <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello!'</span>)
-  {"}"}
+  fetch: <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Hello!'</span>))
 {"}"})</code></pre>
   </div>
 
@@ -50,10 +43,20 @@ Bun.<span class="fn">serve</span>({"{"}
 <span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
 
 <span class="kw">new</span> <span class="fn">Elysia</span>()
-  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"}))
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
+    limit: <span class="num">100</span>,
+    window: <span class="str">'1m'</span>
+    <span class="cm">// key defaults to the client IP from server.requestIP(request)</span>
+  {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello!'</span>)
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
+
+  <p>
+    Without a <code>key</code>, the Elysia plugin keys on the client IP that Bun reports (<code>server.requestIP(request)</code>),
+    or <code>'unknown'</code> when there is no server (<code>app.handle()</code> without <code>listen()</code>). Behind a reverse proxy
+    that address is the proxy's, so set <code>trustProxy</code> (see <a href="/docs/guides/proxies">Behind a Proxy</a>) or pass a <code>key</code>; it receives <code>{"{"} request, server {"}"}</code>.
+  </p>
 
   <div class="code-block">
     <div class="code-header"><span class="code-label">Hono on Bun</span></div>
@@ -67,6 +70,12 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
 
 <span class="kw">export default</span> app</code></pre>
   </div>
+
+  <p>
+    The Hono middleware's default key is the connection address from the <code>Bun.serve</code> server Hono is given, then
+    <code>'unknown'</code>. Behind a proxy, set <code>trustProxy</code> (see <a href="/docs/guides/proxies">Behind a Proxy</a>),
+    or pass your own <code>key: (c) =&gt; ...</code>.
+  </p>
 
   <h2 id="detailed-examples">Detailed Examples</h2>
 
@@ -94,7 +103,7 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
         </svg>
       </div>
       <h3>Authentication</h3>
-      <p>Login brute force protection, 2FA, and account security</p>
+      <p>Login brute force protection, registration and password reset limits</p>
       <span class="tag">Security</span>
       <span class="tag">Redis</span>
     </a>
@@ -105,20 +114,28 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
   <h3>Custom Key Extraction</h3>
 
   <div class="code-block">
-    <pre><code>Bun.<span class="fn">serve</span>({"{"}
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="cm">// A custom key function receives only the Request (not the server),</span>
+<span class="cm">// so resolve the IP first and pass it in via a lookup</span>
+<span class="kw">const</span> ips = <span class="kw">new</span> <span class="fn">WeakMap</span>&lt;Request, <span class="kw">string</span>&gt;()
+
+<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  <span class="cm">// Combine IP with route for per-endpoint limits</span>
+  key: (req) => <span class="str">`</span>${"{"}ips.<span class="fn">get</span>(req) ?? <span class="str">'unknown'</span>{"}"}<span class="str">:</span>${"{"}<span class="kw">new</span> <span class="fn">URL</span>(req.url).pathname{"}"}<span class="str">`</span>
+{"}"})
+
+Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
     <span class="cm">// Use Bun's native requestIP for accurate client identification</span>
-    <span class="kw">const</span> ip = <span class="kw">this</span>.<span class="fn">requestIP</span>(req)?.<span class="fn">address</span> ?? <span class="str">'127.0.0.1'</span>
+    ips.<span class="fn">set</span>(req, server.<span class="fn">requestIP</span>(req)?.address ?? <span class="str">'unknown'</span>)
 
-    <span class="cm">// Combine IP with route for per-endpoint limits</span>
-    <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
-    <span class="kw">const</span> key = <span class="str">`</span>${"{"}ip{"}"}<span class="str">:</span>${"{"}url.pathname{"}"}<span class="str">`</span>
-
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(key)
-    <span class="kw">if</span> (!result.allowed) {"{"}
-      <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Too Many Requests'</span>, {"{"} status: <span class="num">429</span> {"}"})
-    {"}"}
+    <span class="cm">// check() returns a 429 Response (with headers) or null when allowed</span>
+    <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
+    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
 
     <span class="kw">return</span> <span class="fn">handleRequest</span>(req)
   {"}"}
@@ -128,18 +145,20 @@ app.<span class="fn">get</span>(<span class="str">'/'</span>, (c) => c.<span cla
   <h3>Multiple Limiters for Different Routes</h3>
 
   <div class="code-block">
-    <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+    <pre><code><span class="kw">import</span> {"{"} createHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+
+<span class="cm">// Each createHitLimit() gets its own memory store by default, so the</span>
+<span class="cm">// two limiters keep separate counters for the same IP</span>
 
 <span class="cm">// Strict limits for authentication endpoints</span>
-<span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
+<span class="kw">const</span> authLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
 
 <span class="cm">// Relaxed limits for general API usage</span>
-<span class="kw">const</span> apiLimiter = <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
+<span class="kw">const</span> apiLimiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})
 
 Bun.<span class="fn">serve</span>({"{"}
   port: <span class="num">3000</span>,
-  <span class="kw">async</span> <span class="fn">fetch</span>(req) {"{"}
-    <span class="kw">const</span> ip = <span class="kw">this</span>.<span class="fn">requestIP</span>(req)?.<span class="fn">address</span> ?? <span class="str">'127.0.0.1'</span>
+  <span class="kw">async</span> <span class="fn">fetch</span>(req, server) {"{"}
     <span class="kw">const</span> url = <span class="kw">new</span> <span class="fn">URL</span>(req.url)
 
     <span class="cm">// Choose limiter based on route</span>
@@ -147,13 +166,10 @@ Bun.<span class="fn">serve</span>({"{"}
       ? authLimiter
       : apiLimiter
 
-    <span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(ip)
-    <span class="kw">if</span> (!result.allowed) {"{"}
-      <span class="kw">return</span> <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">'Too Many Requests'</span>, {"{"}
-        status: <span class="num">429</span>,
-        headers: {"{"} <span class="str">'Retry-After'</span>: String(result.retryAfter) {"}"}
-      {"}"})
-    {"}"}
+    <span class="cm">// Default key is server.requestIP(req); the 429 Response already</span>
+    <span class="cm">// carries Retry-After and the RateLimit headers</span>
+    <span class="kw">const</span> limited = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)
+    <span class="kw">if</span> (limited) <span class="kw">return</span> limited
 
     <span class="kw">return</span> <span class="fn">handleRequest</span>(req)
   {"}"}

@@ -1,12 +1,14 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="Redis Rate Limiting Store - hitlimit | Distributed Rate Limiter"
-  description="Redis store for hitlimit distributed rate limiting. Scale your rate limiter across multiple servers with Redis. ioredis support, Lua scripts, cluster mode, and high availability."
-  keywords="redis rate limit, redis rate limiter, distributed rate limiting, redis throttle, ioredis rate limit, redis api protection, multi-server rate limit, redis cluster rate limit, bun redis rate limit"
+  title="Redis Rate Limiting for Node.js and Bun | hitlimit"
+  description="Share rate limits across servers with Redis: atomic Lua scripts over ioredis, a url, your own client or a Redis Cluster, key prefixes."
+  keywords="redis rate limit, redis rate limiter, distributed rate limiting, redis throttle, ioredis rate limit, redis api protection, multi-server rate limit, bun redis rate limit"
 >
   <h1>Redis Store</h1>
 
@@ -25,7 +27,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -35,14 +37,18 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td>Redis connection URL</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+      <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>Redis connection URL</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code> (see <a href="#key-layout">Key layout</a>)</td></tr>
+      <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). With <code>cluster</code>, they apply to every node connection. Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>connectTimeout</code> and times commands (see <a href="#timeout">below</a>), unless <code>redisOptions</code> sets <code>connectTimeout</code> / <code>commandTimeout</code>. <code>0</code> disables. With <code>cluster</code>, it also bounds how long a command waits for the cluster to be ready. Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>cluster</code></td><td>{"{"} nodes: ClusterNode[]; options?: ClusterOptions {"}"}</td><td>-</td><td>Connect to a Redis Cluster instead of a single node: seed nodes and optional ioredis cluster options. Use instead of <code>url</code>. See <a href="#cluster">Redis Cluster</a></td></tr>
+      <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client, single-node or cluster, to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
 
   <h2 id="connection-options">Connection Options</h2>
 
-  <p>Connect using a URL:</p>
+  <p>By default the store creates its own single-node <code>ioredis</code> client from <code>url</code>. For Redis Cluster, pass <code>cluster</code> (or an ioredis <code>Cluster</code> as <code>client</code>); see <a href="#cluster">Redis Cluster</a>. Sentinel setups have not been tested.</p>
 
   <div class="code-block">
     <pre><code><span class="fn">redisStore</span>({"{"}
@@ -50,10 +56,103 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 {"}"})</code></pre>
   </div>
 
+  <p>To configure that connection, pass ioredis options as <code>redisOptions</code>. They go to the ioredis constructor together with <code>url</code>:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">redisStore</span>({"{"}
+  url: <span class="str">'rediss://hostname:6380'</span>,
+  redisOptions: {"{"}
+    connectionName: <span class="str">'api-rate-limit'</span>
+  {"}"}
+{"}"})</code></pre>
+  </div>
+
+  <h3 id="timeout">When the server is down</h3>
+
+  <p>The connection the store creates gives every command <code>timeout</code> milliseconds (default <code>2000</code>). That covers a server that accepts connections but never answers as well as one that is not running at all: commands issued while ioredis is reconnecting wait in its offline queue, and the timeout applies there too. A command that times out goes to <code>onStoreError</code>, which by default lets the request through, so an outage delays requests by about <code>timeout</code> instead of leaving them hanging. <code>shutdown()</code> closes the connection even when Redis does not answer.</p>
+  <p>To keep limiting during an outage, set <code>fallback: true</code> on the limiter: requests are counted in memory while Redis fails and go back to Redis once it answers. See <a href="/docs/configuration/fallback">Fallback Store</a>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL, timeout: <span class="num">500</span> {"}"})   <span class="cm">// fail faster</span>
+<span class="fn">redisStore</span>({"{"} url: process.env.REDIS_URL, timeout: <span class="num">0</span> {"}"})     <span class="cm">// no timeout: ioredis defaults</span>
+
+<span class="cm">// redisOptions wins where it sets the same thing</span>
+<span class="fn">redisStore</span>({"{"} timeout: <span class="num">500</span>, redisOptions: {"{"} connectTimeout: <span class="num">5000</span> {"}"} {"}"})</code></pre>
+  </div>
+
+  <p><code>timeout</code> sets ioredis <code>connectTimeout</code>, and the store times commands itself with one shared timer (checked every <code>timeout / 4</code> ms, at most every 250 ms, so a command can fail up to that much after <code>timeout</code>). <code>commandTimeout</code> and <code>connectTimeout</code> in <code>redisOptions</code> take precedence. On a cluster the store creates, <code>timeout</code> sets ioredis <code>commandTimeout</code> on every node connection. A client passed as <code>client</code> is never changed: configure its timeouts yourself. ioredis keeps commands that timed out while it was disconnected in its offline queue and sends them once it reconnects, so requests let through during a short outage are still counted when Redis comes back. A cluster the store creates does not queue: while no node is reachable, each command waits up to <code>timeout</code> for the cluster to be ready and then fails, so nothing piles up during a long outage.</p>
+
+  <p>To reuse a client your application already has, pass it as <code>client</code>. <code>url</code> and <code>redisOptions</code> are then ignored, and the store's <code>shutdown()</code> does not close the client; you close it yourself. The store registers its Lua scripts on that client with <code>defineCommand()</code>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> Redis <span class="kw">from</span> <span class="str">'ioredis'</span>
+<span class="kw">import</span> {"{"} redisStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/stores/redis'</span>
+<span class="cm">// Bun: '@joint-ops/hitlimit-bun/stores/redis'</span>
+
+<span class="kw">const</span> redis = <span class="kw">new</span> <span class="fn">Redis</span>(process.env.REDIS_URL)
+<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} client: redis {"}"})</code></pre>
+  </div>
+
+  <p>The Valkey, DragonflyDB and KiviDB stores take the same options.</p>
+
+  <p><strong>Auto-pipelining</strong> (ioredis's <code>enableAutoPipelining</code>) is left off on the connection the store creates. To turn it on, pass <code>redisOptions: {"{"} enableAutoPipelining: <span class="kw">true</span> {"}"}</code>, or a client created with it.</p>
+
+  <h2 id="cluster">Redis Cluster</h2>
+
+  <p>Pass the cluster's nodes as <code>cluster</code>. Everything works on a cluster: <code>hit</code>, <code>cost</code>, <code>peek</code>, bans, the sliding window, the token bucket and <code>reset</code>. Every key the store writes for one client carries the same hash tag, so the scripts that touch several keys never hit a <code>CROSSSLOT</code> error.</p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> store = <span class="fn">redisStore</span>({ cluster: { nodes: [{ host: <span class="str">&#39;10.0.0.1&#39;</span>, port: <span class="num">6379</span> }, { host: <span class="str">&#39;10.0.0.2&#39;</span>, port: <span class="num">6379</span> }] } })'
+    bun='<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> store = <span class="fn">redisStore</span>({ cluster: { nodes: [{ host: <span class="str">&#39;10.0.0.1&#39;</span>, port: <span class="num">6379</span> }, { host: <span class="str">&#39;10.0.0.2&#39;</span>, port: <span class="num">6379</span> }] } })'
+  />
+
+  <p>A few seed nodes are enough: ioredis discovers the rest. <code>cluster.options</code> takes ioredis <code>ClusterOptions</code>; <code>redisOptions</code> and <code>timeout</code> apply to every node connection (<code>cluster.options.redisOptions</code> wins where it sets the same thing). An ioredis <code>Cluster</code> you created yourself works as <code>client</code>, and the store leaves it open on <code>shutdown()</code>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} Cluster {"}"} <span class="kw">from</span> <span class="str">'ioredis'</span>
+
+<span class="kw">const</span> store = <span class="fn">redisStore</span>({"{"} client: <span class="kw">new</span> <span class="fn">Cluster</span>([{"{"} host: <span class="str">'10.0.0.1'</span>, port: <span class="num">6379</span> {"}"}]) {"}"})</code></pre>
+  </div>
+
+  <p><strong>Nodes behind NAT or in Docker.</strong> A cluster tells clients the addresses its nodes announce. If those are internal addresses your app cannot reach (a Docker network, a Kubernetes pod IP), map them with ioredis <code>natMap</code>, or make the nodes announce reachable addresses (<code>cluster-announce-ip</code> / <code>cluster-announce-port</code>):</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">redisStore</span>({"{"}
+  cluster: {"{"}
+    nodes: [{"{"} host: <span class="str">'203.0.113.10'</span>, port: <span class="num">7000</span> {"}"}],
+    options: {"{"}
+      natMap: {"{"}
+        <span class="str">'172.18.0.2:6379'</span>: {"{"} host: <span class="str">'203.0.113.10'</span>, port: <span class="num">7000</span> {"}"},
+        <span class="str">'172.18.0.3:6379'</span>: {"{"} host: <span class="str">'203.0.113.10'</span>, port: <span class="num">7001</span> {"}"},
+        <span class="str">'172.18.0.4:6379'</span>: {"{"} host: <span class="str">'203.0.113.10'</span>, port: <span class="num">7002</span> {"}"}
+      {"}"}
+    {"}"}
+  {"}"}
+{"}"})</code></pre>
+  </div>
+
+  <p>Tested against a three-master Redis 7 cluster (the <code>redis-cluster</code> service in the repository's <code>docker-compose.yml</code>). <code>valkeyStore</code> takes the same <code>cluster</code> option, but the repository has no Valkey cluster setup, so Valkey cluster mode is untested. DragonflyDB's and KiviDB's cluster modes have not been tested.</p>
+
+  <h2 id="key-layout">Key layout</h2>
+
+  <p>For a rate-limit key such as an IP address, the store writes up to five Redis keys, all with the key in a hash tag:</p>
+
+  <div class="code-block">
+    <pre><code>hitlimit:{"{"}203.0.113.7{"}"}:hits         <span class="cm">// the window counter</span>
+hitlimit:{"{"}203.0.113.7{"}"}:ban          <span class="cm">// an active ban</span>
+hitlimit:{"{"}203.0.113.7{"}"}:violations   <span class="cm">// violations counted towards a ban</span>
+hitlimit:{"{"}203.0.113.7{"}"}:bucket       <span class="cm">// token bucket state</span>
+hitlimit:{"{"}203.0.113.7{"}"}:sliding      <span class="cm">// sliding window state</span></code></pre>
+  </div>
+
+  <p>A key that is empty or contains <code>{"{"}</code> or <code>{"}"}</code> gets a brace-free tag and is kept whole after a <code>~</code>, e.g. <code>hitlimit:{"{"}ab{"}"}~a{"{"}b{"}"}:hits</code> for the key <code>a{"{"}b{"}"}</code>, so its keys still share a slot and never collide with another key's. <code>redisKeyBase(prefix, key)</code>, exported from the store module, returns the part before <code>:hits</code>. Because the store adds its own hash tag, <code>keyPrefix</code> must not contain braces.</p>
+
+  <p><strong>Upgrading from 1.x:</strong> 1.x stored <code>hitlimit:&lt;key&gt;</code>, <code>hitlimit:ban:&lt;key&gt;</code> and <code>hitlimit:violations:&lt;key&gt;</code>. 2.0 does not read those, so counters and bans in flight when you deploy start over; the old keys expire on their own. During a rolling deploy, 1.x and 2.0 instances count separately until the old ones are gone.</p>
+
   <h2 id="lua-scripts">Lua Scripts</h2>
 
   <p>
-    As of <strong>v1.2.0</strong>, the Redis store uses <code>defineCommand()</code> to register Lua scripts with native SHA caching, combining multiple Redis
+    As of <strong>v1.2.0</strong>, the Redis store runs each operation as a Lua script called by its SHA (<code>EVALSHA</code> on the connection the store creates, with the script sent once when the server does not have it yet; ioredis <code>defineCommand()</code> on a <code>client</code> you pass in or a cluster), combining multiple Redis
     commands into a single call. Instead of issuing separate <code>INCR</code>, <code>PEXPIRE</code>,
     and <code>PTTL</code> commands (3 round trips), a single Lua script executes all three atomically
     on the Redis server — <strong>reducing round trips from 3 to 1</strong>.
@@ -74,11 +173,12 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="characteristics">Characteristics</h2>
 
   <ul>
-    <li><strong>Speed:</strong> Network-bound (latency depends on Redis server location and network)</li>
+    <li><strong>Speed:</strong> <StoreSpeed store="redis" /></li>
     <li><strong>Persistence:</strong> Configurable via Redis persistence settings (RDB/AOF)</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> Lua scripts ensure race-condition-free increments</li>
   </ul>
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 

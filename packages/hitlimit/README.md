@@ -1,9 +1,19 @@
+<p align="center">
+  <img src="../../assets/logo.svg" width="96" height="96" alt="hitlimit logo">
+</p>
+
 # @joint-ops/hitlimit
 
-> Rate limiting for Node.js. Serious one.
+> One rate limiter for every Node.js framework, stores included. One line to start; the hard parts (proxies, headers, outages, bans, fairness) are handled for you.
+
+[![npm version](https://img.shields.io/npm/v/@joint-ops/hitlimit.svg)](https://www.npmjs.com/package/@joint-ops/hitlimit)
+[![CI](https://github.com/JointOps/hitlimit-monorepo/actions/workflows/ci.yml/badge.svg)](https://github.com/JointOps/hitlimit-monorepo/actions/workflows/ci.yml)
+[![license](https://img.shields.io/npm/l/@joint-ops/hitlimit.svg)](https://github.com/JointOps/hitlimit-monorepo/blob/main/LICENSE)
+[![third-party dependencies: 0](https://img.shields.io/badge/third--party%20dependencies-0-brightgreen.svg)](https://www.npmjs.com/package/@joint-ops/hitlimit?activeTab=dependencies)
+[![TypeScript](https://img.shields.io/badge/TypeScript-types%20included-blue.svg)](https://www.typescriptlang.org/)
 
 <!-- BENCH:NODE_HERO -->
-**4.08M ops/sec** at 10K unique IPs. Zero dependencies. One line to protect any Node.js API.
+**~6.3M ops/sec through Express** (memory store, 10K unique IPs), against 750K for express-rate-limit in the same benchmark. No third-party runtime dependencies. One line to protect any Node.js API. <sub>Measured 2026-12-20 on a 4-core Intel Xeon Processor, Linux x64, 16 GB RAM; your numbers will differ. [How we measure](https://hitlimit.jointops.dev/docs/benchmarks).</sub>
 <!-- /BENCH:NODE_HERO -->
 
 ```bash
@@ -11,353 +21,317 @@ npm install @joint-ops/hitlimit
 ```
 
 ```javascript
+import express from 'express'
 import { hitlimit } from '@joint-ops/hitlimit'
 
-app.use(hitlimit()) // 100 req/min per IP. Done.
+const app = express()
+app.use(hitlimit()) // 100 requests per minute per client IP. Done.
+app.listen(3000)
 ```
 
-Works with **Express**, **Fastify**, **Hono**, **NestJS**, and raw **Node.js HTTP** — no framework-specific adapters to install, no wrappers, no boilerplate.
+Works with **Express**, **Fastify**, **Hono**, **NestJS**, **Koa**, **h3 / Nuxt**, raw **Node.js HTTP** and any Web `Request`/`Response` handler (Next.js, Remix, SvelteKit, Astro, Deno, Cloudflare Workers). One package, no adapter packages to install.
 
-**[Full Docs](https://hitlimit.jointops.dev)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
+**[Docs](https://hitlimit.jointops.dev)** · **[Benchmarks](https://hitlimit.jointops.dev/docs/benchmarks)** · **[Migrating from 1.x](https://hitlimit.jointops.dev/docs/guides/migrating-to-2)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
+
+> hitlimit is a young project: [what to check before adopting it](https://hitlimit.jointops.dev/docs/why-hitlimit) and [what other rate limiters do that it does not](https://hitlimit.jointops.dev/docs/comparison).
+
+---
+
+## How fast?
+
+Every framework, against the rate limiter people usually reach for on it. Same machine, same scenario, losses included.
+
+<!-- BENCH:CHART_NODE_FRAMEWORKS -->
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-frameworks-dark.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters, per framework (Memory store, 10,000 unique IPs, one call at a time). Store only (no framework): hitlimit ~13M ops/s, rate-limiter-flexible ~2.9M ops/s (hitlimit 4.5x faster). Express: hitlimit ~6.3M ops/s, express-rate-limit 750K ops/s (hitlimit 8.4x faster), rate-limiter-flexible ~2.2M ops/s (hitlimit 2.9x faster). Fastify: hitlimit ~60K ops/s, @fastify/rate-limit 61.2K ops/s (within noise). Hono: hitlimit 245K ops/s, hono-rate-limiter 211K ops/s (hitlimit 1.2x faster). NestJS: hitlimit ~480K ops/s, @nestjs/throttler 128K ops/s (hitlimit 3.8x faster)." src="../../assets/charts/node-frameworks.svg">
+</picture>
+
+<!-- /BENCH:CHART_NODE_FRAMEWORKS -->
+
+Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 algorithms and the method are on the [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks).
+
+---
+
+## What you get without thinking about it
+
+| You write | hitlimit handles |
+|-----------|------------------|
+| `hitlimit()` | 100 requests per minute per client, counted in memory, with a JSON 429 body |
+| nothing | `RateLimit-Limit` / `-Remaining` / `-Reset`, `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
+| `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
+| nothing | IPv6 clients are counted by their /56 network, so switching address inside one subnet does not dodge the limit. `ipv6Subnet` changes the prefix length, `false` turns it off |
+| `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
+| `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
+| `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with `X-RateLimit-Ban` headers and the real time left in `Retry-After` |
+| a wrong option value | A `ConfigError` at start-up that says what to write (`cost: 5 is more than limit: 2, so every request would be blocked. Lower the cost or raise the limit.`), not a silent misconfiguration at 3 a.m. |
+
+A realistic setup still fits in one object:
+
+```javascript
+import { hitlimit } from '@joint-ops/hitlimit'
+import { redisStore } from '@joint-ops/hitlimit/stores/redis'
+
+app.use('/api', hitlimit({
+  trustProxy: 1,                                     // one load balancer in front
+  store: redisStore({ url: process.env.REDIS_URL }), // shared across instances
+  fallback: true,                                    // Redis down? count in memory meanwhile
+  tiers: { free: { limit: 100 }, pro: { limit: 5000 } },
+  tier: (req) => req.user?.plan ?? 'free',
+  ban: { threshold: 5, duration: '1h' }              // 5 strikes, out for an hour
+}))
+
+// 5 failed logins per 15 minutes; successful logins are refunded
+app.post('/login', hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }), login)
+```
+
+Without `trustProxy`, Express, NestJS and Fastify key on `req.ip`, so their own `trust proxy` settings keep working. [Proxies guide](https://hitlimit.jointops.dev/docs/guides/proxies).
+
+---
+
+## New in 2.0
+
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+
+**Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
 ---
 
 ## Frameworks
 
-### Express
-
-```javascript
-import { hitlimit } from '@joint-ops/hitlimit'
-
-app.use(hitlimit({ limit: 100, window: '1m' }))
-
-// Or per-route
-app.post('/login', hitlimit({ limit: 5, window: '15m' }), handler)
-```
-
-### Fastify
+| Framework | Import | Default key |
+|-----------|--------|-------------|
+| Express | `@joint-ops/hitlimit` | `req.ip` |
+| Fastify (needs `fastify-plugin`) | `@joint-ops/hitlimit/fastify` | `request.ip` |
+| Hono | `@joint-ops/hitlimit/hono` | connection address |
+| NestJS | `@joint-ops/hitlimit/nest` | `req.ip` |
+| Koa | `@joint-ops/hitlimit/koa` | `ctx.ip` |
+| h3 v1 / v2, Nuxt 3 / 4 | `@joint-ops/hitlimit/h3` | `getRequestIP(event)` |
+| Node.js `http` | `@joint-ops/hitlimit/node` | socket address |
+| Web `Request` / `Response` | `@joint-ops/hitlimit/web` | set `trustProxy` or `key` |
 
 ```typescript
+// Fastify
 import { hitlimit } from '@joint-ops/hitlimit/fastify'
-
 await app.register(hitlimit, { limit: 100, window: '1m' })
-```
 
-### Hono
-
-```typescript
+// Hono
 import { hitlimit } from '@joint-ops/hitlimit/hono'
+app.use(hitlimit({ limit: 100, window: '1m' }))
 
+// Koa (set app.proxy = true behind a trusted proxy)
+import { hitlimit } from '@joint-ops/hitlimit/koa'
+app.use(hitlimit({ limit: 100, window: '1m' }))
+
+// h3 v2 (app.use), or Nuxt: export default defineEventHandler(hitlimit({ ... })) in server/middleware/
+import { hitlimit } from '@joint-ops/hitlimit/h3'
 app.use(hitlimit({ limit: 100, window: '1m' }))
 ```
 
-### NestJS
+**NestJS**: a global guard, per-route overrides with a decorator, async config:
 
 ```typescript
+import { APP_GUARD } from '@nestjs/core'
 import { HitLimitModule, HitLimitGuard, HitLimit } from '@joint-ops/hitlimit/nest'
 
-// Global guard via module
 @Module({
   imports: [HitLimitModule.register({ limit: 100, window: '1m' })],
   providers: [{ provide: APP_GUARD, useClass: HitLimitGuard }]
 })
 export class AppModule {}
 
-// Per-route override with decorator
-@HitLimit({ limit: 5, window: '15m' })
+@HitLimit({ limit: 5, window: '15m' }) // this route gets its own counter
 @Post('/login')
 login() {}
-
-// Async config (ConfigService, env, etc.)
-HitLimitModule.registerAsync({
-  inject: [ConfigService],
-  useFactory: (config: ConfigService) => ({
-    limit: config.get('RATE_LIMIT'),
-    window: '1m'
-  })
-})
 ```
 
-### Raw Node.js HTTP
+**Raw Node.js HTTP**: `createHitLimit()` from `@joint-ops/hitlimit/node`, then `const result = await limiter.check(req)` and answer with `result.headers` and `result.body` when `result.allowed` is false. [Example](https://hitlimit.jointops.dev/docs/adapters/node).
 
-```javascript
-import { createHitLimit } from '@joint-ops/hitlimit/node'
+**Web Request/Response** (Next.js route handlers, Remix, SvelteKit, Astro, Deno, Cloudflare Workers):
 
-const limiter = createHitLimit({ limit: 100, window: '1m' })
+```typescript
+import { createHitLimit } from '@joint-ops/hitlimit/web'
 
-const server = http.createServer(async (req, res) => {
-  const result = await limiter.check(req)
-  if (!result.allowed) return res.writeHead(429).end()
-  // handle request
-})
+const limiter = createHitLimit({ limit: 10, window: '1m', trustProxy: 'vercel' })
+
+export async function GET(request: Request) {
+  const { response, headers } = await limiter.limit(request)
+  if (response) return response // the 429
+  return Response.json({ hello: 'world' }, { headers })
+}
 ```
+
+`withHitLimit(options, handler)` wraps a whole handler, for example a Cloudflare Worker's `fetch`. A `Request` has no socket address: set `trustProxy` or pass a `key`. With neither, the default key is the first `X-Forwarded-For` entry, then `X-Real-IP`, and hitlimit warns once at start-up because clients can forge those headers. The Web adapter is tested with the standard `Request`/`Response` classes on Node.js, not inside Next.js, Deno or Workers.
 
 ---
 
-## 8 Storage Backends
+## Stores
 
-One line to swap. Your rate limiting logic stays exactly the same.
+Swap one option; the rest of your config stays the same. Drivers are optional peer dependencies: install only the one you use.
 
-```
-          Single Server                      Multi-Server
-    ┌──────────────────────┐        ┌──────────────────────────┐
-    │  Memory  │  SQLite   │        │  Redis   │  Postgres    │
-    │ (default)            │        │  Valkey  │  MongoDB     │
-    │                      │        │ Dragonfly│  MySQL       │
-    └──────────────────────┘        └──────────────────────────┘
-```
+| Store | Import | Driver | Good for |
+|-------|--------|--------|----------|
+| Memory (default) | built in | none | one process; capped at 100,000 keys by default (`maxKeys`) |
+| SQLite | `/stores/sqlite` | `better-sqlite3` | one server; survives restarts when you pass `path` (in-memory without it) |
+| Redis (+ Cluster) | `/stores/redis` | `ioredis` | many instances; `cluster: { nodes }` for Redis Cluster |
+| Valkey | `/stores/valkey` | `ioredis` | Redis-compatible, BSD licensed |
+| DragonflyDB | `/stores/dragonfly` | `ioredis` | Redis-compatible, multi-threaded |
+| KiviDB | `/stores/kividb` | `ioredis` | Redis-compatible (needs a Lua-enabled build) |
+| Postgres | `/stores/postgres` | `pg` | the database you already run |
+| MongoDB | `/stores/mongodb` | `mongodb` | MEAN / MERN stacks |
+| MySQL | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
+| Upstash | `/stores/upstash` | none (`fetch`) | serverless and edge, over the REST API |
+| Cloudflare Durable Objects | `/stores/cloudflare` | none | Workers: exact counts, no external database |
 
-<!-- BENCH:NODE_STORE_TABLE -->
-| Store | Ops/sec | Latency | When to use |
-|-------|---------|---------|-------------|
-| Memory | 4,082,874 | 245ns | Single server, no persistence needed |
-| SQLite | 404,135 | 2.5μs | Single server, need persistence |
-| MongoDB | 2,161 | 462.8μs | Multi-server / NoSQL infrastructure |
-<!-- /BENCH:NODE_STORE_TABLE -->
-
-> Redis, Valkey, DragonflyDB, Postgres, and MySQL are network-bound. Full numbers at [hitlimit.jointops.dev/docs/benchmarks](https://hitlimit.jointops.dev/docs/benchmarks).
-
-### Memory — default, zero config, zero dependencies
-
-```javascript
-app.use(hitlimit()) // memory store is the default
-```
-
-### SQLite — survives restarts, zero network
+Import paths start with `@joint-ops/hitlimit`. Every algorithm, `cost`, `limits` and bans work on every built-in store.
 
 ```javascript
 import { sqliteStore } from '@joint-ops/hitlimit/stores/sqlite'
-
-app.use(hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) }))
-```
-
-Peer dep: `better-sqlite3`
-
-### Redis — distributed, atomic Lua scripts, single round-trip
-
-```javascript
 import { redisStore } from '@joint-ops/hitlimit/stores/redis'
-
-app.use(hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) }))
-```
-
-Peer dep: `ioredis`
-
-### Valkey — open-source Redis fork (BSD-3), drop-in replacement
-
-```javascript
-import { valkeyStore } from '@joint-ops/hitlimit/stores/valkey'
-
-app.use(hitlimit({ store: valkeyStore({ url: 'redis://localhost:6379' }) }))
-```
-
-Peer dep: `ioredis`
-
-### DragonflyDB — Redis-compatible, handles more throughput
-
-```javascript
-import { dragonflyStore } from '@joint-ops/hitlimit/stores/dragonfly'
-
-app.use(hitlimit({ store: dragonflyStore({ url: 'redis://localhost:6379' }) }))
-```
-
-Peer dep: `ioredis`
-
-### PostgreSQL — use the database you already run
-
-```javascript
-import pg from 'pg'
 import { postgresStore } from '@joint-ops/hitlimit/stores/postgres'
+import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
-app.use(hitlimit({ store: postgresStore({ pool }) }))
+hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) })
+hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) })
+hitlimit({ store: redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }] } }) })
+hitlimit({ store: postgresStore({ pool }) })                    // a pg.Pool
+hitlimit({ store: upstashStore() })                             // reads UPSTASH_REDIS_REST_URL / _TOKEN
 ```
 
-Peer dep: `pg`
-
-### MongoDB — TTL indexes, MEAN/MERN stacks
-
-```javascript
-import { MongoClient } from 'mongodb'
-import { mongoStore } from '@joint-ops/hitlimit/stores/mongodb'
-
-const client = new MongoClient('mongodb://localhost:27017')
-await client.connect()
-app.use(hitlimit({ store: mongoStore({ db: client.db('myapp') }) }))
-```
-
-Peer dep: `mongodb`
-
-### MySQL / MariaDB — LAMP stacks, PlanetScale, RDS
-
-```javascript
-import mysql from 'mysql2/promise'
-import { mysqlStore } from '@joint-ops/hitlimit/stores/mysql'
-
-const pool = mysql.createPool({ host: 'localhost', database: 'myapp', user: 'root', password: '' })
-app.use(hitlimit({ store: mysqlStore({ pool }) }))
-```
-
-Peer dep: `mysql2`
+Cloudflare Durable Objects need a binding and a re-exported class: see the [Cloudflare guide](https://hitlimit.jointops.dev/docs/stores/cloudflare). Every store's options: [stores docs](https://hitlimit.jointops.dev/docs/stores/overview).
 
 ---
 
 ## Features
 
-### Tiered limits — Free, Pro, Enterprise in one config
-
 ```javascript
-hitlimit({
-  tiers: {
-    free:       { limit: 100,   window: '1h' },
-    pro:        { limit: 5000,  window: '1h' },
-    enterprise: { limit: 50000, window: '1h' }
-  },
-  tier: (req) => req.user?.plan || 'free'
-})
+// Algorithms, cost, several limits
+hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' })
+hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 })
+hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }] })
+hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50 : 1 })
+
+// Tiers, groups, custom keys, skips
+hitlimit({ tiers: { free: { limit: 100, window: '1h' }, pro: { limit: 5000, window: '1h' } }, tier: (req) => req.user?.plan || 'free' })
+hitlimit({ group: (req) => req.user.teamId })           // key becomes group:<teamId>:<client key>
+hitlimit({ key: (req) => req.headers['x-api-key'] || req.ip })
+hitlimit({ skip: (req) => req.path === '/health' })
+
+// Wait instead of 429; keep limiting while the store is down
+hitlimit({ limit: 10, window: '1s', queue: { maxWait: '2s', maxQueue: 20 } })
+hitlimit({ store: redisStore({ url }), fallback: true })
+
+// Decide per request when the store, key function or response formatter throws (default: 'allow')
+hitlimit({ onStoreError: (err, req) => req.path.startsWith('/admin') ? 'deny' : 'allow' })
+
+// Logging: 429s, store errors, bans, fallback switches
+import { pinoLogger } from '@joint-ops/hitlimit/loggers/pino'
+hitlimit({ logger: pinoLogger(pino()) })
 ```
 
-### Auto-ban — block repeat offenders automatically
+Read or reset a client from your own code (an admin endpoint, a test, a support tool):
 
 ```javascript
-hitlimit({
-  limit: 100,
-  window: '1m',
-  ban: {
-    threshold: 5,    // ban after 5 violations
-    duration: '1h'   // ban lasts 1 hour
-  }
-})
+const limiter = hitlimit({ limit: 5, window: '15m' })
+app.post('/login', limiter, login)
+
+await limiter.get(req)              // { limit, remaining, resetIn, ... } or null, without counting
+await limiter.reset('203.0.113.7')  // clears the count, ban and violations
 ```
 
-When a client is banned: response includes `X-RateLimit-Ban: true` and `X-RateLimit-Ban-Expires`, body includes `banned: true`.
+Fastify: `fastify.hitlimit.get(request)`; NestJS: inject `HitLimitService`.
 
-### Group limits — shared quotas across clients
-
-```javascript
-// Everyone on the same team shares one limit
-hitlimit({
-  limit: 10000,
-  window: '1h',
-  group: (req) => req.user.teamId
-})
-```
-
-### Custom rate limit key
-
-```javascript
-hitlimit({
-  key: (req) => req.headers['x-api-key'] || req.ip
-})
-```
-
-### Skip rules — whitelist whatever you want
-
-```javascript
-hitlimit({
-  skip: (req) => req.path === '/health' || req.user?.role === 'admin'
-})
-```
-
-### Custom response body
-
-```javascript
-hitlimit({
-  response: (info) => ({
-    error: 'RATE_LIMITED',
-    message: `Slow down. Try again in ${info.resetIn}s.`,
-    limit: info.limit,
-    remaining: info.remaining
-  })
-})
-```
-
-### Rate limit headers
-
-```javascript
-hitlimit({
-  headers: {
-    standard: true,   // RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset (IETF)
-    legacy: true,     // X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset
-    retryAfter: true  // Retry-After on 429 responses
-  }
-})
-```
-
-### Store error handling — allow or deny on failure
-
-```javascript
-hitlimit({
-  onStoreError: (err, req) => {
-    // Called when the store throws — decide per-request what to do
-    if (req.path.startsWith('/admin')) return 'deny'
-    return 'allow' // fail open for everything else
-  }
-})
-```
-
-### Built-in logger adapters
-
-```javascript
-import { pinoLogger }   from '@joint-ops/hitlimit/loggers/pino'
-import { winstonLogger } from '@joint-ops/hitlimit/loggers/winston'
-import { consoleLogger } from '@joint-ops/hitlimit/loggers/console'
-
-hitlimit({ logger: pinoLogger(pino) })
-```
-
----
-
-## Default 429 Response
+Default 429 body (or pass `response` as an object or a function of `info`):
 
 ```json
-{
-  "hitlimit": true,
-  "message": "Whoa there! Rate limit exceeded.",
-  "limit": 100,
-  "remaining": 0,
-  "resetIn": 42
-}
+{ "hitlimit": true, "message": "Whoa there! Rate limit exceeded.", "limit": 100, "remaining": 0, "resetIn": 42 }
 ```
+
+Every option with its default: [configuration reference](https://hitlimit.jointops.dev/docs/configuration/options).
 
 ---
 
-## All Options
+## Benchmarks
 
-```javascript
-hitlimit({
-  limit: 100,              // max requests per window (default: 100)
-  window: '1m',            // time window: 's', 'm', 'h', 'd' or milliseconds (default: '1m')
-  key: (req) => req.ip,    // what to rate limit by (default: IP)
+<!-- BENCH:CHART_NODE_NETWORK -->
 
-  tiers: { free: { limit: 100, window: '1h' } },
-  tier:  (req) => req.user?.plan || 'free',
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/charts/node-network-dark.svg">
+  <img alt="Node.js: hitlimit vs other rate limiters on network stores (10,000 unique IPs; the store runs on the same machine as the benchmark). Store only · Redis · 64 calls in flight: hitlimit 214K ops/s, rate-limiter-flexible 112K ops/s (hitlimit 1.9x faster). Store only · Postgres · 64 calls in flight: hitlimit 17.6K ops/s, rate-limiter-flexible 16.4K ops/s (within noise). Store only · MongoDB · 64 calls in flight: hitlimit ~12K ops/s, rate-limiter-flexible ~13K ops/s (within noise). Store only · MySQL · 64 calls in flight: hitlimit ~4.4K ops/s, rate-limiter-flexible 3.2K ops/s (hitlimit 1.4x faster). Express · Redis · 64 calls in flight: hitlimit ~200K ops/s, rate-limiter-flexible 118K ops/s (hitlimit 1.7x faster). Express · Postgres · 64 calls in flight: hitlimit 17.8K ops/s, rate-limiter-flexible 16.7K ops/s (within noise). Express · MongoDB · 64 calls in flight: hitlimit ~14K ops/s, rate-limiter-flexible ~12K ops/s (within noise). Express · MySQL · 64 calls in flight: hitlimit 4.3K ops/s, rate-limiter-flexible 3.4K ops/s (hitlimit 1.3x faster). Fastify · Redis · 64 calls in flight: hitlimit 45.8K ops/s, @fastify/rate-limit ~33K ops/s (hitlimit 1.4x faster). Hono · Redis · 64 calls in flight: hitlimit ~110K ops/s, hono-rate-limiter 77.4K ops/s (hitlimit 1.5x faster)." src="../../assets/charts/node-network.svg">
+</picture>
 
-  ban: { threshold: 5, duration: '1h' },
+<!-- /BENCH:CHART_NODE_NETWORK -->
 
-  group: (req) => req.user?.teamId,
+<details>
+<summary>The numbers as tables</summary>
 
-  skip: (req) => req.path === '/health',
+<!-- BENCH:NODE_COMPETITOR_TABLE -->
+| Framework | hitlimit | Competitor | Result |
+|-----------|----------|------------|--------|
+| Store only | ~13M | rate-limiter-flexible: ~2.9M | hitlimit 4.5x |
+| Express | ~6.3M | express-rate-limit: 750K | hitlimit 8.4x |
+| Express | ~6.3M | rate-limiter-flexible: ~2.2M | hitlimit 2.9x |
+| Fastify | ~60K | @fastify/rate-limit: 61.2K | within noise (@fastify/rate-limit slightly higher) |
+| Hono | 245K | hono-rate-limiter: 211K | hitlimit 1.2x |
+| NestJS | ~480K | @nestjs/throttler: 128K | hitlimit 3.8x |
 
-  response: (info) => ({ error: 'Too many requests', retryAfter: info.resetIn }),
+Memory store, 10,000 unique IPs, ops/sec. "Within noise" means the gap is smaller than the run-to-run spread.
+<!-- /BENCH:NODE_COMPETITOR_TABLE -->
 
-  headers: { standard: true, legacy: false, retryAfter: true },
+<!-- BENCH:NODE_STORE_TABLE -->
+| Store | 1 call at a time | 64 calls in flight | When to use |
+|-------|------------------|------------------|-------------|
+| Memory | ~13M | n/a (in-process) | Single server, no persistence needed |
+| SQLite | 489K | n/a (in-process) | Single server, need persistence |
+| Redis | 11.5K | 214K | Multi-server / distributed |
+| Valkey | 11.1K | 225K | Multi-server / Redis-compatible, open source |
+| DragonflyDB | not re-measured for v2.0.0 | | Multi-server / Redis-compatible, multi-threaded |
+| KiviDB | 10.4K | ~230K | Multi-server / Redis-compatible |
+| Postgres | 5.3K | 17.6K | Multi-server / already using Postgres |
+| MongoDB | ~2.8K | ~12K | Multi-server / NoSQL infrastructure |
+| MySQL | ~1.7K | ~4.4K | Multi-server / existing MySQL |
 
-  store: redisStore({ url: 'redis://localhost:6379' }),
+Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops/sec. Network stores ran on the same machine as the benchmark, so one call at a time measures the round-trip, not the store.
+<!-- /BENCH:NODE_STORE_TABLE -->
 
-  onStoreError: (err, req) => 'allow',
+</details>
 
-  logger: consoleLogger()
-})
-```
+<!-- BENCH:NOTE -->
+> **About these numbers.** Measured on 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4, median of 2 passes), with hitlimit 2.0.0. We work hard to keep the benchmarks fair and accurate, but results vary with hardware, runtime versions and workload, so treat them as a guide and trust your own numbers: `pnpm install && pnpm benchmark:cli quick` runs the memory and SQLite suite on your machine. Method, every result and the source: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks) · [benchmarks/](https://github.com/JointOps/hitlimit-monorepo/tree/main/benchmarks).
+<!-- /BENCH:NOTE -->
+
+---
+
+## For AI agents
+
+- **Install:** `npm install @joint-ops/hitlimit`. The adapters for Express, Fastify, Hono, NestJS, Koa, h3 / Nuxt, Node.js `http` and Web `Request`/`Response` and every store are in this package; a network store needs only its driver.
+- **Default:** `hitlimit()` is 100 requests per minute per client IP, in memory, with rate-limit headers and a JSON 429. Imports per framework are in the [Frameworks](#frameworks) table.
+- **Two settings matter in production:** `trustProxy` behind a load balancer or CDN, and a shared `store` when there is more than one instance.
+- **Machine-readable docs:** [llms.txt](https://hitlimit.jointops.dev/llms.txt) (index), [llms-full.txt](https://hitlimit.jointops.dev/llms-full.txt) (the whole reference in one file), and every docs page as Markdown by adding `.md` to its URL.
+
+---
+
+## Compared with alternatives
+
+| Library | Works with | Stores built in |
+|---------|-----------|-----------------|
+| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 11 above |
+| express-rate-limit | Express | memory; others as separate packages |
+| rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
+| @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |
+| hono-rate-limiter | Hono | memory, Redis, Unstorage |
+
+Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's Memcached, DynamoDB and cluster/PM2 stores, for example). Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
 ---
 
 ## Related
 
-- **[@joint-ops/hitlimit-bun](https://www.npmjs.com/package/@joint-ops/hitlimit-bun)** — same thing, built for Bun (native bun:sqlite, Elysia, Bun.serve)
+- **[@joint-ops/hitlimit-bun](https://www.npmjs.com/package/@joint-ops/hitlimit-bun)**: the same API built for Bun (Bun.serve, Elysia, Hono, native `bun:sqlite`)
+- **[@joint-ops/hitlimit-types](https://www.npmjs.com/package/@joint-ops/hitlimit-types)**: the shared types, for custom stores
 
-**[Full Documentation](https://hitlimit.jointops.dev)** · **[GitHub](https://github.com/JointOps/hitlimit-monorepo)**
+[Docs](https://hitlimit.jointops.dev) · [Changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md) · [Contributing](https://github.com/JointOps/hitlimit-monorepo/blob/main/CONTRIBUTING.md) · [Issues](https://github.com/JointOps/hitlimit-monorepo/issues)
 
 ## License
 

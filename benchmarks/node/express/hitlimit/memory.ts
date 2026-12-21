@@ -43,6 +43,33 @@ function getReq(ip: string) {
   return r
 }
 
+const keyStore = memoryStore()
+const keyMw = hitlimit({
+  limit: 1_000_000,
+  window: '1m',
+  store: keyStore,
+  key: (req) => req.headers['x-api-key'] as string,
+  headers: { standard: false, legacy: false }
+})
+const keyReqCache = new Map<string, any>()
+function getKeyReq(apiKey: string) {
+  let r = keyReqCache.get(apiKey)
+  if (!r) {
+    r = { ...getReq('10.0.0.1'), headers: { 'x-api-key': apiKey } }
+    keyReqCache.set(apiKey, r)
+  }
+  return r
+}
+
+const blockedMw = hitlimit({
+  limit: 1,
+  window: '1m',
+  store: memoryStore(),
+  headers: { standard: false, legacy: false, retryAfter: false }
+})
+// Separate response mock so the blocked scenario can see the 429
+const blockedRes: any = { ...res }
+
 await run({
   framework: 'express',
   library: 'hitlimit',
@@ -51,5 +78,17 @@ await run({
   versions: { hitlimit: version },
   fn: (key) => mw(getReq(key), res, next),
   isSync: true, // memory store + default key + no features = sync fast path
-  cleanup: () => store.shutdown?.()
+  blocked: {
+    fn: (key) => {
+      blockedRes.statusCode = 200
+      blockedMw(getReq(key), blockedRes, next)
+      return blockedRes.statusCode === 429
+    },
+    isSync: true
+  },
+  customKey: {
+    fn: (key) => keyMw(getKeyReq(key), res, next),
+    isSync: true
+  },
+  cleanup: () => { store.shutdown?.(); keyStore.shutdown?.() }
 })

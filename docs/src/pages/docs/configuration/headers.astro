@@ -3,37 +3,37 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Rate Limit Headers - hitlimit | X-RateLimit Headers Configuration"
-  description="Configure rate limit response headers with hitlimit. Standard IETF RateLimit headers, legacy X-RateLimit headers, and Retry-After support via HeadersConfig."
-  keywords="rate limit headers, x-ratelimit-limit, x-ratelimit-remaining, retry-after header, ratelimit headers, api response headers, http rate limit headers, hitlimit headers config"
+  title="RateLimit and X-RateLimit Headers | hitlimit"
+  description="Control the RateLimit-*, X-RateLimit-*, Retry-After and ban headers that hitlimit sends with the headers option, pick an IETF draft (6, 7 or 8) for the RateLimit and RateLimit-Policy headers, or turn them all off."
+  keywords="rate limit headers, x-ratelimit-limit, x-ratelimit-remaining, retry-after header, ratelimit headers, ratelimit-policy header, ietf ratelimit headers draft, api response headers, http rate limit headers, hitlimit headers config"
 >
   <h1>Rate Limit Headers</h1>
   <p>Configure which rate limit response headers hitlimit sends with each request using the <code>headers</code> option.</p>
 
   <h2 id="headers-config">HeadersConfig</h2>
 
-  <p>The <code>headers</code> option accepts a <code>HeadersConfig</code> object with three boolean fields:</p>
+  <p>The <code>headers</code> option accepts a <code>HeadersConfig</code> object with three fields. All three default to <code>true</code>; any field you leave out keeps its default. <code>standard</code> also accepts the name of an IETF draft, see <a href="#ietf-drafts">IETF draft versions</a>.</p>
 
   <table class="headers-table">
     <thead>
       <tr><th>Field</th><th>Type</th><th>Default</th><th>Headers emitted</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>standard</code></td><td>boolean</td><td>true</td><td><code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code></td></tr>
-      <tr><td><code>legacy</code></td><td>boolean</td><td>false</td><td><code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code></td></tr>
-      <tr><td><code>retryAfter</code></td><td>boolean</td><td>false</td><td><code>Retry-After</code> (only on 429 responses)</td></tr>
+      <tr><td><code>standard</code></td><td>boolean | 'draft-6' | 'draft-7' | 'draft-8'</td><td>true</td><td><code>RateLimit-Limit</code>, <code>RateLimit-Remaining</code>, <code>RateLimit-Reset</code> (with a draft name: <a href="#ietf-drafts">that draft's headers</a>)</td></tr>
+      <tr><td><code>legacy</code></td><td>boolean</td><td>true</td><td><code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, <code>X-RateLimit-Reset</code></td></tr>
+      <tr><td><code>retryAfter</code></td><td>boolean</td><td>true</td><td><code>Retry-After</code> (only on 429 responses)</td></tr>
     </tbody>
   </table>
 
   <h2 id="standard-headers">Standard Headers (IETF)</h2>
 
-  <p>Enable standard headers using the IETF <code>RateLimit-*</code> naming (no <code>X-</code> prefix):</p>
+  <p>Send only the standard headers using the IETF <code>RateLimit-*</code> naming (no <code>X-</code> prefix):</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} standard: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="kw">true</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})
 
 <span class="cm">// Each response includes:</span>
@@ -42,15 +42,56 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 <span class="cm">// RateLimit-Reset: 1706284860  (Unix timestamp)</span></code></pre>
   </div>
 
-  <h2 id="legacy-headers">Legacy Headers</h2>
+  <h2 id="ietf-drafts">IETF Draft Versions</h2>
 
-  <p>Enable legacy <code>X-RateLimit-*</code> headers for compatibility with older clients:</p>
+  <p>
+    The IETF <code>RateLimit</code> header specification changed between drafts. <code>standard: true</code> keeps the headers hitlimit has
+    always sent, with <code>RateLimit-Reset</code> as a Unix timestamp. To match a specific draft, name it:
+  </p>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th><code>standard</code></th><th>Headers sent (limit 100, 42 left, 30 s to reset, 1 minute window)</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>true</code> (default)</td><td><code>RateLimit-Limit: 100</code>, <code>RateLimit-Remaining: 42</code>, <code>RateLimit-Reset: 1706284860</code> (Unix time in seconds)</td></tr>
+      <tr><td><code>'draft-6'</code></td><td><code>RateLimit-Limit: 100</code>, <code>RateLimit-Remaining: 42</code>, <code>RateLimit-Reset: 30</code> (seconds from now)</td></tr>
+      <tr><td><code>'draft-7'</code></td><td><code>RateLimit: limit=100, remaining=42, reset=30</code> and <code>RateLimit-Policy: 100;w=60</code></td></tr>
+      <tr><td><code>'draft-8'</code></td><td><code>RateLimit: "default";r=42;t=30</code> and <code>RateLimit-Policy: "default";q=100;w=60</code></td></tr>
+      <tr><td><code>false</code></td><td>none</td></tr>
+    </tbody>
+  </table>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} legacy: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="str">'draft-8'</span>, legacy: <span class="kw">false</span> {"}"}
+{"}"})
+
+<span class="cm">// Each response includes:</span>
+<span class="cm">// RateLimit: "default";r=95;t=42</span>
+<span class="cm">// RateLimit-Policy: "default";q=100;w=60</span></code></pre>
+  </div>
+
+  <ul>
+    <li><code>w</code> is the window in seconds (rounded up, at least 1); <code>reset</code> and <code>t</code> are the seconds until the window resets, never negative.</li>
+    <li>With <a href="/docs/configuration/tiered">tiers</a>, the limit and window are the tier's, and <code>'draft-8'</code> names the policy after the tier: <code>RateLimit-Policy: "pro";q=1000;w=3600</code>.</li>
+    <li>With <a href="/docs/configuration/limits">limits</a>, the headers describe the rule with the least left, and <code>'draft-8'</code> names the policy after that rule: <code>RateLimit-Policy: "minute";q=100;w=60</code>.</li>
+    <li>With <a href="/docs/configuration/algorithm#token-bucket"><code>algorithm: 'token-bucket'</code></a>, the limit is the bucket size, the reset is the time until the bucket is full again, and <code>w</code> is the time a full refill takes.</li>
+    <li>While a client is banned, the reset is the end of the ban and the remaining count is 0, in every mode.</li>
+    <li>Any other value of <code>standard</code> throws a <code>ConfigError</code> when the limiter is created.</li>
+  </ul>
+
+  <h2 id="legacy-headers">Legacy Headers</h2>
+
+  <p>Send only the legacy <code>X-RateLimit-*</code> headers for compatibility with older clients:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">100</span>,
+  window: <span class="str">'1m'</span>,
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">true</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})
 
 <span class="cm">// Each response includes:</span>
@@ -61,22 +102,22 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="retry-after">Retry-After Header</h2>
 
-  <p>Enable <code>Retry-After</code> to tell rate-limited clients how many seconds to wait. Only sent on 429 responses:</p>
+  <p><code>Retry-After</code> tells rate-limited clients how many seconds to wait. It is on by default and only sent on 429 responses. To send only <code>Retry-After</code>:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
   window: <span class="str">'1m'</span>,
-  headers: {"{"} retryAfter: <span class="kw">true</span> {"}"}
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">true</span> {"}"}
 {"}"})
 
 <span class="cm">// On 429 responses only:</span>
-<span class="cm">// Retry-After: 42  (seconds until window resets)</span></code></pre>
+<span class="cm">// Retry-After: 42  (seconds until window resets, or until the ban expires when banned)</span></code></pre>
   </div>
 
   <h2 id="combined">Combining Headers</h2>
 
-  <p>Enable any combination of the three fields:</p>
+  <p>Set any combination of the three fields. This example is the same as the default:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
@@ -92,13 +133,13 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="disable-headers">Disable All Headers</h2>
 
-  <p>Omit the <code>headers</code> option entirely — no rate limit headers are sent by default unless you enable them:</p>
+  <p>All headers are on by default. Set every field to <code>false</code> to send no rate limit headers:</p>
 
   <div class="code-block">
     <pre><code><span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">100</span>,
-  window: <span class="str">'1m'</span>
-  <span class="cm">// headers omitted — no rate limit headers sent</span>
+  window: <span class="str">'1m'</span>,
+  headers: {"{"} standard: <span class="kw">false</span>, legacy: <span class="kw">false</span>, retryAfter: <span class="kw">false</span> {"}"}
 {"}"})</code></pre>
   </div>
 
@@ -112,9 +153,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     </thead>
     <tbody>
       <tr><td><code>X-RateLimit-Ban</code></td><td><code>true</code></td></tr>
-      <tr><td><code>X-RateLimit-Ban-Expires</code></td><td>Unix timestamp when the ban expires</td></tr>
+      <tr><td><code>X-RateLimit-Ban-Expires</code></td><td>Unix timestamp (seconds) when the ban expires</td></tr>
     </tbody>
   </table>
+
+  <p>While a client is banned, including on the request that triggers the ban, <code>Retry-After</code> reports the seconds left until the ban ends instead of the window reset, and <code>RateLimit-Reset</code> / <code>X-RateLimit-Ban-Expires</code> give the time it ends (the draft modes give the seconds until it ends). Every built-in store reports the real remaining time, with every algorithm and with <code>cost</code> and <code>limits</code>. A custom store that implements <code>isBanned()</code> but neither <code>hitWithBan()</code> nor <code>banExpiresAt()</code> cannot say when a ban ends, so for it these headers show the full ban duration counted from the current request.</p>
 </DocsLayout>
 
 <style>

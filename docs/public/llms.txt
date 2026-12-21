@@ -1,84 +1,120 @@
 # hitlimit
 
-> High-performance rate limiting for Node.js and Bun. Sub-millisecond latency,
-> 8 storage backends, 8 framework adapters, built-in SaaS tier support.
-> Created by JointOps. MIT licensed. Zero dependencies.
+> Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
+> Adapters for Express, Fastify, Hono, NestJS, Koa, h3 (v1 and v2, so Nuxt), the Node.js http module,
+> Web Request/Response handlers, Bun.serve and Elysia; 11 stores (memory, SQLite,
+> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash REST for edge
+> runtimes, Cloudflare Durable Objects on Node.js/Workers). The only runtime
+> dependency is the project's own types package; frameworks and drivers are
+> optional peer dependencies.
+
+Every docs page below links to its plain-Markdown copy (the same URL with `.md`
+instead of the trailing slash, e.g. https://hitlimit.jointops.dev/docs/quick-start.md). The HTML page is at
+the same path without `.md`. The whole reference in one file: https://hitlimit.jointops.dev/llms-full.txt
 
 ## Key Facts
-- 4.8M ops/sec peak (Node.js), 12.3M ops/sec peak (Bun) with memory store
-- 3.16M ops/sec at 10K unique IPs — over 4x faster than express-rate-limit
-- 8 stores: Memory, SQLite, Redis, Valkey, DragonflyDB, Postgres, MongoDB, MySQL
-- 8 adapters: Express, Fastify, Hono, NestJS, Node.js HTTP, Bun.serve, Elysia, Hono (Bun)
-- Human-readable time windows ('1h' not 3600000)
-- Built-in Free/Pro/Enterprise tier support
-- npm: @joint-ops/hitlimit (Node.js), @joint-ops/hitlimit-bun (Bun)
+<!-- BENCH:LLMS_FACTS -->
+- ~6.3M vs 750K ops/sec against express-rate-limit through Express (memory store, 10K unique IPs), about 8.4x the throughput
+- 638K vs 301K ops/sec against elysia-rate-limit on Elysia (Bun, memory store, 10K unique IPs), about 2.1x the throughput
+- Redis: 214K vs 112K ops/sec against rate-limiter-flexible with 64 calls in flight, about 1.9x the throughput (one call at a time, both are bound by the network round-trip)
+- Every framework, store and competitor, including where hitlimit ties or trails: [benchmarks page](https://hitlimit.jointops.dev/docs/benchmarks)
+- Benchmark caveat: measured 2026-12-20 on one machine (4-core Intel Xeon Processor, Linux x64, 16 GB RAM, Node.js v22.23.5, Bun 1.4.4). Results vary with hardware, runtime versions and workload; run them yourself with `pnpm install && pnpm benchmark:cli quick` and trust your own numbers.
+<!-- /BENCH:LLMS_FACTS -->
+- npm: `@joint-ops/hitlimit` (Node.js), `@joint-ops/hitlimit-bun` (Bun), version 2.0.0
+- Install: `npm install @joint-ops/hitlimit` or `bun add @joint-ops/hitlimit-bun`
+- Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws'). IPv6 clients are counted by their /56 network in the default key (ipv6Subnet: a prefix length, or false for full addresses)
+- Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
+- Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`
+- Resilience: `fallback: true` keeps limiting in memory while the store is down (circuit breaker, `fallbackRetry`); `queue: true` makes requests over the limit wait for a slot instead of getting a 429
+- Redis Cluster: supported by the Redis store (`cluster` option or an ioredis `Cluster`), tested on a Redis 7 cluster (the repository has no Valkey cluster setup)
+- Young project with a small community; see Evaluating hitlimit for what to check
 
-## Quick Start
-- [Installation](https://hitlimit.jointops.dev/docs/installation/): Install via npm or bun
-- [Quick Start Guide](https://hitlimit.jointops.dev/docs/quick-start/): Get started in 2 minutes
-- [Configuration Options](https://hitlimit.jointops.dev/docs/configuration/options/): All configuration options
+## Evaluating
+- [Evaluating hitlimit](https://hitlimit.jointops.dev/docs/why-hitlimit.md): License, dependencies, tests, reproducible benchmarks, store-failure behaviour, known limitations, when not to use it
+- [Comparison](https://hitlimit.jointops.dev/docs/comparison.md): hitlimit vs express-rate-limit, rate-limiter-flexible, @nestjs/throttler, hono-rate-limiter, elysia-rate-limit, gaps included
+- [Benchmarks](https://hitlimit.jointops.dev/docs/benchmarks.md): Every measured head-to-head and store result, including ties and losses, and how to re-run them
 
-## Core Concepts
-- [Tiered Rate Limiting](https://hitlimit.jointops.dev/docs/configuration/tiered/): Built-in SaaS tier support
-- [Time Windows](https://hitlimit.jointops.dev/docs/configuration/window/): Human-readable durations
-- [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key/): Identify users by IP, API key, etc.
-- [Skip Conditions](https://hitlimit.jointops.dev/docs/configuration/skip/): Bypass rate limiting conditionally
-- [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response/): Customize 429 responses
-- [Response Headers](https://hitlimit.jointops.dev/docs/configuration/headers/): Rate limit headers
+## Getting Started
+- [Introduction](https://hitlimit.jointops.dev/docs.md): What hitlimit is, runtime picker, quick examples
+- [Installation](https://hitlimit.jointops.dev/docs/installation.md): npm, pnpm, yarn, bun; optional peer packages per adapter and store
+- [Quick Start (Node.js)](https://hitlimit.jointops.dev/docs/quick-start.md): Express, Fastify and Hono in a few lines
+- [Quick Start (Bun)](https://hitlimit.jointops.dev/docs/bun/quick-start.md): Bun.serve, bun:sqlite store, manual check
 
-## Storage Backends
-- [Stores Overview](https://hitlimit.jointops.dev/docs/stores/overview/): Choosing the right store
-- [Memory Store](https://hitlimit.jointops.dev/docs/stores/memory/): Default in-memory store (3.16M ops/sec at scale)
-- [SQLite Store](https://hitlimit.jointops.dev/docs/stores/sqlite/): Persistent storage (352K ops/sec)
-- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis/): Distributed rate limiting (6.7K ops/sec)
-- [Valkey Store](https://hitlimit.jointops.dev/docs/stores/valkey/): Valkey (open-source Redis alternative) distributed rate limiting
-- [DragonflyDB Store](https://hitlimit.jointops.dev/docs/stores/dragonfly/): DragonflyDB high-throughput distributed rate limiting
-- [Postgres Store](https://hitlimit.jointops.dev/docs/stores/postgres/): Distributed SQL store (3.0K ops/sec)
-- [MongoDB Store](https://hitlimit.jointops.dev/docs/stores/mongodb/): Distributed NoSQL store for MEAN/MERN stacks
-- [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql/): Distributed SQL store for LAMP stacks / MariaDB
-- [Custom Store](https://hitlimit.jointops.dev/docs/stores/custom/): Build your own store
+## Adapters (Node.js, @joint-ops/hitlimit)
+- [Express](https://hitlimit.jointops.dev/docs/adapters/express.md): Middleware from @joint-ops/hitlimit; global or per-route
+- [Fastify](https://hitlimit.jointops.dev/docs/adapters/fastify.md): Plugin from @joint-ops/hitlimit/fastify; migrating from @fastify/rate-limit
+- [Hono](https://hitlimit.jointops.dev/docs/adapters/hono.md): Middleware from @joint-ops/hitlimit/hono (Node.js) or @joint-ops/hitlimit-bun/hono (Bun)
+- [NestJS](https://hitlimit.jointops.dev/docs/adapters/nestjs.md): HitLimitModule, HitLimitGuard and @HitLimit() from @joint-ops/hitlimit/nest
+- [Node.js HTTP](https://hitlimit.jointops.dev/docs/adapters/node.md): createHitLimit() from @joint-ops/hitlimit/node for the http module
+- [Koa](https://hitlimit.jointops.dev/docs/adapters/koa.md): Middleware from @joint-ops/hitlimit/koa; key is ctx.ip; tested on Koa 3
+- [h3](https://hitlimit.jointops.dev/docs/adapters/h3.md): Handler from @joint-ops/hitlimit/h3 for h3 v1 (>= 1.8) and v2
+- [Nuxt and Nitro](https://hitlimit.jointops.dev/docs/adapters/nuxt.md): The h3 handler as a Nitro server/middleware file in Nuxt 3/4
+- [Web Request/Response](https://hitlimit.jointops.dev/docs/adapters/web.md): createHitLimit() / withHitLimit() from @joint-ops/hitlimit/web for Next.js route handlers, Remix, SvelteKit, Astro, Deno, Cloudflare Workers
 
-## Framework Adapters (Node.js)
-- [Express](https://hitlimit.jointops.dev/docs/adapters/express/): Express.js middleware
-- [Fastify](https://hitlimit.jointops.dev/docs/adapters/fastify/): Fastify plugin
-- [Hono](https://hitlimit.jointops.dev/docs/adapters/hono/): Hono middleware
-- [NestJS](https://hitlimit.jointops.dev/docs/adapters/nestjs/): NestJS guard integration
-- [Node.js HTTP](https://hitlimit.jointops.dev/docs/adapters/node/): Native Node.js http module
+## Bun (@joint-ops/hitlimit-bun)
+- [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve.md): hitlimit(options, handler) and createHitLimit() with Bun.serve
+- [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia.md): Plugin from @joint-ops/hitlimit-bun/elysia
+- [hitlimit() API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/hitlimit.md): Signatures, options, check(), get(), reset(), refund()
+- [Stores API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/stores.md): Store functions on Bun, including bun:sqlite
+- [Examples (Bun)](https://hitlimit.jointops.dev/docs/bun/examples.md): Bun.serve, Elysia and Hono patterns
+- [SaaS API (Bun)](https://hitlimit.jointops.dev/docs/bun/examples/saas.md): Tiered limits by plan on Bun
+- [Authentication (Bun)](https://hitlimit.jointops.dev/docs/bun/examples/auth.md): Login and password reset protection on Bun
 
-## Bun Runtime
-- [Bun Overview](https://hitlimit.jointops.dev/docs/bun/): Native Bun support
-- [Bun Installation](https://hitlimit.jointops.dev/docs/bun/installation/): Install hitlimit-bun
-- [Bun Quick Start](https://hitlimit.jointops.dev/docs/bun/quick-start/): Get started with Bun
-- [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve/): Bun.serve integration
-- [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia/): Elysia framework plugin
-- [Hono on Bun](https://hitlimit.jointops.dev/docs/bun/hono/): Hono middleware for Bun
-- [Bun Stores](https://hitlimit.jointops.dev/docs/bun/stores/): bun:sqlite as default
-- [Bun Performance](https://hitlimit.jointops.dev/docs/bun/performance/): 12.3M+ ops/sec benchmarks
+## Configuration
+- [All Options](https://hitlimit.jointops.dev/docs/configuration/options.md): Every option with its default
+- [Time Windows](https://hitlimit.jointops.dev/docs/configuration/window.md): '30s', '15m', '1h', '1d' or milliseconds; fixed-window behaviour
+- [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans
+- [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst); which one to pick
+- [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
+- [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
+- [Count Only Failed or Successful Requests](https://hitlimit.jointops.dev/docs/configuration/skip-responses.md): skipSuccessfulRequests / skipFailedRequests / isFailure; counted on the way in, refunded by response status; refund(req, status) for check()
+- [Request Queueing](https://hitlimit.jointops.dev/docs/configuration/queue.md): queue: true or { maxWait, maxQueue }; requests over the limit wait in arrival order instead of a 429; not on check()-style APIs
+- [Fallback Store](https://hitlimit.jointops.dev/docs/configuration/fallback.md): fallback: true keeps limiting in memory while Redis or another store is down; circuit breaker with fallbackRetry; per-process counts during an outage
+- [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
+- [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
+- [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy
+- [Skip and Allowlist](https://hitlimit.jointops.dev/docs/configuration/skip.md): Bypass the limiter for some requests
 
-## Comparisons
-- [Benchmarks](https://hitlimit.jointops.dev/docs/benchmarks/): Performance comparisons vs competitors
-- [vs Competitors](https://hitlimit.jointops.dev/docs/comparison/): vs express-rate-limit, rate-limiter-flexible
+## Stores
+- [Stores Overview](https://hitlimit.jointops.dev/docs/stores/overview.md): Choosing a store, migrating between stores
+- [Memory Store](https://hitlimit.jointops.dev/docs/stores/memory.md): Default; per process; counts reset on restart
+- [SQLite Store](https://hitlimit.jointops.dev/docs/stores/sqlite.md): better-sqlite3 on Node.js, bun:sqlite on Bun; single server, persistent
+- [Redis Store](https://hitlimit.jointops.dev/docs/stores/redis.md): ioredis, atomic Lua scripts; single node or Redis Cluster (cluster tests run on Redis 7)
+- [Valkey Store](https://hitlimit.jointops.dev/docs/stores/valkey.md): Same ioredis client and Lua scripts as the Redis store
+- [DragonflyDB Store](https://hitlimit.jointops.dev/docs/stores/dragonfly.md): Same ioredis client and Lua scripts as the Redis store
+- [KiviDB Store](https://hitlimit.jointops.dev/docs/stores/kividb.md): Same client and scripts; needs a Lua-enabled KiviDB build
+- [Postgres Store](https://hitlimit.jointops.dev/docs/stores/postgres.md): pg on Node.js, Bun native SQL on Bun; atomic upserts
+- [MongoDB Store](https://hitlimit.jointops.dev/docs/stores/mongodb.md): findOneAndUpdate upserts, TTL indexes; TLS caveats on Bun
+- [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql.md): mysql2, INSERT ... ON DUPLICATE KEY UPDATE
+- [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; meant for Workers, Deno, Vercel Edge (tested on Node.js, Bun and workerd against a REST emulator; not on Deno, Vercel Edge or the hosted service)
+- [Cloudflare Durable Objects Store](https://hitlimit.jointops.dev/docs/stores/cloudflare.md): One Durable Object per key, exact counts, no external database; wrangler config and Worker example (Node.js package)
+- [Custom Stores](https://hitlimit.jointops.dev/docs/stores/custom.md): Implement hit() and reset() for any backend
 
-## Production
-- [Production Guide](https://hitlimit.jointops.dev/docs/guides/production/): Production deployment tips
-- [Scaling](https://hitlimit.jointops.dev/docs/guides/scaling/): Scaling rate limiting with Redis/Postgres
-- [Monitoring](https://hitlimit.jointops.dev/docs/guides/monitoring/): Observability and metrics
-- [Testing](https://hitlimit.jointops.dev/docs/guides/testing/): Testing rate limiters
+## Guides
+- [Production](https://hitlimit.jointops.dev/docs/guides/production.md): Store choice, Redis setup, shutdown, errors, proxies
+- [Migrating from 1.x to 2.0](https://hitlimit.jointops.dev/docs/guides/migrating-to-2.md): Upgrade checklist, changed defaults (Hono default key, IPv6 clients counted by /56 network, Redis key layout, NestJS per-route counters) and what is new
+- [Behind a Proxy](https://hitlimit.jointops.dev/docs/guides/proxies.md): trustProxy, X-Forwarded-For, Cloudflare, Vercel, Fly.io and AWS client addresses
+- [Scaling](https://hitlimit.jointops.dev/docs/guides/scaling.md): Multiple instances with shared stores
+- [Monitoring](https://hitlimit.jointops.dev/docs/guides/monitoring.md): Logging, Prometheus and Datadog examples
+- [Testing](https://hitlimit.jointops.dev/docs/guides/testing.md): Testing code that uses the limiter
 
-## Examples
-- [Authentication](https://hitlimit.jointops.dev/docs/examples/auth/): Login and auth protection
-- [SaaS](https://hitlimit.jointops.dev/docs/examples/saas/): Multi-tenant SaaS apps
-- [E-commerce](https://hitlimit.jointops.dev/docs/examples/ecommerce/): Shopping cart and checkout
-- [Social](https://hitlimit.jointops.dev/docs/examples/social/): Social media apps
-- [Gaming](https://hitlimit.jointops.dev/docs/examples/gaming/): Game servers
-- [Cinema](https://hitlimit.jointops.dev/docs/examples/cinema/): Ticket booking systems
+## Examples (Node.js)
+- [Examples Overview](https://hitlimit.jointops.dev/docs/examples.md): Index of the examples
+- [SaaS API](https://hitlimit.jointops.dev/docs/examples/saas.md): Tiered limits by subscription
+- [Authentication](https://hitlimit.jointops.dev/docs/examples/auth.md): Login, 2FA and password reset protection, auto-ban
+- [E-commerce](https://hitlimit.jointops.dev/docs/examples/ecommerce.md): Cart, checkout and inventory APIs
+- [Social Platform](https://hitlimit.jointops.dev/docs/examples/social.md): Posts, follows, likes, messages
+- [Gaming Backend](https://hitlimit.jointops.dev/docs/examples/gaming.md): Matchmaking, actions, rewards
+- [Cinema Booking](https://hitlimit.jointops.dev/docs/examples/cinema.md): Seat selection and ticket purchase
 
 ## API Reference
-- [API Reference - hitlimit](https://hitlimit.jointops.dev/docs/api/hitlimit/): Complete API documentation
-- [API Reference - Stores](https://hitlimit.jointops.dev/docs/api/stores/): Store API reference
-- [API Reference - Types](https://hitlimit.jointops.dev/docs/api/types/): TypeScript types
+- [hitlimit() (Node.js)](https://hitlimit.jointops.dev/docs/api/hitlimit.md): Signature, options, return value, get() and reset() per adapter
+- [Store API](https://hitlimit.jointops.dev/docs/api/stores.md): HitLimitStore interface and built-in stores
+- [TypeScript Types](https://hitlimit.jointops.dev/docs/api/types.md): HitLimitOptions, HitLimitInfo, HitLimitStore, HeadersConfig
 
-## Source Code
+## Source
 - GitHub: https://github.com/JointOps/hitlimit-monorepo
+- Changelog: https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md
 - npm (Node.js): https://www.npmjs.com/package/@joint-ops/hitlimit
 - npm (Bun): https://www.npmjs.com/package/@joint-ops/hitlimit-bun
+- Issues: https://github.com/JointOps/hitlimit-monorepo/issues

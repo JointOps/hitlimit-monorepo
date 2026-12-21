@@ -4,8 +4,8 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 ---
 
 <DocsLayout
-  title="Hono Rate Limit Middleware - hitlimit | Best Hono Rate Limiter"
-  description="Hono rate limiting middleware with hitlimit. Protect your Hono APIs with high-performance rate limiting - route-specific limits, custom keys, Redis/SQLite stores. Works on Node.js and Bun."
+  title="Hono Rate Limit Middleware for Node.js and Bun | hitlimit"
+  description="Hono rate limiting middleware on Node.js and Bun: per-route limits, custom keys, tiers and shared stores, with a migration guide from hono-rate-limiter."
   keywords="hono rate limit, hono rate limiter, hono middleware rate limiting, hono.js rate limit, hono api rate limit, bun hono rate limit, hono-rate-limiter alternative, hono api protection"
 >
   <h1>Hono Adapter</h1>
@@ -22,6 +22,10 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="basic-usage">Basic Usage</h2>
 
   <p>Use hitlimit as Hono middleware:</p>
+
+  <p><strong>Default key:</strong> the client's connection address, from the server Hono runs on (<code>@hono/node-server</code>, <code>Bun.serve({"{"} fetch: app.fetch {"}"})</code> or <code>Deno.serve</code>; Deno is not covered by the tests). Behind a proxy or CDN, set <a href="#behind-a-proxy"><code>trustProxy</code></a>.</p>
+
+  <p class="note"><strong>Changed in 2.0 (Node.js and Bun):</strong> 1.x keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, which any client can forge. The Hono adapters now ignore those headers unless you set <code>trustProxy</code>. If you relied on them behind a proxy, add <code>trustProxy: 1</code> (or your platform, such as <code>'cloudflare'</code>). Where Hono exposes no connection address (Cloudflare Workers, <code>app.request()</code> in tests) the key is <code>'unknown'</code> and hitlimit logs one warning saying what to set.</p>
 
   <div data-runtime-content="node">
     <div class="code-block">
@@ -105,6 +109,20 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
 {"}"}))</code></pre>
   </div>
 
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>Tell hitlimit what runs in front of your app. It reads the client address from that proxy's header and ignores entries the client wrote:</p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// One load balancer that appends to X-Forwarded-For: the right-most entry</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+
+<span class="cm">// Cloudflare Workers (or any app behind Cloudflare): CF-Connecting-IP</span>
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'cloudflare'</span> {"}"}))</code></pre>
+  </div>
+
+  <p>Other values: <code>2</code> or more proxies, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the connection address. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
   <h2 id="tiered-limits">Tiered Limits</h2>
 
   <p>Apply different limits based on user plan or tier:</p>
@@ -138,6 +156,10 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
 {"}"})</code></pre>
   </div>
 
+  <h2 id="raw-response">Handlers That Return a Response</h2>
+
+  <p>The rate limit headers are set with <code>c.header()</code>, which <code>c.text()</code>, <code>c.json()</code> and the other context helpers include. A handler may also return a <code>Response</code> it built itself (<code>new Response(...)</code>, <code>Response.redirect()</code>, a proxied <code>fetch()</code>); the middleware then adds the headers to that response after the handler has run, copying it first when its headers are immutable. A response on which the handler already set the rate limit headers itself is left as it is.</p>
+
   <h2 id="custom-response">Custom Error Response</h2>
 
   <p>Customize the response when rate limit is exceeded:</p>
@@ -156,12 +178,29 @@ app.<span class="fn">route</span>(<span class="str">'/api'</span>, api)</code></
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/hono&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
     bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/hono&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n}))'
   />
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The middleware <code>hitlimit()</code> returns (from <code>@joint-ops/hitlimit/hono</code> and <code>@joint-ops/hitlimit-bun/hono</code>) also has <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code>: pass the Hono <code>Context</code> to reach the middleware's counter, or the string your <code>key</code> returns. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+app.post('/login', loginLimit, async (c) => {
+  if (!(await checkPassword(await c.req.json()))) return c.json({ ok: false }, 401)
+  return c.json({ ok: true })   // 2xx: refunded after the handler
+})
+
+app.get('/login/status', async (c) => c.json(await loginLimit.get(c)))`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>, the status is read from <code>c.res</code> after <code>await next()</code>; an error thrown by a later handler counts as its <code>status</code>, else 500; a request whose signal was aborted is not refunded. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="migration">Migrating from hono-rate-limiter</h2>
 
@@ -191,13 +230,15 @@ app.<span class="fn">use</span>(<span class="fn">rateLimiter</span>({"{"}
   <ul>
     <li><strong>Human-readable time windows</strong> — <code>'1m'</code> instead of milliseconds</li>
     <li><strong>Built-in tiered limits</strong> — No manual tier management needed</li>
-    <li><strong>Zero runtime dependencies</strong> — no external packages needed</li>
-    <li><strong>More stores</strong> — Memory, SQLite, Redis built-in (no separate packages)</li>
+    <li><strong>No third-party runtime dependencies</strong> — store drivers are optional peer dependencies</li>
+    <li><strong>More stores</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB and MySQL stores ship in the package (install the matching driver, e.g. <code>better-sqlite3</code> or <code>ioredis</code> on Node.js)</li>
     <li><strong>Better TypeScript</strong> — Full type inference for all options</li>
   </ul>
 </DocsLayout>
 
 <style>
+  .note { font-size: 0.875rem; color: var(--color-text-muted); margin: 1rem 0; padding: 0.75rem 1rem; border-left: 3px solid var(--color-border); background: var(--color-bg-surface); border-radius: 0 0.5rem 0.5rem 0; }
+  .note strong { color: var(--color-text-secondary); }
   .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
   .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
   .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }

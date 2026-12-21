@@ -1,17 +1,18 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="Memory Store - hitlimit | In-Memory Rate Limiting"
-  description="Fast in-memory rate limiting storage. Zero configuration, automatic cleanup, ideal for development and single-instance deployments. The default hitlimit store."
+  title="In-Memory Rate Limit Store | hitlimit"
+  description="hitlimit's default in-memory store: no setup, for single-instance apps. Counts reset on restart and are not shared between processes or servers."
   keywords="memory store rate limit, in-memory rate limiter, nodejs memory store, bun memory store, fast rate limit store, development rate limiter, single instance rate limit, zero config rate limit"
 >
   <h1>Memory Store</h1>
 
-  <p>The memory store is the default storage backend. It keeps rate limit data in memory, making it the fastest option available.</p>
+  <p>The memory store is the default storage backend. It keeps rate limit data in memory, making it the fastest of hitlimit's stores.</p>
 
   <h2 id="usage">Usage</h2>
 
@@ -19,36 +20,56 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="cm">// Memory store is the default</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> }))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// Memory store is the default</span>\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// Memory store is the default</span>\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })'
   />
 
   <p>Or explicitly configure it:</p>
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>()\n}))'
-    bun='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>()\n})'
+    bun='<span class="kw">import</span> { createHitLimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>()\n})'
   />
+
+  <h2 id="options">Options</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>maxKeys</code></td><td>number</td><td><code>100_000</code></td><td>Most keys kept at once. When a new key arrives and the store is full, the oldest key is dropped to make room, so a flood of new IPs cannot grow memory without limit. Hits, bans, violations, token buckets and sliding windows are each capped separately. <code>Infinity</code> turns the cap off.</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="cm">// Room for a million clients</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ store: <span class="fn">memoryStore</span>({ maxKeys: <span class="num">1_000_000</span> }) }))'
+    bun='<span class="cm">// Room for a million clients</span>\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({ store: <span class="fn">memoryStore</span>({ maxKeys: <span class="num">1_000_000</span> }) })'
+  />
+
+  <p>A dropped key starts over with a fresh count the next time it is seen. The oldest key is the one stored first, not the one used least recently. Expired keys are removed every 10 seconds, so with a cap above the number of clients seen within one window plus those 10 seconds, no live key is dropped. <code>maxKeys</code> must be a positive number or <code>Infinity</code>; anything else throws a <code>ConfigError</code> when the store is created.</p>
 
   <h2 id="characteristics">Characteristics</h2>
 
   <div data-runtime-content="node">
     <ul>
-      <li><strong>Speed:</strong> Fastest option — {formatOps(bench.node.memory.singleIp.opsPerSec)} ops/sec peak, no I/O overhead</li>
+      <li><strong>Speed:</strong> The fastest of the stores, with no I/O. <StoreSpeed store="memory" runtime="node" /></li>
       <li><strong>Persistence:</strong> Data is lost on restart</li>
       <li><strong>Scalability:</strong> Not shared between instances</li>
-      <li><strong>Memory:</strong> Grows with unique keys; auto-cleanup removes expired entries</li>
+      <li><strong>Memory:</strong> Bounded by <code>maxKeys</code> (100,000 keys by default); auto-cleanup removes expired entries</li>
     </ul>
   </div>
 
   <div data-runtime-content="bun">
     <ul>
-      <li><strong>Speed:</strong> {formatOps(bench.bun.memory.singleIp.opsPerSec)} ops/sec ({formatLatencyApprox(bench.bun.memory.singleIp.latencyAvgNs)} latency) — the fastest store available</li>
-      <li><strong>Zero dependencies:</strong> Built into the runtime</li>
+      <li><strong>Speed:</strong> The fastest of the stores, with no I/O. <StoreSpeed store="memory" runtime="bun" /></li>
+      <li><strong>Zero dependencies:</strong> Built into the package, nothing to install</li>
       <li><strong>Persistence:</strong> None — data is lost on restart</li>
       <li><strong>Scalability:</strong> Single instance only — not shared between processes</li>
-      <li><strong>Memory:</strong> Grows with unique keys; auto-cleanup via internal sweep timer</li>
+      <li><strong>Memory:</strong> Bounded by <code>maxKeys</code> (100,000 keys by default); auto-cleanup via internal sweep timer</li>
     </ul>
   </div>
+
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 
@@ -64,7 +85,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
   <ul>
     <li>Rate limits reset on server restart</li>
     <li>Not suitable for multi-server or distributed deployments — use <a href="/docs/stores/redis">Redis</a> instead</li>
-    <li>Memory usage increases with the number of unique client keys</li>
+    <li>Memory usage grows with the number of unique client keys, up to <code>maxKeys</code>; past that, the oldest keys are dropped and start over</li>
   </ul>
 </DocsLayout>
 

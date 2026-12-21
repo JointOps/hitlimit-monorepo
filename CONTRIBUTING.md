@@ -8,8 +8,8 @@ Before you begin, make sure you have the following installed:
 
 | Tool | Minimum Version | Installation |
 |------|-----------------|--------------|
-| **Node.js** | 18.0.0 | [nodejs.org](https://nodejs.org) or `nvm install 20` |
-| **pnpm** | 8.0.0 | `npm install -g pnpm` or `corepack enable` |
+| **Node.js** | 18.20.8 (20+ recommended) | [nodejs.org](https://nodejs.org) or `nvm install 20` |
+| **pnpm** | 9.0.0 | `npm install -g pnpm` or `corepack enable` |
 | **Bun** | 1.0.0 | [bun.sh](https://bun.sh) or `curl -fsSL https://bun.sh/install \| bash` |
 
 ## Getting Started
@@ -31,9 +31,8 @@ The setup script will:
 - Verify all prerequisites are installed
 - Provide helpful error messages if anything is missing
 - Install Node.js dependencies (pnpm)
-- Install Bun dependencies (bun)
-- Build all packages
-- Run tests to verify everything works
+- Build the Node.js packages, then install Bun dependencies (bun) and build hitlimit-bun
+- Run the Node and Bun test suites (failures are reported but do not abort setup)
 
 ### 3. Start developing!
 
@@ -59,7 +58,7 @@ hitlimit-monorepo/
 ```bash
 pnpm test              # Run all tests
 pnpm build             # Build all packages
-pnpm clean             # Clean all build artifacts
+pnpm clean             # Clean all build artifacts and delete node_modules
 pnpm typecheck         # Run TypeScript type checking
 ```
 
@@ -88,9 +87,9 @@ pnpm docs:preview      # Preview production build
 ### Benchmarks
 
 ```bash
-pnpm benchmark         # Run Node.js benchmarks (memory/sqlite)
-pnpm benchmark:memory  # Memory store only
-pnpm benchmark:all     # Run ALL benchmarks (requires Docker for Redis/Postgres)
+pnpm benchmark:cli quick                         # Memory + SQLite benchmarks (no Docker)
+pnpm --filter hitlimit-benchmarks bench:all:memory  # Memory store only, all frameworks
+pnpm benchmark:all                               # Run ALL benchmarks (requires Docker)
 ```
 
 ## Hybrid Package Manager Architecture
@@ -174,14 +173,14 @@ bun test test/stores/memory.test.ts
 ```
 packages/hitlimit/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql
-├── adapters/       # express, fastify, hono, node, nest
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash, cloudflare
+├── adapters/       # express, fastify, hono, node, nest, koa, h3, web
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 
 packages/hitlimit-bun/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, upstash
 ├── adapters/       # bun-serve, elysia, hono
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
@@ -189,9 +188,10 @@ packages/hitlimit-bun/test/
 
 ### Notes on store tests
 
-- **Memory, SQLite, MongoDB, MySQL, Postgres** tests run with mocks locally — no services needed
-- **Redis, Valkey, DragonflyDB** tests attempt a real connection; they'll log ioredis errors locally if the service isn't running, but tests still pass (they mock the connection failure)
-- **CI** runs all store tests with real services via Docker (Redis, Postgres, Valkey, DragonflyDB, MongoDB, MySQL)
+- **Memory and SQLite** tests need no services
+- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB, KiviDB and Upstash** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
+- **CI** provides all of them, in the Node.js and the Bun jobs (see `.github/workflows/ci.yml`)
+- **KiviDB** tests connect to `KIVIDB_URL` (default `redis://localhost:6383`, the `kividb` docker-compose service). The service uses the Lua-enabled image (`kividb/kividb:v1.3.0-lua`); the default KiviDB image has no Lua and rejects `EVAL`
 
 ## Benchmarks
 
@@ -200,8 +200,8 @@ Benchmarks live in the `benchmarks/` directory, organized by runtime and framewo
 ### Quick benchmarks (no Docker needed)
 
 ```bash
-pnpm benchmark             # Node.js memory/sqlite benchmarks
-pnpm benchmark:memory      # Memory store only
+pnpm benchmark:cli quick                            # Memory + SQLite (no Docker)
+pnpm --filter hitlimit-benchmarks bench:all:memory  # Memory store only
 ```
 
 ### Full benchmarks (requires Docker)
@@ -226,7 +226,7 @@ All benchmark numbers across the docs site and READMEs are driven by a single JS
 cd benchmarks
 pnpm bench:update-docs     # Auto-generates docs/src/data/benchmarks.json + updates READMEs
 cd ../docs
-pnpm build                 # Verify all 51 pages build with the new numbers
+pnpm build                 # Verify the docs build with the new numbers
 ```
 
 See [`docs/README.md`](docs/README.md#benchmark-data-system) for full details on how the benchmark data system works.
@@ -241,17 +241,20 @@ benchmarks/
 │   ├── express/            # Express middleware (hitlimit vs express-rate-limit vs rate-limiter-flexible)
 │   ├── fastify/            # Fastify plugin (hitlimit vs @fastify/rate-limit)
 │   ├── hono/               # Hono middleware (hitlimit vs hono-rate-limiter)
-│   └── nestjs/             # NestJS guard (hitlimit vs @nestjs/throttler)
+│   ├── nestjs/             # NestJS guard (hitlimit vs @nestjs/throttler)
+│   └── algorithms/, features/, cluster/, upstash/   # The 2.0 suites
 ├── bun/
 │   ├── store/              # Raw store benchmarks
 │   ├── bun-serve/          # Bun.serve benchmarks
 │   ├── elysia/             # Elysia plugin (hitlimit vs elysia-rate-limit)
-│   └── hono/               # Hono on Bun (hitlimit vs hono-rate-limiter)
+│   ├── hono/               # Hono on Bun (hitlimit vs hono-rate-limiter)
+│   └── algorithms/, features/, cluster/, upstash/   # The 2.0 suites
 ├── lib/                    # Shared benchmark runner, scenarios, types
+├── scripts/                # generate-benchmark-data.ts (docs data, README blocks, charts), multi-pass runner
 └── results/                # Saved benchmark results
 ```
 
-Each benchmark tests across stores: memory, sqlite, redis, valkey, dragonfly, postgres, mongodb, mysql.
+Each benchmark tests across stores: memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql.
 
 ## Releasing
 
@@ -259,26 +262,27 @@ Releases are handled by maintainers:
 
 ```bash
 # 1. Update VERSION file (CI validates tag matches this)
-echo "1.5.0" > VERSION
+echo "2.0.0" > VERSION
 
 # 2. Bump all package versions
 ./scripts/bump-version.sh
 
 # 3. Commit
 git add VERSION packages/*/package.json
-git commit -m "chore: bump version to 1.5.0"
+git commit -m "chore: bump version to 2.0.0"
 
-# 4. Release
+# 4. Merge that to main, then on an up-to-date main:
 ./scripts/release.sh
 ```
 
-The release script will:
-- Verify all tests pass
-- Build all packages
-- Publish to npm
-- Create a git tag
+`release.sh` does not publish. It runs the verification (versions, build, tests), asks for confirmation, then creates the `v<version>` tag and pushes it. The tag starts `.github/workflows/release.yml`, which:
 
-**Important**: Always update the `VERSION` file first — CI validates the git tag matches it.
+- checks that the tag, the `VERSION` file and the three package versions agree
+- runs the Node.js and Bun test suites against the same services as CI
+- publishes `@joint-ops/hitlimit-types`, `@joint-ops/hitlimit` and `@joint-ops/hitlimit-bun` to npm (needs the `NPM_TOKEN` repository secret)
+- creates the GitHub release
+
+If the workflow fails part-way, fix the cause and re-run the failed jobs: a package version that is already on npm is skipped. Nothing is unpublished, because npm never allows a version number to be reused.
 
 ## Getting Help
 

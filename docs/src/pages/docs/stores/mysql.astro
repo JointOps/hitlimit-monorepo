@@ -1,11 +1,13 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="MySQL Rate Limiting Store - hitlimit | SQL Rate Limiter for Node.js & Bun"
-  description="MySQL store for hitlimit distributed rate limiting. Atomic INSERT ON DUPLICATE KEY UPDATE, InnoDB transactions, and connection pooling via mysql2. Works with MySQL 5.7+, MariaDB, PlanetScale, and AWS RDS."
+  title="MySQL Rate Limiting Store | hitlimit"
+  description="Distributed rate limiting on MySQL through mysql2: atomic INSERT ... ON DUPLICATE KEY UPDATE upserts on InnoDB tables."
   keywords="mysql rate limit, mysql rate limiter, mysql throttle, mysql2 rate limit, sql rate limit, mariadb rate limit, planetscale rate limit, rds mysql rate limit, bun mysql rate limit, node mysql rate limit, distributed rate limiting mysql, mysql api protection"
 >
   <h1>MySQL Store</h1>
@@ -25,7 +27,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { mysqlStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/mysql&#39;</span>\n<span class="kw">import</span> mysql <span class="kw">from</span> <span class="str">&#39;mysql2/promise&#39;</span>\n\n<span class="kw">const</span> pool = mysql.<span class="fn">createPool</span>({\n  host: <span class="str">&#39;localhost&#39;</span>,\n  user: <span class="str">&#39;root&#39;</span>,\n  password: <span class="str">&#39;secret&#39;</span>,\n  database: <span class="str">&#39;myapp&#39;</span>\n})\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">mysqlStore</span>({ pool })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -36,9 +38,9 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     </thead>
     <tbody>
       <tr><td><code>pool</code></td><td>Pool</td><td>-</td><td>A <code>mysql2/promise</code> Pool instance (required)</td></tr>
-      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit table names</td></tr>
+      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix for rate limit table names. Must be a valid SQL identifier (letters, digits, <code>_</code>; not starting with a digit). Anything else throws a <code>ConfigError</code> when the store is created.</td></tr>
       <tr><td><code>cleanupInterval</code></td><td>number</td><td>60000</td><td>Interval (ms) to clean expired entries</td></tr>
-      <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic table creation on startup</td></tr>
+      <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Skip automatic table creation on startup (create the tables yourself). Without it, the tables are created at startup; if the database cannot be reached then, the next store call tries again</td></tr>
     </tbody>
   </table>
 
@@ -62,6 +64,15 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
   count <span class="str">INT NOT NULL DEFAULT 1</span>,
   reset_at <span class="str">BIGINT NOT NULL</span>
+) ENGINE=InnoDB
+
+<span class="cm">-- token buckets (hitBucket); added in 2.0, created next to existing tables on upgrade</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_buckets (
+  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  tokens <span class="str">DOUBLE NOT NULL</span>,
+  updated_at <span class="str">DOUBLE NOT NULL</span>,
+  expires_at <span class="str">BIGINT NOT NULL</span>,
+  allowed <span class="str">BOOLEAN NOT NULL DEFAULT TRUE</span>
 ) ENGINE=InnoDB</code></pre>
   </div>
 
@@ -72,30 +83,32 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Aspect</th><th>MySQL</th><th>PostgreSQL</th></tr>
     </thead>
     <tbody>
-      <tr><td><strong>Atomicity</strong></td><td><code>INSERT ON DUPLICATE KEY UPDATE</code> + <code>LAST_INSERT_ID()</code></td><td><code>ON CONFLICT DO UPDATE</code> + named prepared statements</td></tr>
+      <tr><td><strong>Atomicity</strong></td><td><code>INSERT ON DUPLICATE KEY UPDATE</code> + <code>LAST_INSERT_ID()</code></td><td><code>ON CONFLICT DO UPDATE</code> ... <code>RETURNING</code></td></tr>
       <tr><td><strong>Cleanup</strong></td><td>Timer-based (<code>DELETE WHERE expired</code>)</td><td>Timer-based (<code>DELETE WHERE expired</code>)</td></tr>
       <tr><td><strong>Driver</strong></td><td><code>mysql2</code></td><td><code>pg</code> (Node) / Bun native SQL — no <code>pg</code> needed</td></tr>
       <tr><td><strong>Extra infra</strong></td><td>None (use existing DB)</td><td>None (use existing DB)</td></tr>
-      <tr><td><strong>Compatibility</strong></td><td>MySQL 5.7+, MariaDB, PlanetScale</td><td>PostgreSQL 12+</td></tr>
+      <tr><td><strong>Compatibility</strong></td><td>Tested on MySQL 8.4; MySQL 5.7, MariaDB and PlanetScale are not tested</td><td>Tested on PostgreSQL 16; older versions are not tested</td></tr>
     </tbody>
   </table>
 
   <h2 id="characteristics">Characteristics</h2>
 
   <ul>
+    <li><strong>Speed:</strong> <StoreSpeed store="mysql" /></li>
     <li><strong>Persistence:</strong> Full MySQL/InnoDB durability (redo log, replication)</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> <code>INSERT ON DUPLICATE KEY UPDATE</code> with <code>LAST_INSERT_ID()</code> ensures race-condition-free increments</li>
     <li><strong>Cleanup:</strong> Periodic timer deletes expired rows (configurable interval)</li>
     <li><strong>Dependencies:</strong> Requires <code>mysql2</code> driver (>=3.0.0)</li>
   </ul>
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 
   <ul>
     <li>Teams already running MySQL in production</li>
     <li>LAMP stack and WordPress-ecosystem applications</li>
-    <li>PlanetScale, AWS RDS, or MariaDB users</li>
+    <li>Managed MySQL 8 services such as AWS RDS (MariaDB and PlanetScale are not tested)</li>
     <li>When you want distributed rate limiting without adding Redis or Postgres</li>
     <li>MySQL-first architectures with existing connection pools</li>
   </ul>

@@ -1,13 +1,17 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
+import { storeResult, formatOpsMeasured } from '../../../data/benchmarks';
+
+const bunMemory = storeResult('bun', 'memory');
+const bunSqlite = storeResult('bun', 'sqlite');
 ---
 
 <DocsLayout
-  title="Rate Limit Stores - hitlimit | Memory, SQLite, Redis, Postgres, MongoDB, MySQL Storage Backends"
-  description="Choose the right storage backend for your rate limiter. Compare memory, SQLite, Redis, Postgres, MongoDB, and MySQL stores for persistence, scalability, and performance. Easy migration between stores."
-  keywords="rate limit store, redis rate limiter, sqlite rate limit, postgres rate limiter, mongodb rate limiter, mysql rate limiter, memory store, rate limit storage, distributed rate limiting, rate limit backend, persistent rate limit, bun rate limit store"
+  title="Rate Limit Stores: Memory, Redis, SQL | hitlimit"
+  description="Compare hitlimit's stores: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects. Choose one and migrate between them."
+  keywords="rate limit store, redis rate limiter, sqlite rate limit, postgres rate limiter, mongodb rate limiter, mysql rate limiter, upstash rate limit, cloudflare durable objects rate limit, edge rate limit store, memory store, rate limit storage, distributed rate limiting, rate limit backend, persistent rate limit, bun rate limit store"
 >
   <h1>Stores Overview</h1>
 
@@ -22,21 +26,24 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
       </thead>
       <tbody>
         <tr><td><a href="/docs/stores/memory">Memory</a></td><td>No</td><td>No</td><td>Development, single instance</td></tr>
-        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes</td><td>No</td><td>Single server, persistence needed</td></tr>
+        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes (with a file <code>path</code>)</td><td>No</td><td>Single server, persistence needed</td></tr>
         <tr><td><a href="/docs/stores/redis">Redis</a></td><td>Yes</td><td>Yes</td><td>Distributed systems, high traffic</td></tr>
         <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source Redis alternative</td></tr>
-        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>High-throughput distributed</td></tr>
+        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, multi-threaded Redis-compatible</td></tr>
+        <tr><td><a href="/docs/stores/kividb">KiviDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, Rust Redis-compatible (Lua build)</td></tr>
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed, existing Postgres infra</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, NoSQL / MEAN/MERN stacks</td></tr>
-        <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed, LAMP stacks / MariaDB</td></tr>
+        <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed, LAMP stacks / existing MySQL</td></tr>
+        <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Edge runtimes (Workers, Deno, Vercel Edge) and serverless; REST, no dependencies</td></tr>
+        <tr><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td><td>Yes</td><td>Yes</td><td>Cloudflare Workers without an external database; exact counts</td></tr>
       </tbody>
     </table>
   </div>
 
   <div data-runtime-content="bun">
     <p>
-      hitlimit-bun is <strong>memory-first by default</strong> with {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec performance.
-      Optional persistence available with native bun:sqlite ({formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec), Redis, Postgres, or MongoDB when you need distributed rate limiting.
+      hitlimit-bun is <strong>memory-first by default</strong>{bunMemory && <> ({formatOpsMeasured(bunMemory)} ops/sec in our store-only benchmark with 10,000 unique IPs)</>}.
+      Optional persistence available with native bun:sqlite{bunSqlite && <> ({formatOpsMeasured(bunSqlite)} ops/sec in the same benchmark)</>}, Redis, Postgres, or MongoDB when you need distributed rate limiting.
     </p>
 
     <table class="stores-table">
@@ -44,35 +51,41 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
         <tr><th>Store</th><th>Persistence</th><th>Multi-instance</th><th>Best For</th></tr>
       </thead>
       <tbody>
-        <tr><td><a href="/docs/stores/memory">Memory</a></td><td>No</td><td>No</td><td>Default — {formatOpsPlus(bench.bun.memory.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes</td><td>No</td><td>bun:sqlite, zero deps — {formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec</td></tr>
+        <tr><td><a href="/docs/stores/memory">Memory</a></td><td>No</td><td>No</td><td>Default, highest throughput</td></tr>
+        <tr><td><a href="/docs/stores/sqlite">SQLite</a></td><td>Yes (with a file <code>path</code>)</td><td>No</td><td>bun:sqlite, zero deps</td></tr>
         <tr><td><a href="/docs/stores/redis">Redis</a></td><td>Yes</td><td>Yes</td><td>Distributed (network-bound)</td></tr>
-        <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source — same as Redis</td></tr>
-        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>High-throughput distributed</td></tr>
+        <tr><td><a href="/docs/stores/valkey">Valkey</a></td><td>Yes</td><td>Yes</td><td>Distributed, open-source Redis alternative</td></tr>
+        <tr><td><a href="/docs/stores/dragonfly">DragonflyDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, multi-threaded Redis-compatible</td></tr>
+        <tr><td><a href="/docs/stores/kividb">KiviDB</a></td><td>Yes</td><td>Yes</td><td>Distributed, Rust Redis-compatible (Lua build)</td></tr>
         <tr><td><a href="/docs/stores/postgres">Postgres</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL, Bun native (no <code>pg</code> required)</td></tr>
         <tr><td><a href="/docs/stores/mongodb">MongoDB</a></td><td>Yes</td><td>Yes</td><td>Distributed NoSQL</td></tr>
-        <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL — MySQL/MariaDB</td></tr>
+        <tr><td><a href="/docs/stores/mysql">MySQL</a></td><td>Yes</td><td>Yes</td><td>Distributed SQL — existing MySQL</td></tr>
+        <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Upstash Redis over REST, no dependencies</td></tr>
       </tbody>
     </table>
+    {bunMemory && <BenchmarkNote variant="compact" />}
   </div>
 
   <h2 id="quick-comparison">Quick Comparison</h2>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cm">// Memory - default, no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cm">// SQLite - persistent storage</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cm">// Redis - distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})\n\n<span class="cm">// Valkey - open-source Redis alternative</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/valkey&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">valkeyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// DragonflyDB - high-throughput Redis alternative</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/dragonfly&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">dragonflyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })'
-    bun='<span class="kw">import</span> { hitlimit, sqliteStore, redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// Memory - default, no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cm">// SQLite - persistent via bun:sqlite</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cm">// Redis - distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})\n\n<span class="cm">// Valkey - open-source Redis alternative</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/valkey&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">valkeyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// DragonflyDB - high-throughput Redis alternative</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/dragonfly&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">dragonflyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })'
+    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cm">// Memory - default, no config needed</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cm">// SQLite - persistent storage</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cm">// Redis - distributed</span>\n<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})\n\n<span class="cm">// Valkey - open-source Redis alternative</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/valkey&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">valkeyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// DragonflyDB - multi-threaded Redis alternative</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/dragonfly&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">dragonflyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// KiviDB - Rust Redis-compatible (needs a Lua-enabled build)</span>\n<span class="kw">import</span> { kividbStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/kividb&#39;</span>\n<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">kividbStore</span>({ url: <span class="str">&#39;redis://localhost:6380&#39;</span> }) })'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="cm">// Memory - default, no config needed</span>\n<span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cm">// SQLite - persistent via bun:sqlite (when path is a file)</span>\n<span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({ path: <span class="str">&#39;./limits.db&#39;</span> })\n})\n\n<span class="cm">// Redis - distributed</span>\n<span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> })\n})\n\n<span class="cm">// Valkey - open-source Redis alternative</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/valkey&#39;</span>\n<span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">valkeyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// DragonflyDB - multi-threaded Redis alternative</span>\n<span class="kw">import</span> { dragonflyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/dragonfly&#39;</span>\n<span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">dragonflyStore</span>({ url: <span class="str">&#39;redis://localhost:6379&#39;</span> }) })\n\n<span class="cm">// KiviDB - Rust Redis-compatible (needs a Lua-enabled build)</span>\n<span class="kw">import</span> { kividbStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/kividb&#39;</span>\n<span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, store: <span class="fn">kividbStore</span>({ url: <span class="str">&#39;redis://localhost:6380&#39;</span> }) })'
   />
 
   <h2 id="choosing-a-store">Choosing a Store</h2>
 
   <ul>
     <li><strong>Development:</strong> Use the default memory store for simplicity</li>
-    <li><strong>Single server production:</strong> SQLite provides persistence without external dependencies</li>
+    <li><strong>Single server production:</strong> SQLite provides persistence without a separate server (Node: requires <code>better-sqlite3</code>; Bun: built-in <code>bun:sqlite</code>). Pass a file <code>path</code> — the default <code>':memory:'</code> is not persistent</li>
     <li><strong>Multiple servers:</strong> Redis ensures consistent rate limiting across all instances</li>
     <li><strong>Multiple servers (open-source):</strong> Valkey provides BSD-licensed distributed rate limiting</li>
-    <li><strong>High-throughput distributed:</strong> DragonflyDB's multi-threaded architecture for maximum throughput</li>
+    <li><strong>Multi-threaded Redis alternative:</strong> DragonflyDB, through the same store code as Redis</li>
+    <li><strong>Rust-based Redis alternative:</strong> KiviDB, a Redis-compatible database written in Rust (needs a Lua-enabled <code>-lua</code> or <code>-full</code> build)</li>
     <li><strong>Existing MongoDB:</strong> MongoDB store for MEAN/MERN stacks with TTL index auto-cleanup</li>
-    <li><strong>Existing MySQL:</strong> MySQL store for LAMP stacks with InnoDB transactions</li>
+    <li><strong>Existing MySQL:</strong> MySQL store for LAMP stacks with atomic per-statement upserts on InnoDB tables</li>
+    <li><strong>Edge and serverless (Workers, Deno, Vercel Edge):</strong> <a href="/docs/stores/upstash">Upstash</a>, over <code>fetch</code> with no dependencies</li>
+    <li><strong>Cloudflare Workers, no external database:</strong> <a href="/docs/stores/cloudflare">Durable Objects</a>, one object per key for exact counts (Node.js package)</li>
     <li><strong>Custom requirements:</strong> <a href="/docs/stores/custom">Create your own store</a></li>
   </ul>
 
@@ -82,9 +95,23 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
-  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
+  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  isSync?: <span class="str">boolean</span>
+
+  <span class="cm">// Optional — every built-in store has these (hitSliding: all but MySQL)</span>
+  supportsCost?: <span class="str">boolean</span>
+  <span class="fn">peek</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+  <span class="fn">hitBucket</span>?(key: <span class="str">string</span>, capacity: <span class="str">number</span>, refillPerMs: <span class="str">number</span>, cost: <span class="str">number</span>): <span class="fn">Promise</span>&lt;BucketResult&gt; | BucketResult
+  <span class="fn">hitSliding</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost: <span class="str">number</span>, window?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;SlidingResult&gt; | SlidingResult
+
+  <span class="cm">// Optional — needed for the `ban` option</span>
+  <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
+  <span class="fn">banExpiresAt</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span> | <span class="kw">null</span>&gt; | <span class="str">number</span> | <span class="kw">null</span>
+  <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
+  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt; | HitWithBanResult
 {"}"}
 
 <span class="cm">// StoreResult</span>
@@ -94,6 +121,12 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
 {"}"}</code></pre>
   </div>
 
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option a store must also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> throws a <code>ConfigError</code> at start-up (<code>hitWithBan()</code> alone is enough only for the default fixed window: <code>ban</code> together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code> needs <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code>). With <code>banExpiresAt()</code> as well, a banned client's <code>Retry-After</code> is the time left on the ban instead of the full ban duration.</p>
+
+  <p>Every built-in store also has <code>peek(key)</code>, which reads a counter without counting (<code>null</code> when the key has no live window), and <code>supportsCost: true</code>, meaning <code>hit()</code> takes a 4th argument, <code>cost</code>: how much the request counts (default <code>1</code>; <code>0</code> reads, a negative cost refunds and never goes below 0). Features that need them throw a <code>ConfigError</code> at start-up with a custom store that lacks them. See <a href="/docs/stores/custom#cost-and-peek">Custom Stores</a> for the exact rules.</p>
+
+  <p>Every built-in store also has <code>hitBucket</code>, an atomic token bucket used by <code>algorithm: 'token-bucket'</code>; see <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.</p>
+
   <h2 id="migration">Migrating Between Stores</h2>
 
   <p>Swapping stores requires changing only the <code>store</code> option. Your application code stays the same:</p>
@@ -102,7 +135,7 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
     <pre><code><span class="cm">// Stage 1: Start with memory (fastest, no deps)</span>
 <span class="kw">const</span> store = <span class="fn">memoryStore</span>()
 
-<span class="cm">// Stage 2: Add persistence (survives restarts)</span>
+<span class="cm">// Stage 2: Add persistence (survives restarts when path is a file)</span>
 <span class="cm">// const store = sqliteStore({"{"} path: './data/rate-limits.db' {"}"})</span>
 
 <span class="cm">// Stage 3: Go distributed (shared state across instances)</span>
@@ -115,7 +148,7 @@ import { bench, formatOps, formatOpsPlus } from '../../../data/benchmarks';
 {"}"})</code></pre>
   </div>
 
-  <p>All eight stores implement the same interface. No changes to your route handlers, middleware, or rate limit logic.</p>
+  <p>All built-in stores implement the same interface. No changes to your route handlers, middleware, or rate limit logic.</p>
 </DocsLayout>
 
 <style>

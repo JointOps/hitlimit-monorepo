@@ -4,8 +4,8 @@ import Tabs from '../../../components/Tabs.astro';
 ---
 
 <DocsLayout
-  title="Express Rate Limit Middleware - hitlimit | Best Express.js Rate Limiter"
-  description="Express.js rate limiting middleware with hitlimit. Protect your Express APIs with high-performance rate limiting - route-specific limits, custom keys, Redis/SQLite stores. express-rate-limit alternative."
+  title="Express Rate Limiting Middleware | hitlimit"
+  description="Express rate limiting middleware: global or per-route limits, custom keys, skip rules, custom 429 bodies, shared stores. An express-rate-limit alternative."
   keywords="express rate limit, express rate limiter, express middleware rate limiting, express.js rate limit, express api rate limit, express-rate-limit alternative, nodejs express throttle, express api protection, express brute force protection"
 >
   <h1>Express.js Adapter</h1>
@@ -57,12 +57,22 @@ app.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
 <span class="kw">const</span> authLimiter = <span class="fn">hitlimit</span>({"{"}
   limit: <span class="num">5</span>,
   window: <span class="str">'15m'</span>,
-  message: <span class="str">'Too many login attempts'</span>
+  response: {"{"} hitlimit: <span class="kw">true</span>, message: <span class="str">'Too many login attempts'</span> {"}"}
 {"}"})
 
 app.<span class="fn">use</span>(<span class="str">'/api'</span>, apiLimiter)
 app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimiter)</code></pre>
   </div>
+
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>The default key is <code>req.ip</code> (then the socket address), so Express's own <code>app.set('trust proxy', n)</code> applies as usual. To let hitlimit read the client address itself, set <code>trustProxy</code> instead: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+
+  <div class="code-block">
+    <pre><code>app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
 
   <h2 id="custom-key">Custom Key Extraction</h2>
 
@@ -111,7 +121,7 @@ app.<span class="fn">use</span>(<span class="str">'/auth/login'</span>, authLimi
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
@@ -124,6 +134,25 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     url: <span class="str">'redis://localhost:6379'</span>
   {"}"})
 {"}"}))</code></pre>
+  </div>
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The middleware <code>hitlimit()</code> returns also has <code>get(keyOrReq)</code> and <code>reset(keyOrReq)</code>. Passing <code>req</code> reaches exactly the counter the middleware uses; a string is what your <code>key</code> returns (the IP address by default; for an IPv6 client the default key is its /56 network, which <code>ipv6Subnet(ip)</code> from <code>@joint-ops/hitlimit</code> returns, see <a href="/docs/configuration/options#ipv6-subnet">ipv6Subnet</a>). With <code>skipSuccessfulRequests: true</code> only failed logins count, and a response is refunded once it has finished (an aborted one is not). See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a> and <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+app.post('/login', loginLimit, loginHandler)
+
+app.get('/login/status', async (req, res) => {
+  res.json(await loginLimit.get(req))   // null when nothing is counted
+})
+
+app.post('/admin/unblock/:ip', async (req, res) => {
+  await loginLimit.reset(ipv6Subnet(req.params.ip))  // clears the count, ban and violations
+  res.sendStatus(204)
+})`}</code></pre>
   </div>
 
   <h2 id="next-steps">Next Steps</h2>

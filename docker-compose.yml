@@ -14,6 +14,35 @@ services:
       - test
       - all
 
+  # A 3-master Redis Cluster in one container (ports 7000-7002, no replicas). The nodes
+  # announce 127.0.0.1, so clients on the Docker host reach every node without a natMap.
+  redis-cluster:
+    image: redis:7-alpine
+    container_name: hitlimit-redis-cluster
+    ports:
+      - "7000-7002:7000-7002"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        rm -f /tmp/nodes-*.conf
+        for port in 7000 7001 7002; do
+          redis-server --port $$port --cluster-enabled yes --cluster-config-file /tmp/nodes-$$port.conf \
+            --cluster-announce-ip 127.0.0.1 --save '' --appendonly no --daemonize yes
+        done
+        for port in 7000 7001 7002; do
+          until redis-cli -p $$port ping > /dev/null 2>&1; do sleep 0.1; done
+        done
+        redis-cli --cluster create 127.0.0.1:7000 127.0.0.1:7001 127.0.0.1:7002 --cluster-replicas 0 --cluster-yes
+        trap 'exit 0' TERM INT
+        while true; do sleep 1; done
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p 7000 cluster info | grep -q cluster_state:ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    profiles:
+      - cluster
+
   redis-persistent:
     image: redis:7-alpine
     container_name: hitlimit-redis-persistent
@@ -74,6 +103,34 @@ services:
       retries: 5
     profiles:
       - dragonfly
+      - test
+      - all
+
+  kividb:
+    # Lua-enabled build: the default image has no Lua and rejects EVAL.
+    image: kividb/kividb:v1.3.0-lua
+    container_name: hitlimit-kividb
+    ports:
+      - "6383:6380"
+    profiles:
+      - kividb
+      - test
+      - all
+
+  # Upstash-compatible REST front for the redis service (tests the upstash store).
+  upstash-http:
+    image: hiett/serverless-redis-http:latest
+    container_name: hitlimit-upstash-http
+    ports:
+      - "8079:80"
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: hitlimit-test-token
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on:
+      - redis
+    profiles:
+      - upstash
       - test
       - all
 

@@ -1,0 +1,280 @@
+{
+  "benchmark": {
+    "framework": "hono",
+    "library": "hitlimit",
+    "store": "valkey",
+    "runtime": "node"
+  },
+  "environment": {
+    "runtimeVersion": "v22.23.5",
+    "os": "Linux 6.18.44-fc-v3140",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpuCores": 4,
+    "memoryGB": 16,
+    "docker": false
+  },
+  "versions": {
+    "hitlimit": "2.0.0",
+    "hono": "4.11.9",
+    "ioredis": "5.9.2"
+  },
+  "config": {
+    "warmupIterations": 5000,
+    "iterations": 50000,
+    "runs": 5,
+    "targetBatchNs": 100000,
+    "maxBatchSize": 1000,
+    "concurrencyLevels": [
+      16,
+      64
+    ]
+  },
+  "date": "2026-12-20T11:33:56.852Z",
+  "scenarios": {
+    "single-ip": {
+      "description": "Single IP, best cache locality",
+      "keys": 1,
+      "memoryMB": 5.72,
+      "batchSize": 1,
+      "runOpsPerSec": [
+        9813,
+        10129,
+        9965,
+        10514,
+        10341
+      ],
+      "opsPerSec": 10129,
+      "spreadPct": 6.9,
+      "latency": {
+        "avgNs": 98559,
+        "p50Ns": 93118,
+        "p95Ns": 129825,
+        "p99Ns": 207708,
+        "minNs": 27282,
+        "maxNs": 5938251
+      },
+      "stdDev": 59582.79,
+      "marginOfError": 233.56,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            60118,
+            57499,
+            53756,
+            57402,
+            61875
+          ],
+          "opsPerSec": 57499,
+          "spreadPct": 14.1,
+          "latency": {
+            "avgNs": 275564,
+            "p50Ns": 243897,
+            "p95Ns": 406354,
+            "p99Ns": 863953,
+            "minNs": 147347,
+            "maxNs": 5088237
+          },
+          "stdDev": 163522.8,
+          "marginOfError": 641.01,
+          "passOpsPerSec": [
+            57499,
+            58918
+          ]
+        },
+        "64": {
+          "runOpsPerSec": [
+            124387,
+            115055,
+            117653,
+            114199,
+            115403
+          ],
+          "opsPerSec": 115403,
+          "spreadPct": 14.5,
+          "latency": {
+            "avgNs": 544753,
+            "p50Ns": 454647,
+            "p95Ns": 1180405,
+            "p99Ns": 1625291,
+            "minNs": 188760,
+            "maxNs": 6771487
+          },
+          "stdDev": 330299.99,
+          "marginOfError": 1294.78,
+          "passOpsPerSec": [
+            132177,
+            115403
+          ]
+        }
+      },
+      "passOpsPerSec": [
+        10518,
+        10129
+      ]
+    },
+    "multi-ip-1k": {
+      "description": "1,000 unique IPs, typical API",
+      "keys": 1000,
+      "memoryMB": 4.25,
+      "batchSize": 1,
+      "runOpsPerSec": [
+        9664,
+        9412,
+        9390,
+        9468,
+        9669
+      ],
+      "opsPerSec": 9468,
+      "spreadPct": 14.2,
+      "latency": {
+        "avgNs": 105051,
+        "p50Ns": 97632,
+        "p95Ns": 137154,
+        "p99Ns": 211527,
+        "minNs": 26175,
+        "maxNs": 6767876
+      },
+      "stdDev": 59269.06,
+      "marginOfError": 232.33,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            54371,
+            61104,
+            59235,
+            61492,
+            61758
+          ],
+          "opsPerSec": 61104,
+          "spreadPct": 12.1,
+          "latency": {
+            "avgNs": 268865,
+            "p50Ns": 244114,
+            "p95Ns": 373385,
+            "p99Ns": 769014,
+            "minNs": 160069,
+            "maxNs": 5244112
+          },
+          "stdDev": 146497.31,
+          "marginOfError": 574.27,
+          "passOpsPerSec": [
+            63539,
+            61104
+          ]
+        },
+        "64": {
+          "runOpsPerSec": [
+            124721,
+            117165,
+            131741,
+            120400,
+            125500
+          ],
+          "opsPerSec": 124721,
+          "spreadPct": 11.7,
+          "latency": {
+            "avgNs": 516309,
+            "p50Ns": 421044,
+            "p95Ns": 1121706,
+            "p99Ns": 1604592,
+            "minNs": 162199,
+            "maxNs": 7026335
+          },
+          "stdDev": 332800.23,
+          "marginOfError": 1304.58,
+          "passOpsPerSec": [
+            131787,
+            124721
+          ]
+        }
+      },
+      "passOpsPerSec": [
+        10815,
+        9468
+      ]
+    },
+    "multi-ip-10k": {
+      "description": "10,000 unique IPs, high traffic",
+      "keys": 10000,
+      "memoryMB": 6.05,
+      "batchSize": 2,
+      "runOpsPerSec": [
+        10583,
+        10291,
+        10496,
+        9872,
+        10095
+      ],
+      "opsPerSec": 10291,
+      "spreadPct": 12.2,
+      "latency": {
+        "avgNs": 97459,
+        "p50Ns": 91907,
+        "p95Ns": 125658,
+        "p99Ns": 189411,
+        "minNs": 26751,
+        "maxNs": 5277516
+      },
+      "stdDev": 48176.72,
+      "marginOfError": 267.08,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            60539,
+            58428,
+            55156,
+            55959,
+            54056
+          ],
+          "opsPerSec": 55959,
+          "spreadPct": 11.6,
+          "latency": {
+            "avgNs": 281760,
+            "p50Ns": 251978,
+            "p95Ns": 394239,
+            "p99Ns": 876383,
+            "minNs": 200542,
+            "maxNs": 9007198
+          },
+          "stdDev": 184698.37,
+          "marginOfError": 724.02,
+          "passOpsPerSec": [
+            55959,
+            61255
+          ]
+        },
+        "64": {
+          "runOpsPerSec": [
+            106919,
+            121870,
+            114136,
+            121879,
+            126914
+          ],
+          "opsPerSec": 121870,
+          "spreadPct": 16.4,
+          "latency": {
+            "avgNs": 541604,
+            "p50Ns": 438666,
+            "p95Ns": 1137786,
+            "p99Ns": 1846192,
+            "minNs": 197552,
+            "maxNs": 8298947
+          },
+          "stdDev": 378834.48,
+          "marginOfError": 1485.03,
+          "passOpsPerSec": [
+            121870,
+            123668
+          ]
+        }
+      },
+      "passOpsPerSec": [
+        10291,
+        10462
+      ]
+    }
+  },
+  "passes": 2
+}

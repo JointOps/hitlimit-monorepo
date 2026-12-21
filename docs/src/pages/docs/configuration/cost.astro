@@ -1,0 +1,96 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Request Cost (Weighted Requests) | hitlimit"
+  description="Make expensive requests count more against the rate limit with the cost option: a fixed number or a function of the request. Requests that do not fit are blocked without being counted."
+  keywords="weighted rate limiting, request cost, rate limit points, expensive endpoints, api quota, cost per request, hitlimit cost option"
+>
+  <h1>Request Cost</h1>
+  <p>Not every request is equally expensive. With <code>cost</code>, one request can count as more than one against the limit, so <code>limit</code> becomes a budget of units rather than a number of requests.</p>
+
+  <h2 id="static">A fixed cost</h2>
+
+  <p>Every request through this limiter counts 5. With <code>limit: 100</code> that is 20 requests per minute:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">app</span>.<span class="fn">post</span>(<span class="str">'/reports'</span>, <span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, cost: <span class="num">5</span> {"}"}), handler)</code></pre>
+  </div>
+
+  <h2 id="function">A cost per request</h2>
+
+  <p>Pass a function to decide per request. It receives the same request value as <code>key</code> and may return a promise:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">1000</span>,
+  window: <span class="str">'1h'</span>,
+  cost: (req) =&gt; req.path === <span class="str">'/export'</span> ? <span class="num">50</span> : <span class="num">1</span>
+{"}"})</code></pre>
+  </div>
+
+  <p>The Web adapter (<code>@joint-ops/hitlimit/web</code>) calls it as <code>cost(request, context)</code>, like its <code>key</code>.</p>
+
+  <h2 id="rules">How cost is counted</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Cost</th><th>What happens</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Fits in what is left</td><td>Allowed; the cost is counted. <code>RateLimit-Remaining</code> drops by the cost.</td></tr>
+      <tr><td>More than what is left</td><td>Blocked with a 429, and <strong>nothing is counted</strong>: a cheaper request can still get through. The 429 reports <code>remaining: 0</code>.</td></tr>
+      <tr><td><code>0</code> (from a function)</td><td>Checked but never blocked and never counted. Use it for requests you want to see in the headers without charging for them.</td></tr>
+      <tr><td>A fraction (from a function)</td><td>Rounded down: <code>2.7</code> counts 2.</td></tr>
+      <tr><td>Negative, <code>NaN</code> or not a number (from a function)</td><td>Counts as <code>0</code>.</td></tr>
+      <tr><td>More than <code>limit</code>, <code>Infinity</code> included (from a function)</td><td>Can never fit: blocked without counting, and never <a href="/docs/configuration/queue">queued</a>.</td></tr>
+    </tbody>
+  </table>
+
+  <p>A request that does not fit is counted and then handed back in the same check. Concurrent requests each see the others' cost, so no more than <code>limit</code> is ever let through; for a moment a request may see a fuller count than it will end up with, which can only block, never over-admit.</p>
+
+  <h2 id="checks">Start-up checks</h2>
+
+  <ul>
+    <li>A fixed <code>cost</code> must be a whole number of at least 1. <code>0</code>, negative numbers, fractions and strings throw a <code>ConfigError</code> when the limiter is created; to let some requests through uncounted, return <code>0</code> from a cost function or use <a href="/docs/configuration/skip">skip</a>.</li>
+    <li>A fixed <code>cost</code> larger than <code>limit</code> (or than any tier's or rule's limit) throws a <code>ConfigError</code>, since every request would be blocked.</li>
+    <li><code>cost</code> needs a store whose <code>hit()</code> takes a cost (<code>supportsCost</code>). Every built-in store does; a custom store written for 1.x throws a <code>ConfigError</code> saying what to add.</li>
+  </ul>
+
+  <h2 id="combining">With other options</h2>
+
+  <ul>
+    <li><strong><a href="/docs/configuration/limits">limits</a></strong>: the cost is charged to every rule.</li>
+    <li><strong><a href="/docs/configuration/algorithm">algorithm</a></strong>: works with all three. With <code>'token-bucket'</code> a request takes <code>cost</code> tokens.</li>
+    <li><strong><a href="/docs/configuration/tiered">tiers</a></strong>: the cost is counted against the tier's limit.</li>
+    <li><strong>ban</strong>: a request blocked for its cost is a violation like any other 429.</li>
+  </ul>
+
+  <h2 id="info">In the response</h2>
+
+  <p><code>info.cost</code> holds what the request cost, so a <a href="/docs/configuration/custom-response">response function</a> can show it:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"}
+  limit: <span class="num">1000</span>,
+  window: <span class="str">'1h'</span>,
+  cost: (req) =&gt; <span class="fn">Number</span>(req.query.pages ?? <span class="num">1</span>),
+  response: (info) =&gt; ({"{"} error: <span class="str">'quota exceeded'</span>, cost: info.cost, resetIn: info.resetIn {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <p>A fixed cost keeps the same fast, synchronous path as a limiter without <code>cost</code>. A cost function is called once per request.</p>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .headers-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .headers-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .headers-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .headers-table tr:last-child td { border-bottom: none; }
+  .headers-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+</style>

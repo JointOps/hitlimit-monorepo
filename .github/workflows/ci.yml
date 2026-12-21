@@ -22,6 +22,157 @@ jobs:
         image: redis:7
         ports:
           - 6379:6379
+      # Upstash-compatible REST front for the redis service above. Service containers
+      # share one network where each is reachable by its service name.
+      upstash-http:
+        image: hiett/serverless-redis-http:latest
+        ports:
+          - 8079:80
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: hitlimit-test-token
+          SRH_CONNECTION_STRING: redis://redis:6379
+      postgres:
+        image: postgres:16-alpine
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: hitlimit_test
+          POSTGRES_USER: hitlimit
+          POSTGRES_PASSWORD: hitlimit
+        options: >-
+          --health-cmd "pg_isready -U hitlimit -d hitlimit_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      dragonfly:
+        image: docker.dragonflydb.io/dragonflydb/dragonfly
+        ports:
+          - 6382:6379
+        options: >-
+          --ulimit memlock=-1
+      # The -lua build is required: the plain image has no scripting
+      kividb:
+        image: kividb/kividb:v1.3.0-lua
+        ports:
+          - 6383:6380
+      mongodb:
+        image: mongo:7-jammy
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand({ping:1})'"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      mysql:
+        image: mysql:8.4
+        ports:
+          - 3306:3306
+        env:
+          MYSQL_ROOT_PASSWORD: hitlimit
+          MYSQL_DATABASE: hitlimit_test
+          MYSQL_USER: hitlimit
+          MYSQL_PASSWORD: hitlimit
+        options: >-
+          --health-cmd "mysqladmin ping -h localhost"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'pnpm'
+
+      - name: Install Node.js dependencies
+        run: pnpm install
+
+      - name: Build Node.js packages
+        run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+
+      # A 3-master Redis Cluster in one container (docker-compose.yml, profile cluster).
+      # Service containers cannot run the cluster-create step, so it is started here.
+      - name: Start Redis Cluster
+        run: docker compose --profile cluster up -d --wait redis-cluster
+
+      - name: Test Node.js packages
+        run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+        env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
+          REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
+          UPSTASH_URL: http://localhost:8079
+          UPSTASH_TOKEN: hitlimit-test-token
+          POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
+          MONGODB_URL: mongodb://localhost:27017
+          MYSQL_HOST: localhost
+          MYSQL_PORT: 3306
+          MYSQL_USER: hitlimit
+          MYSQL_PASSWORD: hitlimit
+          MYSQL_DATABASE: hitlimit_test
+
+  # ============================================================
+  # Bun package (hitlimit-bun) - uses bun natively
+  # ============================================================
+  test-bun:
+    name: Bun ${{ matrix.bun-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        bun-version: [latest, canary]
+
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+      # Upstash-compatible REST front for the redis service above. Service containers
+      # share one network where each is reachable by its service name.
+      upstash-http:
+        image: hiett/serverless-redis-http:latest
+        ports:
+          - 8079:80
+        env:
+          SRH_MODE: env
+          SRH_TOKEN: hitlimit-test-token
+          SRH_CONNECTION_STRING: redis://redis:6379
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6381:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      dragonfly:
+        image: docker.dragonflydb.io/dragonflydb/dragonfly
+        ports:
+          - 6382:6379
+        options: >-
+          --ulimit memlock=-1
+      # The -lua build is required: the plain image has no scripting
+      kividb:
+        image: kividb/kividb:v1.3.0-lua
+        ports:
+          - 6383:6380
       postgres:
         image: postgres:16-alpine
         ports:
@@ -62,83 +213,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
-        with:
-          version: 9
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ matrix.node-version }}
-          cache: 'pnpm'
-
-      - name: Install Node.js dependencies
-        run: pnpm install
-
-      - name: Build Node.js packages
-        run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
-
-      - name: Test Node.js packages
-        run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
-        env:
-          REDIS_URL: redis://localhost:6379
-          POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
-          MONGODB_URL: mongodb://localhost:27017
-          MYSQL_HOST: localhost
-          MYSQL_PORT: 3306
-          MYSQL_USER: hitlimit
-          MYSQL_PASSWORD: hitlimit
-          MYSQL_DATABASE: hitlimit_test
-
-  # ============================================================
-  # Bun package (hitlimit-bun) - uses bun natively
-  # ============================================================
-  test-bun:
-    name: Bun ${{ matrix.bun-version }}
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        bun-version: [latest, canary]
-
-    services:
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-      mongodb:
-        image: mongo:7-jammy
-        ports:
-          - 27017:27017
-        options: >-
-          --health-cmd "mongosh --eval 'db.adminCommand({ping:1})'"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 5
-      mysql:
-        image: mysql:8.4
-        ports:
-          - 3306:3306
-        env:
-          MYSQL_ROOT_PASSWORD: hitlimit
-          MYSQL_DATABASE: hitlimit_test
-          MYSQL_USER: hitlimit
-          MYSQL_PASSWORD: hitlimit
-        options: >-
-          --health-cmd "mysqladmin ping -h localhost"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v1
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ matrix.bun-version }}
 
       # Need pnpm/node to build @joint-ops/hitlimit-types dependency
-      - uses: pnpm/action-setup@v2
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
         with:
@@ -159,11 +239,21 @@ jobs:
         working-directory: packages/hitlimit-bun
         run: bun run build
 
+      - name: Start Redis Cluster
+        run: docker compose --profile cluster up -d --wait redis-cluster
+
       - name: Test hitlimit-bun
         working-directory: packages/hitlimit-bun
         run: bun test
         env:
+          REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
+          VALKEY_URL: redis://localhost:6381
+          DRAGONFLY_URL: redis://localhost:6382
+          KIVIDB_URL: redis://localhost:6383
+          UPSTASH_URL: http://localhost:8079
+          UPSTASH_TOKEN: hitlimit-test-token
+          POSTGRES_URL: postgres://hitlimit:hitlimit@localhost:5432/hitlimit_test
           MONGODB_URL: mongodb://localhost:27017
           MYSQL_HOST: localhost
           MYSQL_PORT: 3306
@@ -181,16 +271,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: 20
           cache: 'pnpm'
 
-      - uses: oven-sh/setup-bun@v1
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
@@ -218,9 +306,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v2
-        with:
-          version: 9
+      - uses: pnpm/action-setup@v4
 
       - uses: actions/setup-node@v4
         with:

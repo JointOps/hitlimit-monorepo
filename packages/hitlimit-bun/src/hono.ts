@@ -1,14 +1,63 @@
 import { createMiddleware } from 'hono/factory'
-import type { Context } from 'hono'
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+// Namespace import: getConnInfo appeared in hono 4.2, and a named import of a missing
+// export would fail to load on older 4.x releases.
+import * as honoBun from 'hono/bun'
+import type { Context, MiddlewareHandler } from 'hono'
+import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StandardHeadersMode, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
+import { limiterControls, type LimiterControls } from './core/controls.js'
+import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js'
+import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { draftHeaders, type HeaderSink } from './core/headers.js'
+import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
+import { signalHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
-function getDefaultKey(c: Context): string {
-  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-    || c.req.header('x-real-ip')
-    || 'unknown'
+type GetConnInfo = (c: Context) => { remote: { address?: string } }
+const getConnInfo = (honoBun as { getConnInfo?: GetConnInfo }).getConnInfo
+
+/**
+ * The connection address from Hono's Bun adapter (`getConnInfo` from `hono/bun`, which
+ * reads `server.requestIP()` from the `Bun.serve` server passed to `app.fetch`).
+ * Undefined when there is none: `app.request()` without an env, or a hono release
+ * without `getConnInfo`.
+ */
+function connectionAddress(c: Context): string | undefined {
+  if (getConnInfo === undefined || c.env == null) return undefined
+  try {
+    return getConnInfo(c).remote.address
+  } catch {
+    return undefined
+  }
+}
+
+const readHeader = (c: Context, name: string) => c.req.header(name)
+const setHeader: HeaderSink<Context> = (c, name, value) => { c.header(name, value) }
+
+const NO_ADDRESS =
+  "hitlimit: Hono did not expose the client address, so requests are counted under the key 'unknown' and share one limit. " +
+  "Pass the server to Hono (Bun.serve({ fetch: app.fetch }) does), set trustProxy (1, 'cloudflare', 'vercel', 'fly' or 'aws') behind a proxy, " +
+  'or pass key: (c) => ... to choose the key yourself.'
+
+/**
+ * The default key: the connection address, or with `trustProxy` the address your proxy
+ * reports. When neither is available the key is 'unknown' and a warning is logged
+ * once (to `logger`, or `console.warn` once per process).
+ */
+function defaultKeyFor(options: HitLimitOptions<Context>): (c: Context) => string {
+  const resolve = withIpv6Subnet(options.ipv6Subnet, clientIpResolver(options.trustProxy, readHeader))
+  const logger = options.logger
+  let warned = false
+  return (c) => {
+    const key = resolve(c, connectionAddress(c))
+    if (key === 'unknown' && !warned) {
+      warned = true
+      logSetupWarning(logger, NO_ADDRESS)
+    }
+    return key
+  }
 }
 
 function buildResponseBody(
@@ -21,60 +70,135 @@ function buildResponseBody(
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
 }
 
-export function hitlimit(options: HitLimitOptions<Context> = {}) {
-  const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, getDefaultKey)
+export type { LimiterControls }
 
-  const hasSkip = !!config.skip
+/** The Hono middleware, plus `get(keyOrContext)` and `reset(keyOrContext)` (see {@link LimiterControls}). */
+export type HonoHitLimitMiddleware = MiddlewareHandler & LimiterControls<Context>
+
+export function hitlimit(options: HitLimitOptions<Context> = {}): HonoHitLimitMiddleware {
+  const store = options.store ?? memoryStore()
+  // Built only when no key is given, so a custom key never triggers the warning
+  const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
+  const config = resolveConfig(options, store, getDefaultKey)
+  return Object.assign(middlewareFor(options, config, getDefaultKey), limiterControls(config))
+}
+
+function middlewareFor(
+  options: HitLimitOptions<Context>,
+  config: ResolvedConfig<Context>,
+  getDefaultKey: (c: Context) => string
+): MiddlewareHandler {
+  // What the simple path counts with: the store itself unless cost or an algorithm needs more
+  const counter = simpleCounter(config)
+
   const hasTiers = !!(config.tier && config.tiers)
   const hasBan = !!config.ban
   const hasGroup = !!config.group
-  const standardHeaders = config.headers.standard
+  const standardHeaders = config.headers.standard === true
   const legacyHeaders = config.headers.legacy
   const retryAfterHeader = config.headers.retryAfter
   const limit = config.limit
   const windowMs = config.windowMs
   const responseConfig = config.response
-  const isSyncStore = store.isSync === true
-  const isSyncKey = !options.key
+  const logger = config.logger
 
-  // Sync fast path: sync store + default key + no skip/tiers/ban/group
-  if (!hasSkip && !hasTiers && !hasBan && !hasGroup && isSyncStore && isSyncKey) {
-    return createMiddleware(async (c, next) => {
-      const key = c.req.header('x-forwarded-for')?.split(',')[0]?.trim()
-        || c.req.header('x-real-ip')
-        || 'unknown'
-      const result = store.hit(key, windowMs, limit) as StoreResult
-      const allowed = result.count <= limit
-      const remaining = Math.max(0, limit - result.count)
-      const resetIn = Math.ceil((result.resetAt - Date.now()) / 1000)
+  // Simple path: no tiers, ban or group. Mirrors the Express adapter: a key or skip
+  // function that returns a plain value and a store that returns a plain result are
+  // never awaited, so next() runs before the middleware yields for the first time.
+  // Only values that are actually promises (async key, async skip, network store)
+  // are awaited. The middleware itself stays async because Hono needs `await next()`.
+  if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
+    const keyFn = options.key
+    const skipFn = config.skip
+    const onStoreError = config.onStoreError
+    const draft = draftHeaders(config.headers.standard, limit, windowMs)
+    const limitText = String(limit)
+    // A header every allowed response gets, to tell whether a Response the handler built
+    // itself (which does not carry c.header()'s headers) still needs them. null: no headers.
+    const marker = markerHeader(config.headers.standard, legacyHeaders)
 
+    // The rate limit headers, on the context (before the handler) or on a Response's Headers (after it)
+    const writeHeaders = <T>(target: T, sink: HeaderSink<T>, remaining: number, resetAt: number): void => {
       if (standardHeaders) {
-        c.header('RateLimit-Limit', String(limit))
-        c.header('RateLimit-Remaining', String(remaining))
-        c.header('RateLimit-Reset', String(resetIn))
+        sink(target, 'RateLimit-Limit', limitText)
+        sink(target, 'RateLimit-Remaining', String(remaining))
+        sink(target, 'RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
+      } else if (draft !== null) {
+        draft(target, sink, remaining, resetAt)
       }
       if (legacyHeaders) {
-        c.header('X-RateLimit-Limit', String(limit))
-        c.header('X-RateLimit-Remaining', String(remaining))
-        c.header('X-RateLimit-Reset', String(Math.ceil(result.resetAt / 1000)))
+        sink(target, 'X-RateLimit-Limit', limitText)
+        sink(target, 'X-RateLimit-Remaining', String(remaining))
+        sink(target, 'X-RateLimit-Reset', String(Math.ceil(resetAt / 1000)))
       }
+    }
 
-      if (!allowed) {
-        if (retryAfterHeader) {
-          c.header('Retry-After', String(resetIn))
+    // Writes headers and, when over the limit, builds the 429. Returns undefined when the request may continue.
+    const apply = (c: Context, key: string, count: number, resetAt: number): Response | undefined => {
+      writeHeaders(c, setHeader, Math.max(0, limit - count), resetAt)
+
+      if (count <= limit) return undefined
+
+      const resetIn = Math.ceil((resetAt - Date.now()) / 1000)
+      // Body first: a formatter that throws goes to onStoreError before anything of the 429 is set
+      const body = buildResponseBody(responseConfig, { limit, remaining: 0, resetIn, resetAt, key })
+      if (retryAfterHeader) {
+        c.header('Retry-After', String(resetIn))
+      }
+      const response = c.json(body, 429)
+      logBlocked(logger, key, limit, resetIn)
+      return response
+    }
+
+    return createMiddleware(async (c, next) => {
+      // Errors thrown by skip propagate to Hono's error handling, as before
+      if (skipFn) {
+        let skipped = skipFn(c)
+        if (skipped !== true && skipped !== false) skipped = await skipped
+        if (skipped) {
+          await next()
+          return
         }
-        const body = buildResponseBody(responseConfig, {
-          limit, remaining: 0, resetIn, resetAt: result.resetAt, key
-        })
-        return c.json(body, 429)
       }
 
+      let blocked: Response | undefined
+      let count: number
+      let resetAt: number
+      try {
+        let key = keyFn ? keyFn(c) : getDefaultKey(c)
+        if (typeof key !== 'string') key = await key
+        let result = counter.hit(key, windowMs, limit)
+        if (typeof (result as Promise<StoreResult>).then === 'function') result = await result
+        // Read at once: a synchronous store may reuse one result object for the next request
+        count = (result as StoreResult).count
+        resetAt = (result as StoreResult).resetAt
+        blocked = apply(c, key, count, resetAt)
+      } catch (error) {
+        // Errors from the key function, the store or the response formatter
+        let action = onStoreError(error as Error, c)
+        if (typeof action !== 'string') action = await action
+        logStoreError(logger, error, action)
+        if (action === 'deny') {
+          return c.json({ hitlimit: true, message: 'Rate limit error' }, 429)
+        }
+        await next()
+        return
+      }
+
+      if (blocked) return blocked
       await next()
+      // A Response the handler built itself: give it the headers too
+      if (marker !== null && c.res?.headers.has(marker) === false) {
+        const remaining = Math.max(0, limit - count)
+        addHeaders(c, (headers) => writeHeaders(headers, setWebHeader, remaining, resetAt))
+      }
     })
   }
 
-  // Full path: async with checkLimit
+  const refunds = !!config.refundWhen
+  const queued = !!config.queue
+
+  // Full path: tiers, ban, group, limits, a cost function or skipSuccessful/FailedRequests
   return createMiddleware(async (c, next) => {
     if (config.skip) {
       const shouldSkip = await config.skip(c)
@@ -84,23 +208,84 @@ export function hitlimit(options: HitLimitOptions<Context> = {}) {
       }
     }
 
+    let receipt: Receipt | undefined
+    let headers: Record<string, string> | undefined
     try {
-      const result = await checkLimit(config, c)
+      // queue: a request that would be blocked waits; a client that disconnects leaves the queue
+      const result = await checkLimit(config, c, queued ? signalHook(c.req.raw.signal) : undefined)
 
-      for (const [key, value] of Object.entries(result.headers)) {
-        c.header(key, value)
+      headers = result.headers
+      for (const key in headers) {
+        c.header(key, headers[key])
       }
 
       if (!result.allowed) {
+        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
         return c.json(result.body, 429)
       }
+      if (refunds) receipt = receiptOf(result)
     } catch (error) {
       const action = await config.onStoreError(error as Error, c)
+      logStoreError(logger, error, action)
       if (action === 'deny') {
         return c.json({ hitlimit: true, message: 'Rate limit error' }, 429)
       }
     }
 
-    await next()
+    if (receipt === undefined) {
+      await next()
+    } else {
+      // skipSuccessfulRequests / skipFailedRequests: refund once the handler's status is known.
+      // A request the client aborted meanwhile is not refunded.
+      try {
+        await next()
+      } catch (error) {
+        if (!c.req.raw.signal?.aborted) settle(config, receipt, statusOfError(error))
+        throw error
+      }
+      if (!c.req.raw.signal?.aborted) settle(config, receipt, c.res.status)
+    }
+    // A Response the handler built itself: give it the headers too
+    if (headers !== undefined) {
+      const all = headers
+      let marker: string | undefined
+      for (const name in all) { marker = name; break }
+      if (marker !== undefined && c.res?.headers.has(marker) === false) {
+        addHeaders(c, (target) => { for (const name in all) target.set(name, all[name]) })
+      }
+    }
   })
+}
+
+/** The header that tells whether a response already has the rate limit headers; null when none are sent. */
+function markerHeader(standard: StandardHeadersMode, legacy: boolean): string | null {
+  if (standard === true || standard === 'draft-6') return 'RateLimit-Remaining'
+  if (standard === 'draft-7' || standard === 'draft-8') return 'RateLimit'
+  return legacy ? 'X-RateLimit-Remaining' : null
+}
+
+const setWebHeader: HeaderSink<Headers> = (headers, name, value) => { headers.set(name, value) }
+
+/**
+ * Adds headers to the Response the handler returned. A Response built with `new Response()`
+ * does not include what `c.header()` set before the handler ran, so they are written onto it
+ * here. A Response with immutable headers (`Response.redirect()`, a `fetch()` result) is
+ * copied first.
+ */
+function addHeaders(c: Context, write: (headers: Headers) => void): void {
+  const res = c.res
+  try {
+    write(res.headers)
+    return
+  } catch {
+    // immutable headers: copy the Response below
+  }
+  let copy: Response
+  try {
+    copy = new Response(res.body, res)
+  } catch {
+    return // a status a Response cannot be built with (101): leave it as it is
+  }
+  write(copy.headers)
+  c.res = copy
 }

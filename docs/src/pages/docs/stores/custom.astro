@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Custom Rate Limit Stores - hitlimit | Build Your Own Storage Backend"
-  description="Create custom rate limit stores for MongoDB, PostgreSQL, DynamoDB, or any database. Simple Store interface with increment and reset methods. Full TypeScript support."
+  title="Build a Custom Rate Limit Store | hitlimit"
+  description="Write your own hitlimit store for any database: implement hit() and reset(), optionally peek(), cost support, shutdown() and the ban methods, with TypeScript types."
   keywords="custom rate limit store, mongodb rate limiter, postgresql rate limit, dynamodb rate limiting, custom storage backend, rate limit interface, database rate limiter, build rate limit store"
 >
   <h1>Custom Stores</h1>
@@ -15,16 +15,156 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitStore {"{"}
-  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
+  <span class="fn">hit</span>(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;StoreResult&gt; | StoreResult
   <span class="fn">reset</span>(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
   <span class="fn">shutdown</span>?(): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  isSync?: <span class="str">boolean</span>
+
+  <span class="cm">// Optional — needed by features that count more or less than 1, or read without counting</span>
+  supportsCost?: <span class="str">boolean</span>
+  <span class="fn">peek</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;StoreResult | <span class="kw">null</span>&gt; | StoreResult | <span class="kw">null</span>
+
+  <span class="cm">// Optional — needed for the token bucket algorithm</span>
+  <span class="fn">hitBucket</span>?(key: <span class="str">string</span>, capacity: <span class="str">number</span>, refillPerMs: <span class="str">number</span>, cost: <span class="str">number</span>): <span class="fn">Promise</span>&lt;BucketResult&gt; | BucketResult
+
+  <span class="cm">// Optional — the sliding window in one call (without it: built from hit + peek)</span>
+  <span class="fn">hitSliding</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, cost: <span class="str">number</span>, window?: <span class="str">number</span>): <span class="fn">Promise</span>&lt;SlidingResult&gt; | SlidingResult
+
+  <span class="cm">// Optional — needed for the `ban` option</span>
+  <span class="fn">isBanned</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">boolean</span>&gt; | <span class="str">boolean</span>
+  <span class="fn">banExpiresAt</span>?(key: <span class="str">string</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span> | <span class="kw">null</span>&gt; | <span class="str">number</span> | <span class="kw">null</span>
+  <span class="fn">ban</span>?(key: <span class="str">string</span>, durationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">void</span>&gt; | <span class="str">void</span>
+  <span class="fn">recordViolation</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;<span class="str">number</span>&gt; | <span class="str">number</span>
+  <span class="fn">hitWithBan</span>?(key: <span class="str">string</span>, windowMs: <span class="str">number</span>, limit: <span class="str">number</span>, banThreshold: <span class="str">number</span>, banDurationMs: <span class="str">number</span>): <span class="fn">Promise</span>&lt;HitWithBanResult&gt; | HitWithBanResult
 {"}"}
 
 <span class="kw">interface</span> StoreResult {"{"}
   count: <span class="str">number</span>
   resetAt: <span class="str">number</span>
+{"}"}
+
+<span class="kw">interface</span> BucketResult {"{"}
+  allowed: <span class="str">boolean</span>
+  tokens: <span class="str">number</span>        <span class="cm">// left after the call, unrounded</span>
+  retryAfterMs: <span class="str">number</span>  <span class="cm">// 0 when allowed</span>
+{"}"}
+
+<span class="kw">interface</span> SlidingResult {"{"}
+  allowed: <span class="str">boolean</span>
+  current: <span class="str">number</span>    <span class="cm">// the current window's count after the call</span>
+  previous: <span class="str">number</span>   <span class="cm">// the previous window's count</span>
+  window: <span class="str">number</span>     <span class="cm">// floor(now / windowMs)</span>
+  elapsedMs: <span class="str">number</span>  <span class="cm">// now - window * windowMs</span>
 {"}"}</code></pre>
   </div>
+
+  <p>Only <code>hit()</code> and <code>reset()</code> are required. To support the <code>ban</code> option, also implement <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code> (or <code>hitWithBan()</code>); otherwise <code>ban</code> throws a <code>ConfigError</code> at start-up (<code>hitWithBan()</code> alone is enough only for the default fixed window: <code>ban</code> together with <code>cost</code>, <code>limits</code>, <code>queue</code> or another <code>algorithm</code> needs <code>isBanned()</code>, <code>ban()</code> and <code>recordViolation()</code>). Add <code>banExpiresAt(key)</code> too (the ms timestamp the ban ends, or <code>null</code>): hitlimit then calls it instead of <code>isBanned()</code>, so a request that arrives while the key is banned gets the time left as its <code>Retry-After</code>. Without it, hitlimit reports the full ban duration, the latest the ban can end. Set <code>isSync = true</code> only if <code>hit()</code> returns a <code>StoreResult</code> directly rather than a <code>Promise</code>.</p>
+
+  <h2 id="cost-and-peek">Cost and peek</h2>
+
+  <p>Some features count a request as more (or less) than 1, or read a counter without counting. They need two more things from a store, and every built-in store has both:</p>
+
+  <ul>
+    <li><strong><code>supportsCost: true</code></strong> — set it when <code>hit()</code> honours its 4th argument, <code>cost</code> (an integer, default <code>1</code>):
+      <ul>
+        <li><code>cost &gt; 0</code> adds <code>cost</code>. An unknown or expired key starts a new window with <code>count: cost</code>.</li>
+        <li><code>cost === 0</code> returns the live window's <code>{"{"} count, resetAt {"}"}</code> without changing it.</li>
+        <li><code>cost &lt; 0</code> is a refund: it subtracts from a live window, never below 0, and keeps its <code>resetAt</code>.</li>
+        <li>For <code>0</code> and negative costs, an unknown or expired key returns <code>{"{"} count: 0, resetAt: now + windowMs {"}"}</code> and creates nothing.</li>
+      </ul>
+    </li>
+    <li><strong><code>peek(key)</code></strong> — returns the live window's <code>{"{"} count, resetAt {"}"}</code>, or <code>null</code> when the key was never hit, has expired or was reset. It must never create or change anything.</li>
+  </ul>
+
+  <p>A store written for 1.x has neither and keeps working for everything it did before. If you turn on a feature that needs one of them, hitlimit throws a <code>ConfigError</code> at start-up that names the feature and what to add to your store — it never miscounts at request time. Make both atomic, like <code>hit()</code>: a refund that races a hit must not lose either update.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> <span class="kw">type</span> {"{"} HitLimitStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+
+<span class="kw">export function</span> <span class="fn">myStore</span>(): HitLimitStore {"{"}
+  <span class="kw">const</span> data = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} count: <span class="str">number</span>; resetAt: <span class="str">number</span> {"}"}&gt;()
+  <span class="kw">const</span> live = (key: <span class="str">string</span>) =&gt; {"{"}
+    <span class="kw">const</span> entry = data.<span class="fn">get</span>(key)
+    <span class="kw">return</span> entry &amp;&amp; Date.<span class="fn">now</span>() &lt; entry.resetAt ? entry : <span class="kw">undefined</span>
+  {"}"}
+
+  <span class="kw">return</span> {"{"}
+    supportsCost: <span class="kw">true</span>,
+
+    <span class="fn">hit</span>(key, windowMs, _limit, cost = <span class="num">1</span>) {"{"}
+      <span class="kw">const</span> entry = <span class="fn">live</span>(key)
+      <span class="kw">if</span> (entry) {"{"}
+        entry.count = Math.<span class="fn">max</span>(<span class="num">0</span>, entry.count + cost)
+        <span class="kw">return</span> {"{"} count: entry.count, resetAt: entry.resetAt {"}"}
+      {"}"}
+      <span class="kw">const</span> resetAt = Date.<span class="fn">now</span>() + windowMs
+      <span class="kw">if</span> (cost &lt;= <span class="num">0</span>) <span class="kw">return</span> {"{"} count: <span class="num">0</span>, resetAt {"}"}  <span class="cm">// read or refund: start nothing</span>
+      data.<span class="fn">set</span>(key, {"{"} count: cost, resetAt {"}"})
+      <span class="kw">return</span> {"{"} count: cost, resetAt {"}"}
+    {"}"},
+
+    <span class="fn">peek</span>(key) {"{"}
+      <span class="kw">const</span> entry = <span class="fn">live</span>(key)
+      <span class="kw">return</span> entry ? {"{"} count: entry.count, resetAt: entry.resetAt {"}"} : <span class="kw">null</span>
+    {"}"},
+
+    <span class="fn">reset</span>(key) {"{"}
+      data.<span class="fn">delete</span>(key)
+    {"}"}
+  {"}"}
+{"}"}</code></pre>
+  </div>
+
+  <h2 id="token-bucket">Token bucket: hitBucket</h2>
+
+  <p>The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>. Every built-in store has it; with a custom store that lacks it, <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. It returns <code>{"{"} allowed, tokens, retryAfterMs {"}"}</code> and must follow these rules:</p>
+
+  <ul>
+    <li>A bucket holds at most <code>capacity</code> tokens and starts full. It refills continuously at <code>refillPerMs</code> tokens per millisecond; keep fractional tokens, and never go above <code>capacity</code>.</li>
+    <li><code>cost &gt; 0</code>: allowed when the bucket holds at least <code>cost</code> tokens, which are then taken. A denied request takes nothing.</li>
+    <li><code>cost === 0</code> reads the bucket: always allowed, and it never creates or changes anything.</li>
+    <li><code>cost &lt; 0</code> is a refund: it puts <code>-cost</code> tokens back, never above <code>capacity</code>.</li>
+    <li><code>cost &gt; capacity</code> can never fit: deny it with <code>retryAfterMs = Math.ceil(capacity / refillPerMs)</code>, the time a full refill takes (a finite value, safe for headers and dates).</li>
+    <li><code>tokens</code> is what the bucket holds after the call, unrounded. <code>retryAfterMs</code> is <code>0</code> when allowed, otherwise the whole number of milliseconds until the bucket holds <code>cost</code> tokens (at least 1).</li>
+    <li>Keep bucket state apart from the fixed-window counters (<code>hit()</code> may use the same key), and let <code>reset(key)</code> clear it. A missing bucket is a full one, so state can expire once the bucket would be full again.</li>
+  </ul>
+
+  <p>Read, decide and write in one atomic step (a Lua script, a transaction, a single upsert): two requests that race must never both take the last token. Use the database server's clock when every app server shares the store.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">const</span> buckets = <span class="kw">new</span> <span class="fn">Map</span>&lt;<span class="str">string</span>, {"{"} tokens: <span class="str">number</span>; at: <span class="str">number</span> {"}"}&gt;()
+
+<span class="fn">hitBucket</span>(key, capacity, refillPerMs, cost) {"{"}
+  <span class="kw">const</span> now = Date.<span class="fn">now</span>()
+  <span class="kw">const</span> state = buckets.<span class="fn">get</span>(key)
+  <span class="kw">const</span> tokens = state ? Math.<span class="fn">min</span>(capacity, state.tokens + (now - state.at) * refillPerMs) : capacity
+  <span class="kw">if</span> (tokens &lt; cost) {"{"}
+    <span class="kw">const</span> retryAfterMs = cost &gt; capacity
+      ? Math.<span class="fn">ceil</span>(capacity / refillPerMs)
+      : Math.<span class="fn">max</span>(<span class="num">1</span>, Math.<span class="fn">ceil</span>((cost - tokens) / refillPerMs))
+    <span class="kw">return</span> {"{"} allowed: <span class="kw">false</span>, tokens, retryAfterMs {"}"}   <span class="cm">// takes nothing</span>
+  {"}"}
+  <span class="kw">if</span> (cost === <span class="num">0</span>) <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens, retryAfterMs: <span class="num">0</span> {"}"}  <span class="cm">// a read</span>
+  <span class="kw">const</span> left = Math.<span class="fn">min</span>(capacity, tokens - cost)
+  <span class="kw">if</span> (left &gt;= capacity) buckets.<span class="fn">delete</span>(key)  <span class="cm">// full again: nothing to keep</span>
+  <span class="kw">else</span> buckets.<span class="fn">set</span>(key, {"{"} tokens: left, at: now {"}"})
+  <span class="kw">return</span> {"{"} allowed: <span class="kw">true</span>, tokens: left, retryAfterMs: <span class="num">0</span> {"}"}
+{"}"}</code></pre>
+  </div>
+
+  <h2 id="sliding-window">Sliding window: hitSliding</h2>
+
+  <p><code>algorithm: 'sliding-window'</code> works on any store with <code>peek</code> and <code>supportsCost</code>: hitlimit counts each clock-aligned window under its own key and reads the previous one. A store can do it in one call instead with <code>hitSliding(key, windowMs, limit, cost, window?)</code>, which hitlimit uses whenever it is there. A store with <code>hitSliding</code> needs neither <code>peek</code> nor <code>supportsCost</code> for the sliding window itself (nor for <code>limiter.get()</code>); other options still check for them at start-up (<code>limits</code> needs both, <code>cost</code>, <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> and <code>queue</code> need <code>supportsCost</code>):</p>
+
+  <ul>
+    <li>Keep per key the index of the current window (<code>w = Math.floor(now / windowMs)</code>), its count and the previous window's count. When time moves one window on, the current count becomes the previous one; after a longer gap, or when <code>windowMs</code> changes, both are 0.</li>
+    <li><code>cost &gt; 0</code>: allowed when <code>Math.floor(previous * (1 - elapsedMs / windowMs) + (current + cost)) &lt;= limit</code>, where <code>elapsedMs = now - w * windowMs</code>; then add <code>cost</code> to the current count. A denied request counts nothing.</li>
+    <li><code>cost === 0</code> reads: <code>allowed</code> says whether the estimate fits, and nothing is created or changed.</li>
+    <li><code>cost &lt; 0</code> is a refund for window <code>window</code> (the one an earlier call returned; default the current one): subtract from the current count if that is still the current window, from the previous count if time has moved one window on, otherwise do nothing. Never below 0.</li>
+    <li>Return the counts after the call with <code>window</code> and <code>elapsedMs</code>; hitlimit works out the headers and <code>Retry-After</code> from them. Keep the state apart from the fixed-window counters and let <code>reset(key)</code> clear it; it can expire two windows after the current one started.</li>
+  </ul>
+
+  <p>Read, decide and write in one atomic step, as for <code>hitBucket</code>. A store shared by several app servers should place windows by the database server's clock, so they all agree where a window starts.</p>
 
   <h2 id="basic-example">Basic Example</h2>
 
@@ -110,8 +250,8 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
       `</span>, [key, resetAt, now])
 
       <span class="kw">return</span> {"{"}
-        count: result.rows[<span class="num">0</span>].count,
-        resetAt: result.rows[<span class="num">0</span>].reset_at
+        count: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].count),
+        resetAt: <span class="fn">Number</span>(result.rows[<span class="num">0</span>].reset_at)  <span class="cm">// pg returns BIGINT as a string</span>
       {"}"}
     {"}"},
 

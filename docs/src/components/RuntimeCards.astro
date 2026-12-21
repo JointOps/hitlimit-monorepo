@@ -1,10 +1,16 @@
 ---
-import { bench, formatOpsPlus } from '../data/benchmarks';
+import BenchmarkNote from './BenchmarkNote.astro';
+import { bench, formatOpsMeasured, formatBytes, result } from '../data/benchmarks';
 
-const nodeOpsPlus = formatOpsPlus(bench.node.memory.singleIp.opsPerSec);
-const bunOpsPlus = formatOpsPlus(bench.bun.memory.singleIp.opsPerSec);
-const nodeBundleSize = bench.bundleSize.node.core;
-const bunBundleSize = bench.bundleSize.bun.core;
+// hitlimit through a framework, memory store, 10K unique IPs ("—" if not measured)
+const expressOps = result('node', 'express', 'hitlimit', 'memory');
+const elysiaOps = result('bun', 'elysia', 'hitlimit', 'memory');
+const nodeOps = expressOps ? formatOpsMeasured(expressOps) : '—';
+const bunOps = elysiaOps ? formatOpsMeasured(elysiaOps) : '—';
+const nodeBundle = bench.bundleSize.node;
+const bunBundle = bench.bundleSize.bun;
+const nodeBundleSize = nodeBundle ? formatBytes(nodeBundle.indexJs.gzipBytes) : '—';
+const bunBundleSize = bunBundle ? formatBytes(bunBundle.indexJs.gzipBytes) : '—';
 ---
 
 <section class="py-24 px-4 section-divider">
@@ -14,13 +20,13 @@ const bunBundleSize = bench.bundleSize.bun.core;
         One library, <span class="gradient-text">every runtime</span>
       </h2>
       <p class="text-lg text-[var(--color-text-secondary)] max-w-2xl mx-auto">
-        Same API on both runtimes. Switch between Node.js and Bun without changing your rate limiting code.
+        Same options on both runtimes. Switch between Node.js and Bun and keep the same limit configuration; only the import and entry point change.
       </p>
     </div>
 
     <div class="grid md:grid-cols-2 gap-8 reveal-stagger">
       <!-- Node.js Card -->
-      <a href="/docs/quick-start" class="reveal-child group runtime-card runtime-card-node block relative p-8 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl no-underline">
+      <a href="/docs/quick-start" class="reveal-child group runtime-card runtime-card-node block relative p-6 sm:p-8 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl no-underline">
         <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-[var(--color-runtime-node-bg)] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
         <div class="relative">
           <!-- Logo + Name -->
@@ -43,26 +49,29 @@ const bunBundleSize = bench.bundleSize.bun.core;
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-orange-400"></span>Hono</span>
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-red-500"></span>NestJS</span>
             <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-green-500"></span>Node.js HTTP</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-gray-300"></span>Koa</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-yellow-400"></span>h3</span>
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-white/5 border border-[var(--color-border)] text-xs font-medium text-[var(--color-text-secondary)]"><span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>Web Request/Response</span>
           </div>
 
           <!-- Stats -->
-          <div class="grid grid-cols-3 gap-4 mb-6">
+          <div class="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
             <div>
-              <div class="text-2xl font-black text-[var(--color-runtime-node)]">{nodeOpsPlus}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">ops/sec</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-node)]">{nodeOps}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">ops/sec, Express</div>
             </div>
             <div>
-              <div class="text-2xl font-black text-white">5</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">8</div>
               <div class="text-xs text-[var(--color-text-muted)]">adapters</div>
             </div>
             <div>
-              <div class="text-2xl font-black text-white">{nodeBundleSize}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">core bundle</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">{nodeBundleSize}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">index.js, gzipped</div>
             </div>
           </div>
 
           <!-- Install command -->
-          <div class="flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-bg-elevated)] border border-[var(--color-border)] font-mono text-sm">
+          <div class="flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-bg-elevated)] border border-[var(--color-border)] font-mono text-xs min-[375px]:text-sm">
             <span class="text-[var(--color-text-muted)]">$</span>
             <span class="text-[var(--color-text-secondary)]">npm i @joint-ops/hitlimit</span>
           </div>
@@ -78,7 +87,7 @@ const bunBundleSize = bench.bundleSize.bun.core;
       </a>
 
       <!-- Bun Card -->
-      <a href="/docs/bun/quick-start" class="reveal-child group runtime-card runtime-card-bun block relative p-8 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl no-underline">
+      <a href="/docs/bun/quick-start" class="reveal-child group runtime-card runtime-card-bun block relative p-6 sm:p-8 rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg-surface)] transition-all duration-500 hover:-translate-y-2 hover:shadow-2xl no-underline">
         <div class="absolute inset-0 rounded-2xl bg-gradient-to-br from-[var(--color-runtime-bun-bg)] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
         <div class="relative">
           <!-- Logo + Name -->
@@ -102,23 +111,23 @@ const bunBundleSize = bench.bundleSize.bun.core;
           </div>
 
           <!-- Stats -->
-          <div class="grid grid-cols-3 gap-4 mb-6">
+          <div class="grid grid-cols-3 gap-2 sm:gap-4 mb-6">
             <div>
-              <div class="text-2xl font-black text-[var(--color-runtime-bun)]">{bunOpsPlus}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">ops/sec</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-[var(--color-runtime-bun)]">{bunOps}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">ops/sec, Elysia</div>
             </div>
             <div>
-              <div class="text-2xl font-black text-white">3</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">3</div>
               <div class="text-xs text-[var(--color-text-muted)]">adapters</div>
             </div>
             <div>
-              <div class="text-2xl font-black text-white">{bunBundleSize}</div>
-              <div class="text-xs text-[var(--color-text-muted)]">core bundle</div>
+              <div class="text-lg min-[375px]:text-xl sm:text-2xl font-black text-white">{bunBundleSize}</div>
+              <div class="text-xs text-[var(--color-text-muted)]">index.js, gzipped</div>
             </div>
           </div>
 
           <!-- Install command -->
-          <div class="flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-bg-elevated)] border border-[var(--color-border)] font-mono text-sm">
+          <div class="flex items-center gap-2 px-4 py-3 rounded-xl bg-[var(--color-bg-elevated)] border border-[var(--color-border)] font-mono text-xs min-[375px]:text-sm">
             <span class="text-[var(--color-text-muted)]">$</span>
             <span class="text-[var(--color-text-secondary)]">bun add @joint-ops/hitlimit-bun</span>
           </div>
@@ -135,8 +144,14 @@ const bunBundleSize = bench.bundleSize.bun.core;
     </div>
 
     <p class="text-center text-sm text-[var(--color-text-muted)] mt-8">
-      Not sure which to use? Both share the same API. Start with your runtime and switch anytime.
+      Not sure which to use? Both share the same options; the entry points differ per runtime. Start with your runtime.
     </p>
+    <div class="max-w-2xl mx-auto mt-4 text-center">
+      <p class="text-xs text-[var(--color-text-muted)]">
+        ops/sec: hitlimit on the memory store with {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs, through Express (Node.js) and Elysia (Bun). Size: <code>dist/index.js</code> of each package, gzipped; it imports other files from <code>dist/</code>.
+      </p>
+      <BenchmarkNote variant="compact" />
+    </div>
   </div>
 </section>
 

@@ -4,8 +4,8 @@ import Tabs from '../../../components/Tabs.astro';
 ---
 
 <DocsLayout
-  title="Node.js HTTP Rate Limiter - hitlimit | Raw HTTP Server Rate Limiting"
-  description="Node.js HTTP server rate limiting with hitlimit. Protect your APIs without frameworks using the raw http module. High-performance request throttling with memory, SQLite, or Redis stores."
+  title="Node.js HTTP Server Rate Limiting | hitlimit"
+  description="Rate limit a plain Node.js http server with createHitLimit(): check each request, send the 429 body and headers, use custom keys and shared stores."
   keywords="nodejs rate limit, node http rate limiter, nodejs api protection, http server rate limiting, node request throttling, nodejs brute force protection, raw http rate limit, nodejs middleware"
 >
   <h1>Node.js HTTP Adapter</h1>
@@ -53,6 +53,16 @@ import Tabs from '../../../components/Tabs.astro';
 server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
   </div>
 
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>The default key is the socket address (<code>req.socket.remoteAddress</code>); IPv6 clients are counted by their /56 network (<a href="/docs/configuration/options#ipv6-subnet">ipv6Subnet</a>). Behind a proxy, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"})</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
+
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <p>Rate limit by custom identifiers:</p>
@@ -63,7 +73,8 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
   window: <span class="str">'1m'</span>,
   key: (req) => {"{"}
     <span class="cm">// Extract API key from header</span>
-    <span class="kw">return</span> req.headers[<span class="str">'x-api-key'</span>] || <span class="fn">getClientIp</span>(req)
+    <span class="cm">// (fall back to the socket address, which is also the default key)</span>
+    <span class="kw">return</span> <span class="fn">String</span>(req.headers[<span class="str">'x-api-key'</span>] ?? req.socket.remoteAddress ?? <span class="str">'unknown'</span>)
   {"}"}
 {"}"})</code></pre>
   </div>
@@ -110,11 +121,35 @@ server.<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre
 console.<span class="fn">log</span>(result)
 <span class="cm">// {"{"}
 //   allowed: true,
-//   info: {"{"} limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000, key: '...' {"}"},
+//   info: {"{"} limit: 100, remaining: 73, resetIn: 45, resetAt: 1640000000000, key: '...' {"}"},
 //   headers: {"{"} 'RateLimit-Limit': '100', ... {"}"},
 //   body: {"{"}{"}"}
 // {"}"}</span></code></pre>
   </div>
+
+  <p><code>info.resetAt</code> is a Unix timestamp in milliseconds. The <code>RateLimit-Reset</code> and <code>X-RateLimit-Reset</code> headers carry the same moment in seconds.</p>
+
+  <h2 id="get-reset">Reading, Resetting and Refunding</h2>
+
+  <p><code>createHitLimit()</code> returns <code>check(req)</code>, <code>get(keyOrReq)</code>, <code>reset(keyOrReq)</code> and <code>refund(req, status?)</code>. <code>check()</code> never sees your response, so with <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> report the status with <code>refund()</code>:</p>
+
+  <div class="code-block">
+    <pre><code>{`const limiter = createHitLimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+http.createServer(async (req, res) => {
+  const result = await limiter.check(req)
+  if (!result.allowed) { res.writeHead(429, result.headers); return res.end(JSON.stringify(result.body)) }
+
+  const ok = await checkPassword(req)
+  res.writeHead(ok ? 200 : 401).end()
+  await limiter.refund(req, res.statusCode)   // refunded only when the login succeeded
+})
+
+await limiter.get('203.0.113.7')     // the default key is the socket address (an IPv6 client's /56 network: ipv6Subnet(ip))
+await limiter.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <p><code>@joint-ops/hitlimit/node</code> has no middleware; the Express <code>hitlimit()</code> middleware from <code>@joint-ops/hitlimit</code> refunds on its own, when the response finishes. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

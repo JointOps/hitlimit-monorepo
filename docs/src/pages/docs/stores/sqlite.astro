@@ -1,17 +1,18 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="SQLite Store - hitlimit | Persistent Rate Limiting with SQLite"
-  description="Persistent rate limiting with SQLite. Data survives restarts, WAL mode for performance. better-sqlite3 on Node.js, native bun:sqlite on Bun. Perfect for single-server production deployments."
+  title="SQLite Rate Limit Store for Node.js and Bun | hitlimit"
+  description="Persist rate limit counts in SQLite: better-sqlite3 on Node.js, built-in bun:sqlite on Bun. Counts survive restarts on a single server."
   keywords="sqlite rate limit, better-sqlite3 rate limiter, bun:sqlite rate limit, persistent rate limiting, local database rate limit, serverless rate limit"
 >
   <h1>SQLite Store</h1>
 
-  <p>The SQLite store provides persistent rate limit storage using a local SQLite database. Perfect for single-server deployments that need data to survive restarts.</p>
+  <p>The SQLite store provides persistent rate limit storage using a local SQLite database file. Perfect for single-server deployments that need data to survive restarts. Persistence requires a file <code>path</code> — the default <code>':memory:'</code> database is lost on restart.</p>
 
   <h2 id="installation">Installation</h2>
 
@@ -36,7 +37,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/sqlite&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { sqliteStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/sqlite&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">sqliteStore</span>({\n    path: <span class="str">&#39;./rate-limits.db&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -47,7 +48,7 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
         <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
       </thead>
       <tbody>
-        <tr><td><code>path</code></td><td>string</td><td>':memory:'</td><td>Path to SQLite database file</td></tr>
+        <tr><td><code>path</code></td><td>string</td><td>':memory:'</td><td>Path to SQLite database file. The default <code>':memory:'</code> is not persistent.</td></tr>
       </tbody>
     </table>
   </div>
@@ -72,28 +73,32 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
 
   <div data-runtime-content="node">
     <ul>
-      <li><strong>Speed:</strong> Fast — local file I/O with WAL mode (~{formatOps(bench.node.sqlite.multi10k.opsPerSec)} ops/sec)</li>
-      <li><strong>Persistence:</strong> Data survives restarts</li>
+      <li><strong>Speed:</strong> Local file I/O with WAL mode. <StoreSpeed store="sqlite" runtime="node" /></li>
+      <li><strong>Persistence:</strong> Data survives restarts when <code>path</code> points to a file</li>
       <li><strong>Scalability:</strong> Single server only</li>
       <li><strong>Dependencies:</strong> Requires <code>better-sqlite3</code></li>
+      <li><strong>Bans:</strong> With the <code>ban</code> option, the ban check, hit and violation run in one transaction, and banned clients see the real time left on their ban</li>
     </ul>
   </div>
 
   <div data-runtime-content="bun">
     <ul>
-      <li><strong>Speed:</strong> {formatOps(bench.bun.sqlite.multi10k.opsPerSec)} ops/sec ({formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs)} latency) — near-memory performance</li>
+      <li><strong>Speed:</strong> Synchronous local file I/O. <StoreSpeed store="sqlite" runtime="bun" /></li>
       <li><strong>Zero dependencies:</strong> Uses native <code>bun:sqlite</code>, no packages to install</li>
       <li><strong>WAL mode:</strong> Write-Ahead Logging enabled automatically for concurrent read/write performance</li>
       <li><strong>Synchronous operations:</strong> Uses <code>isSync = true</code> for maximum Bun performance</li>
+      <li><strong>Bans:</strong> With the <code>ban</code> option, the ban check, hit and violation run in one transaction, and banned clients see the real time left on their ban</li>
     </ul>
   </div>
+
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 
   <ul>
     <li>Single-server production deployments</li>
     <li>When rate limits must persist across restarts</li>
-    <li>Edge or embedded environments where Redis is not available</li>
+    <li>Embedded or single-host environments where Redis is not available</li>
     <li>Serverless functions with persistent storage</li>
   </ul>
 
@@ -117,6 +122,24 @@ import { bench, formatOps, formatLatencyApprox } from '../../../data/benchmarks'
   key <span class="str">TEXT PRIMARY KEY</span>,
   count <span class="str">INTEGER NOT NULL DEFAULT</span> <span class="num">1</span>,
   reset_at <span class="str">INTEGER NOT NULL</span>
+)
+
+<span class="cm">-- sliding windows (hitSliding); added in 2.0</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_sliding (
+  key <span class="str">TEXT PRIMARY KEY</span>,
+  win <span class="str">INTEGER NOT NULL</span>,
+  ms <span class="str">INTEGER NOT NULL</span>,
+  curr <span class="str">INTEGER NOT NULL</span>,
+  prev <span class="str">INTEGER NOT NULL</span>,
+  expires_at <span class="str">INTEGER NOT NULL</span>
+)
+
+<span class="cm">-- token buckets (hitBucket); added in 2.0</span>
+<span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_buckets (
+  key <span class="str">TEXT PRIMARY KEY</span>,
+  tokens <span class="str">REAL NOT NULL</span>,
+  updated_at <span class="str">INTEGER NOT NULL</span>,
+  expires_at <span class="str">INTEGER NOT NULL</span>
 )</code></pre>
   </div>
 </DocsLayout>

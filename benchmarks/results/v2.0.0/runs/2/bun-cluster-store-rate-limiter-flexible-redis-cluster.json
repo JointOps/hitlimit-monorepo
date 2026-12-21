@@ -1,0 +1,181 @@
+{
+  "benchmark": {
+    "framework": "store",
+    "library": "rate-limiter-flexible",
+    "store": "redis-cluster",
+    "runtime": "bun"
+  },
+  "suite": "cluster",
+  "variants": [
+    {
+      "id": "fixed-window",
+      "label": "Fixed window",
+      "setup": "new RateLimiterRedis({ storeClient: new Cluster(nodes), points: 1000000, duration: 60 }).consume(key)"
+    }
+  ],
+  "environment": {
+    "runtimeVersion": "1.4.4",
+    "os": "Linux 6.18.44-fc-v3140",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpuCores": 4,
+    "memoryGB": 16,
+    "docker": false
+  },
+  "versions": {
+    "rate-limiter-flexible": "11.8.0",
+    "ioredis": "5.9.2"
+  },
+  "config": {
+    "warmupIterations": 5000,
+    "iterations": 50000,
+    "runs": 5,
+    "targetBatchNs": 100000,
+    "maxBatchSize": 1000,
+    "concurrencyLevels": [
+      16,
+      64
+    ]
+  },
+  "date": "2026-12-20T21:02:44.260Z",
+  "scenarios": {
+    "fixed-window/single-ip": {
+      "description": "Fixed window: Single IP, best cache locality",
+      "keys": 1,
+      "memoryMB": 1.06,
+      "batchSize": 1,
+      "runOpsPerSec": [
+        10474,
+        11416,
+        11929,
+        11508,
+        11582
+      ],
+      "opsPerSec": 11508,
+      "spreadPct": 12.6,
+      "latency": {
+        "avgNs": 88028,
+        "p50Ns": 80453,
+        "p95Ns": 118031,
+        "p99Ns": 183945,
+        "minNs": 25083,
+        "maxNs": 6769656
+      },
+      "stdDev": 54433.35,
+      "marginOfError": 213.38,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            83924,
+            88248,
+            88818,
+            81800,
+            87751
+          ],
+          "opsPerSec": 87751,
+          "spreadPct": 8,
+          "latency": {
+            "avgNs": 185825,
+            "p50Ns": 167291,
+            "p95Ns": 275542,
+            "p99Ns": 811942,
+            "minNs": 55242,
+            "maxNs": 3420419
+          },
+          "stdDev": 116209.89,
+          "marginOfError": 455.54
+        },
+        "64": {
+          "runOpsPerSec": [
+            126093,
+            121708,
+            122738,
+            127238,
+            122450
+          ],
+          "opsPerSec": 122738,
+          "spreadPct": 4.5,
+          "latency": {
+            "avgNs": 515413,
+            "p50Ns": 472905,
+            "p95Ns": 796196,
+            "p99Ns": 1433252,
+            "minNs": 152065,
+            "maxNs": 3511762
+          },
+          "stdDev": 203789.9,
+          "marginOfError": 798.86
+        }
+      }
+    },
+    "fixed-window/multi-ip-10k": {
+      "description": "Fixed window: 10,000 unique IPs, high traffic",
+      "keys": 10000,
+      "memoryMB": 0.94,
+      "batchSize": 2,
+      "runOpsPerSec": [
+        10597,
+        10213,
+        9680,
+        10420,
+        9875
+      ],
+      "opsPerSec": 10213,
+      "spreadPct": 9,
+      "latency": {
+        "avgNs": 98563,
+        "p50Ns": 93437,
+        "p95Ns": 126349,
+        "p99Ns": 247756,
+        "minNs": 27441,
+        "maxNs": 2631141
+      },
+      "stdDev": 42019.4,
+      "marginOfError": 232.94,
+      "concurrent": {
+        "16": {
+          "runOpsPerSec": [
+            59496,
+            62357,
+            72774,
+            80231,
+            75605
+          ],
+          "opsPerSec": 72774,
+          "spreadPct": 28.5,
+          "latency": {
+            "avgNs": 231073,
+            "p50Ns": 194445,
+            "p95Ns": 471924,
+            "p99Ns": 981877,
+            "minNs": 26036,
+            "maxNs": 5433944
+          },
+          "stdDev": 173025.29,
+          "marginOfError": 678.26
+        },
+        "64": {
+          "runOpsPerSec": [
+            85653,
+            89839,
+            90707,
+            79242,
+            88676
+          ],
+          "opsPerSec": 88676,
+          "spreadPct": 12.9,
+          "latency": {
+            "avgNs": 738129,
+            "p50Ns": 664238,
+            "p95Ns": 1522304,
+            "p99Ns": 2264956,
+            "minNs": 38270,
+            "maxNs": 7375073
+          },
+          "stdDev": 418723.89,
+          "marginOfError": 1641.4
+        }
+      }
+    }
+  }
+}

@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Social Platform Rate Limiting - hitlimit | Posts, Follows & Engagement"
-  description="Protect social features from spam and abuse. Rate limiting for posts, comments, follows, likes, and direct messages with anti-spam patterns."
+  title="Social App Rate Limiting: Posts and Follows | hitlimit"
+  description="Rate limit posts, comments, follows, likes and messages with hitlimit, with anti-spam patterns and trust-based limits."
   keywords="social media rate limit, post rate limiting, follow spam protection, comment throttling, dm rate limit, engagement spam prevention"
 >
   <h1>Social Platform Rate Limiting</h1>
@@ -39,15 +39,20 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 {"}"})
 
 <span class="cm">// Posts - moderate limit with verification bonus</span>
+<span class="cm">// `limit` must be a number; per-user limits come from tiers + a tier resolver</span>
 <span class="kw">export const</span> postLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
-  limit: (req) => {"{"}
-    <span class="cm">// Verified accounts get higher limits</span>
-    <span class="kw">if</span> (req.user?.verified) <span class="kw">return</span> <span class="num">50</span>
-    <span class="kw">if</span> (req.user?.premium) <span class="kw">return</span> <span class="num">25</span>
-    <span class="kw">return</span> <span class="num">10</span>
+  tiers: {"{"}
+    verified: {"{"} limit: <span class="num">50</span> {"}"},  <span class="cm">// Verified accounts get higher limits</span>
+    premium: {"{"} limit: <span class="num">25</span> {"}"},
+    standard: {"{"} limit: <span class="num">10</span> {"}"}
   {"}"},
-  window: <span class="str">'1h'</span>,
+  tier: (req) => {"{"}
+    <span class="kw">if</span> (req.user?.verified) <span class="kw">return</span> <span class="str">'verified'</span>
+    <span class="kw">if</span> (req.user?.premium) <span class="kw">return</span> <span class="str">'premium'</span>
+    <span class="kw">return</span> <span class="str">'standard'</span>
+  {"}"},
+  window: <span class="str">'1h'</span>,  <span class="cm">// used by tiers that don't set their own window</span>
   key: (req) => <span class="str">`post:</span>${"{"} req.user.id {"}"}<span class="str">`</span>,
   response: (info) => ({"{"}
     error: <span class="str">'POST_RATE_LIMITED'</span>,
@@ -105,10 +110,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     {"}"}
     <span class="kw">return</span> <span class="str">`dm:existing:</span>${"{"} req.user.id {"}"}<span class="str">`</span>
   {"}"},
-  limit: (req) => {"{"}
-    <span class="cm">// Stricter for new conversations (spam prevention)</span>
-    <span class="kw">return</span> req.body.existingThread ? <span class="num">100</span> : <span class="num">20</span>
+  <span class="cm">// Stricter for new conversations (spam prevention)</span>
+  tiers: {"{"}
+    newThread: {"{"} limit: <span class="num">20</span> {"}"},
+    existingThread: {"{"} limit: <span class="num">100</span> {"}"}
   {"}"},
+  tier: (req) => req.body.existingThread ? <span class="str">'existingThread'</span> : <span class="str">'newThread'</span>,
   response: () => ({"{"}
     error: <span class="str">'DM_RATE_LIMITED'</span>,
     message: <span class="str">'You\'ve sent too many messages. Please wait.'</span>
@@ -187,7 +194,8 @@ router.<span class="fn">get</span>(<span class="str">'/users/:id'</span>, limits
   {"}"})
 {"}"})
 
-<span class="cm">// Rate limit @mentions to prevent spam tagging</span>
+<span class="cm">// Rate limit posts that contain @mentions (20 such posts/hour).</span>
+<span class="cm">// This counts requests, not individual mentions.</span>
 <span class="kw">export const</span> mentionLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">20</span>,
@@ -200,11 +208,12 @@ router.<span class="fn">get</span>(<span class="str">'/users/:id'</span>, limits
   {"}"},
   response: () => ({"{"}
     error: <span class="str">'MENTION_RATE_LIMITED'</span>,
-    message: <span class="str">'You\'re mentioning too many people. Please slow down.'</span>
+    message: <span class="str">'You\'re posting mentions too often. Please slow down.'</span>
   {"}"})
 {"}"})
 
-<span class="cm">// Hashtag spam prevention</span>
+<span class="cm">// Hashtag spam prevention: posts with more than 5 hashtags are limited</span>
+<span class="cm">// to 50 per hour. This does not cap hashtags per post (validate that in your handler).</span>
 <span class="kw">export const</span> hashtagLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
   limit: <span class="num">50</span>,
@@ -212,11 +221,11 @@ router.<span class="fn">get</span>(<span class="str">'/users/:id'</span>, limits
   key: (req) => <span class="str">`hashtags:</span>${"{"} req.user.id {"}"}<span class="str">`</span>,
   skip: (req) => {"{"}
     <span class="kw">const</span> hashtags = (req.body.content.<span class="fn">match</span>(/#\w+/g) || []).length
-    <span class="kw">return</span> hashtags &lt;= <span class="num">5</span> <span class="cm">// Allow up to 5 hashtags per post</span>
+    <span class="kw">return</span> hashtags &lt;= <span class="num">5</span> <span class="cm">// Posts with up to 5 hashtags are not counted</span>
   {"}"},
   response: () => ({"{"}
     error: <span class="str">'HASHTAG_SPAM'</span>,
-    message: <span class="str">'Too many hashtags. Please use fewer hashtags in your posts.'</span>
+    message: <span class="str">'Too many hashtag-heavy posts. Please use fewer hashtags in your posts.'</span>
   {"}"})
 {"}"})</code></pre>
   </div>
@@ -248,27 +257,24 @@ router.<span class="fn">get</span>(<span class="str">'/users/:id'</span>, limits
   <span class="kw">return</span> <span class="str">'trusted'</span>
 {"}"}
 
-<span class="kw">const</span> limits: <span class="type">Record</span><<span class="type">TrustLevel</span>, <span class="type">number</span>> = {"{"}
-  new: <span class="num">5</span>,       <span class="cm">// Very strict for new accounts</span>
-  basic: <span class="num">15</span>,    <span class="cm">// Building trust</span>
-  trusted: <span class="num">30</span>,  <span class="cm">// Established users</span>
-  verified: <span class="num">100</span> <span class="cm">// Verified accounts</span>
-{"}"}
-
 <span class="kw">export const</span> tieredPostLimit = <span class="fn">hitlimit</span>({"{"}
   store: redis,
-  limit: (req) => limits[<span class="fn">getTrustLevel</span>(req.user)],
+  tiers: {"{"}
+    new: {"{"} limit: <span class="num">5</span> {"}"},        <span class="cm">// Very strict for new accounts</span>
+    basic: {"{"} limit: <span class="num">15</span> {"}"},     <span class="cm">// Building trust</span>
+    trusted: {"{"} limit: <span class="num">30</span> {"}"},   <span class="cm">// Established users</span>
+    verified: {"{"} limit: <span class="num">100</span> {"}"}  <span class="cm">// Verified accounts</span>
+  {"}"},
+  tier: (req) => <span class="fn">getTrustLevel</span>(req.user),
   window: <span class="str">'1h'</span>,
   key: (req) => <span class="str">`post:</span>${"{"} req.user.id {"}"}<span class="str">`</span>,
-  response: (info, req) => {"{"}
-    <span class="kw">const</span> trust = <span class="fn">getTrustLevel</span>(req.user)
-    <span class="kw">return</span> {"{"}
-      error: <span class="str">'POST_RATE_LIMITED'</span>,
-      message: <span class="str">`Posting limit reached. </span>${"{"} trust === <span class="str">'new'</span> ? <span class="str">'New accounts have lower limits.'</span> : <span class="str">''</span> {"}"}<span class="str">`</span>,
-      trustLevel: trust,
-      limit: limits[trust]
-    {"}"}
-  {"}"}
+  <span class="cm">// The formatter only receives info (no req); the resolved tier is info.tier</span>
+  response: (info) => ({"{"}
+    error: <span class="str">'POST_RATE_LIMITED'</span>,
+    message: <span class="str">`Posting limit reached. </span>${"{"} info.tier === <span class="str">'new'</span> ? <span class="str">'New accounts have lower limits.'</span> : <span class="str">''</span> {"}"}<span class="str">`</span>,
+    trustLevel: info.tier,
+    limit: info.limit
+  {"}"})
 {"}"})</code></pre>
   </div>
 

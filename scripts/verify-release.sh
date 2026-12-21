@@ -54,7 +54,8 @@ echo "  hitlimit:         $HITLIMIT_VERSION"
 echo "  hitlimit-bun:     $HITLIMIT_BUN_VERSION"
 
 if [ "$VERSION" != "$TYPES_VERSION" ] || [ "$VERSION" != "$HITLIMIT_VERSION" ] || [ "$VERSION" != "$HITLIMIT_BUN_VERSION" ]; then
-    echo -e "${YELLOW}Package versions don't match VERSION file${NC}"
+    echo -e "${RED}Package versions don't match VERSION file${NC}"
+    ERRORS=$((ERRORS + 1))
     echo "  Run: ./scripts/bump-version.sh"
 else
     echo -e "  ${GREEN}✓${NC} All versions match"
@@ -120,7 +121,7 @@ if [ $ERRORS -eq 0 ]; then
     echo ""
     echo "Next steps:"
     echo "  1. Review CHANGELOG.md"
-    echo "  2. Run: ./scripts/release.sh"
+    echo "  2. Run: ./scripts/release.sh (tags and pushes; GitHub Actions publishes)"
     exit 0
 else
     echo -e "${RED}============================================================${NC}"

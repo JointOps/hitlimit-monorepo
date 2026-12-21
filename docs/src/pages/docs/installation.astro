@@ -5,8 +5,8 @@ import RuntimeCodeTabs from '../../components/RuntimeCodeTabs.astro';
 ---
 
 <DocsLayout
-  title="Install hitlimit - npm Rate Limiter for Node.js, Express, NestJS, Bun"
-  description="Install hitlimit rate limiting package via npm, pnpm, yarn, or bun. Quick setup guide for Express.js, NestJS, Bun.serve, and Elysia applications with memory, SQLite, or Redis stores."
+  title="Install hitlimit for Node.js or Bun | hitlimit"
+  description="Install @joint-ops/hitlimit with npm, pnpm or yarn, or @joint-ops/hitlimit-bun with bun add, plus the optional peer packages each adapter and store needs."
   keywords="npm install hitlimit, rate limit npm, install rate limiter, express rate limit install, nestjs throttler install, bun rate limit, hitlimit-bun install, nodejs rate limiter setup"
 >
   <h1>Installation</h1>
@@ -55,10 +55,10 @@ console.<span class="fn">log</span>(<span class="str">'hitlimit-bun installed su
 
   <h2 id="stores">Optional Store Packages</h2>
 
-  <p>Install additional stores as needed:</p>
+  <p>hitlimit has no third-party runtime dependencies. Store drivers and framework integrations are optional peer dependencies. Install only the ones you use:</p>
 
-  <h3>Redis Store</h3>
-  <p>Install the <code>ioredis</code> peer dependency to use the Redis store:</p>
+  <h3>Redis, Valkey, DragonflyDB and KiviDB Stores</h3>
+  <p>Install the <code>ioredis</code> peer dependency. The Redis, Valkey, DragonflyDB and KiviDB stores all use it (KiviDB also needs a Lua-enabled server build):</p>
   <RuntimeCodeTabs
     node='npm install ioredis\n<span class="cm"># or: pnpm add ioredis</span>'
     bun='bun add ioredis'
@@ -70,19 +70,57 @@ console.<span class="fn">log</span>(<span class="str">'hitlimit-bun installed su
     bun='<span class="cm"># Built-in! Bun includes bun:sqlite natively.</span>\n<span class="cm"># No additional package needed.</span>'
   />
 
+  <h3>Postgres Store</h3>
+  <RuntimeCodeTabs
+    node='npm install pg\n<span class="cm"># or: pnpm add pg</span>'
+    bun='<span class="cm"># Uses Bun&#39;s built-in SQL client. No additional package needed.</span>\n<span class="cm"># (pg is only needed for the deprecated `pool` option.)</span>'
+  />
+
+  <h3>MongoDB Store</h3>
+  <RuntimeCodeTabs
+    node='npm install mongodb\n<span class="cm"># or: pnpm add mongodb</span>'
+    bun='bun add mongodb'
+  />
+
+  <h3>MySQL Store</h3>
+  <RuntimeCodeTabs
+    node='npm install mysql2\n<span class="cm"># or: pnpm add mysql2</span>'
+    bun='bun add mysql2'
+  />
+
+  <h3>Framework and Logger Peer Dependencies</h3>
+  <div data-runtime-content="node">
+    <ul>
+      <li><strong>Express</strong>: no extra package needed for the adapter (bring your own <code>express</code>)</li>
+      <li><strong>Fastify</strong>: <code>fastify</code> and <code>fastify-plugin</code></li>
+      <li><strong>Hono</strong>: <code>hono</code></li>
+      <li><strong>NestJS</strong>: <code>@nestjs/common</code> and <code>@nestjs/core</code></li>
+      <li><strong>Koa</strong>: <code>koa</code> (peer range <code>&gt;=2</code>; tested on Koa 3)</li>
+      <li><strong>h3</strong>: <code>h3</code> v1 or v2 (<code>&gt;=1.8.0</code>; Nuxt 3 and 4 already ship h3 v1)</li>
+      <li><strong>Web Request/Response</strong> (<code>@joint-ops/hitlimit/web</code>): no extra package; it uses the global <code>Request</code> and <code>Response</code></li>
+      <li><strong>Loggers</strong>: <code>pino</code> or <code>winston</code> for the matching logger</li>
+    </ul>
+  </div>
+  <div data-runtime-content="bun">
+    <ul>
+      <li><strong>Elysia</strong>: <code>elysia</code></li>
+      <li><strong>Hono</strong>: <code>hono</code></li>
+    </ul>
+  </div>
+
   <h2 id="requirements">Requirements</h2>
 
   <div data-runtime-content="node">
     <ul>
-      <li><strong>Node.js</strong>: v18.0.0 or higher</li>
-      <li><strong>TypeScript</strong>: v5.0 or higher (optional)</li>
+      <li><strong>Node.js</strong> (ESM-only package)</li>
+      <li><strong>TypeScript</strong> (optional)</li>
     </ul>
   </div>
 
   <div data-runtime-content="bun">
     <ul>
-      <li><strong>Bun</strong>: v1.0.0 or higher</li>
-      <li><strong>TypeScript</strong>: v5.0 or higher (optional but recommended)</li>
+      <li><strong>Bun</strong></li>
+      <li><strong>TypeScript</strong> (optional but recommended)</li>
     </ul>
   </div>
 

@@ -1,12 +1,31 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
-import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../../../data/benchmarks';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
+import { bench, storeResult, formatOpsMeasured, notMeasuredText, topConcurrency, type Runtime } from '../../../data/benchmarks';
+
+const storeFn: Record<string, string> = {
+  memory: 'memoryStore', sqlite: 'sqliteStore', redis: 'redisStore', valkey: 'valkeyStore', dragonfly: 'dragonflyStore',
+  kividb: 'kividbStore', postgres: 'postgresStore', mongodb: 'mongoStore', mysql: 'mysqlStore',
+};
+
+const rows = (runtime: Runtime) =>
+  bench.stores.map((s) => {
+    const m = storeResult(runtime, s.key);
+    const c = topConcurrency ? m?.concurrent?.[String(topConcurrency)] : undefined;
+    return {
+      fn: storeFn[s.key] ?? s.key,
+      serial: m ? formatOpsMeasured(m) : notMeasuredText(s.key, runtime),
+      inFlight: c ? formatOpsMeasured(c) : m && !s.network ? 'n/a (in-process)' : '—',
+      multi: s.network ? 'Yes' : 'No',
+      highlight: s.key === 'memory',
+    };
+  });
 ---
 
 <DocsLayout
-  title="Scaling Rate Limiters - hitlimit | Horizontal Scaling & Redis Cluster"
-  description="Scale rate limiting from single server to distributed architecture. Redis cluster setup, horizontal scaling, multi-tier limits, store migration, and performance benchmarks."
+  title="Scaling Rate Limits Across Servers | hitlimit"
+  description="Go from one instance to many with hitlimit: shared Redis or SQL stores, multi-tier limits, Redis Cluster, store migration and tuning."
   keywords="scale rate limiter, distributed rate limiting, redis cluster rate limit, horizontal scaling rate limit, multi-tier rate limiting, bun scaling rate limit, rate limit performance"
 >
   <h1>Scaling Guide</h1>
@@ -18,8 +37,8 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <p>For small deployments, the memory store works well:</p>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>({\n    cleanupInterval: <span class="num">60000</span>\n  })\n})'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>\n})'
+    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>()  <span class="cm">// expired entries are swept every 10s</span>\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// Memory store is the default</span>\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>\n  }, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n})'
   />
 
   <h2 id="horizontal-scaling">Horizontal Scaling with Redis</h2>
@@ -27,23 +46,24 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <p>For multiple instances, use Redis to share state:</p>
 
   <RuntimeCodeTabs
-    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis-cluster:6379&#39;</span>,\n    prefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis-cluster:6379&#39;</span>,\n    prefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis:6379&#39;</span>,\n    keyPrefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="kw">const</span> fetchHandler = <span class="fn">hitlimit</span>({\n  limit: <span class="num">1000</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">redisStore</span>({\n    url: <span class="str">&#39;redis://redis:6379&#39;</span>,\n    keyPrefix: <span class="str">&#39;api:ratelimit:&#39;</span>\n  })\n}, (req) => <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n\nBun.<span class="fn">serve</span>({ fetch: fetchHandler })'
   />
 
-  <h2 id="redis-cluster">Redis Cluster Configuration</h2>
+  <h2 id="redis-cluster">Redis Cluster</h2>
 
-  <div class="code-block">
-    <pre><code><span class="kw">import</span> Redis <span class="kw">from</span> <span class="str">'ioredis'</span>
+  <p>
+    Point all instances at the same Redis (or Valkey / Dragonfly / KiviDB) server, or at one Redis Cluster: pass
+    <code>cluster: {"{"} nodes {"}"}</code> to <code>redisStore</code> (or an ioredis <code>Cluster</code> as <code>client</code>).
+    Every key the store writes for one client shares a hash tag, so its scripts stay on one slot. Cluster mode is tested on
+    a Redis 7 cluster (the repository has no Valkey cluster setup, so Valkey cluster mode is untested); DragonflyDB and KiviDB cluster modes and Sentinel are untested. See
+    <a href="/docs/stores/redis#cluster">Redis Cluster</a>.
+  </p>
 
-<span class="kw">const</span> cluster = <span class="kw">new</span> Redis.<span class="fn">Cluster</span>([
-  {"{"} host: <span class="str">'node1'</span>, port: <span class="num">6379</span> {"}"},
-  {"{"} host: <span class="str">'node2'</span>, port: <span class="num">6379</span> {"}"},
-  {"{"} host: <span class="str">'node3'</span>, port: <span class="num">6379</span> {"}"}
-])
-
-<span class="fn">redisStore</span>({"{"} client: cluster {"}"})</code></pre>
-  </div>
+  <p>
+    A shared store is also a shared point of failure. Set <code>fallback: true</code> to keep limiting in memory while it
+    is unreachable (each instance counts on its own until it is back); see <a href="/docs/configuration/fallback">Fallback Store</a>.
+  </p>
 
   <h2 id="multi-tier">Multi-Tier Rate Limiting</h2>
 
@@ -76,20 +96,17 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
 
   <h2 id="performance">Performance by Store</h2>
 
+  <p>hitlimit, store only, {bench.scenarios.multi10k.keys.toLocaleString('en-US')} unique IPs, ops/sec. Network stores ran against a server on the same machine; one call at a time is bound by the round-trip, so the in-flight column is closer to a busy server.</p>
+
   <div data-runtime-content="node">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Ops/sec</th><th>Multi-Instance</th></tr>
+        <tr><th>Store</th><th>1 at a time</th><th>{topConcurrency ? `${topConcurrency} in flight` : 'In flight'}</th><th>Multi-Instance</th></tr>
       </thead>
       <tbody>
-        <tr><td>memoryStore</td><td>{formatOpsCommaPlus(bench.node.memory.multi10k.opsPerSec)}</td><td>No</td></tr>
-        <tr><td>sqliteStore</td><td>{formatOpsCommaPlus(bench.node.sqlite.multi10k.opsPerSec)}</td><td>No</td></tr>
-        <tr><td>mongoStore</td><td>{formatOpsCommaPlus(bench.node.mongodb.multi10k.opsPerSec)}</td><td>Yes</td></tr>
-        <tr><td>redisStore</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>valkeyStore</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>dragonflyStore</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>postgresStore</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>mysqlStore</td><td>Network-bound</td><td>Yes</td></tr>
+        {rows('node').map((r) => (
+          <tr><td>{r.fn}</td><td class={r.highlight ? 'highlight' : undefined}>{r.serial}</td><td>{r.inFlight}</td><td>{r.multi}</td></tr>
+        ))}
       </tbody>
     </table>
   </div>
@@ -97,24 +114,17 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <div data-runtime-content="bun">
     <table class="options-table">
       <thead>
-        <tr><th>Store</th><th>Ops/sec</th><th>Latency</th><th>Multi-Instance</th></tr>
+        <tr><th>Store</th><th>1 at a time</th><th>{topConcurrency ? `${topConcurrency} in flight` : 'In flight'}</th><th>Multi-Instance</th></tr>
       </thead>
       <tbody>
-        <tr><td>memoryStore</td><td class="highlight">{formatOpsCommaPlus(bench.bun.memory.multi10k.opsPerSec)}</td><td>{formatLatencyApprox(bench.bun.memory.multi10k.latencyAvgNs)}</td><td>No</td></tr>
-        <tr><td>sqliteStore</td><td>{formatOpsCommaPlus(bench.bun.sqlite.multi10k.opsPerSec)}</td><td>{formatLatencyApprox(bench.bun.sqlite.multi10k.latencyAvgNs)}</td><td>No</td></tr>
-        <tr><td>redisStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>valkeyStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>dragonflyStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>postgresStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>mongoStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
-        <tr><td>mysqlStore</td><td>Network-bound</td><td>Network-bound</td><td>Yes</td></tr>
+        {rows('bun').map((r) => (
+          <tr><td>{r.fn}</td><td class={r.highlight ? 'highlight' : undefined}>{r.serial}</td><td>{r.inFlight}</td><td>{r.multi}</td></tr>
+        ))}
       </tbody>
     </table>
   </div>
 
-  <p class="benchmark-note" style="font-size: 0.85rem; color: var(--color-text-muted); margin-top: 0.5rem;">
-    These are our benchmarks — we've done our best to keep them fair and reproducible. Results vary by hardware. <a href="/docs/benchmarks">Full benchmarks</a> | <a href="https://github.com/JointOps/hitlimit-monorepo">Run them yourself</a>
-  </p>
+  <BenchmarkNote />
 
   <h2 id="migration">Migrating Between Stores</h2>
 
@@ -140,12 +150,12 @@ import { bench, formatOps, formatOpsCommaPlus, formatLatencyApprox } from '../..
   <h2 id="tips">Optimization Tips</h2>
 
   <ul>
-    <li><strong>Start with memory</strong> — It's the default and fastest option. Only move to SQLite or Redis when you actually need persistence or multi-instance support.</li>
+    <li><strong>Start with memory</strong> — It's the default and the fastest of the stores. Only move to SQLite or Redis when you actually need persistence or multi-instance support.</li>
     <li><strong>Keep keys short</strong> — Shorter keys reduce memory and storage overhead.</li>
-    <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters.</li>
+    <li><strong>Reuse Redis connections</strong> — Create one <code>redisStore</code> and share it across multiple limiters, or pass an ioredis client your app already has as <code>client</code>.</li>
     <li><strong>Skip health checks</strong> — Exclude <code>/health</code> and monitoring endpoints from rate limiting.</li>
-    <li><strong>Set prefix per service</strong> — When multiple services share Redis, use distinct prefixes to avoid key collisions.</li>
-    <li><strong>Fail open in production</strong> — Configure <code>onError</code> to return <code>'allow'</code> so a Redis outage doesn't block all requests.</li>
+    <li><strong>Set <code>keyPrefix</code> per service</strong> — When multiple services share Redis, use distinct <code>keyPrefix</code> values to avoid key collisions. Limiters that share one store must also use different keys (for example <code>auth:</code> / <code>read:</code> as above), or they share a counter.</li>
+    <li><strong>Fail open in production</strong> — <code>onStoreError</code> defaults to <code>'allow'</code>, so a Redis outage doesn't block all requests. While Redis is unreachable, each check waits at most about the store's <code>timeout</code> (default 2000 ms; <code>commandTimeout</code> and <code>connectTimeout</code> in <code>redisOptions</code> take precedence) before <code>onStoreError</code> runs. With <code>timeout: 0</code> or a <code>client</code> you pass in, ioredis's own offline queue and retry settings apply.</li>
   </ul>
 </DocsLayout>
 

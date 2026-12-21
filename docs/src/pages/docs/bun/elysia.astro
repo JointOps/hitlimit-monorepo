@@ -3,8 +3,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Elysia Rate Limit Plugin - hitlimit | Best Elysia Rate Limiter"
-  description="Elysia rate limiting plugin with hitlimit-bun. Type-safe rate limiter for Elysia framework with native bun:sqlite, Redis support, and tiered limits. Protect your Elysia APIs."
+  title="Elysia Rate Limit Plugin | hitlimit"
+  description="Rate limit Elysia apps on Bun with the hitlimit plugin: per-route limits, custom keys, custom 429 bodies and stores. An elysia-rate-limit alternative."
   keywords="elysia rate limit, elysia plugin rate limit, elysia rate limiter, elysia throttle, elysia middleware, bun elysia rate limit, elysia api protection, elysia redis, elysia sqlite"
 >
   <h1>Elysia Plugin</h1>
@@ -24,6 +24,8 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="basic-usage">Basic Usage</h2>
 
+  <p><strong>Default key:</strong> the client IP that Bun reports for the connection, read with <code>server.requestIP(request)</code> (the socket address). It does not read <code>X-Forwarded-For</code>. An IPv6 client is counted by its /56 network rather than its single address (see <code>ipv6Subnet</code> below). Behind a reverse proxy every request arrives from the proxy's address and shares one counter, so set <code>trustProxy</code> (see <a href="#behind-a-proxy">Behind a Proxy</a>) or pass a <code>key</code>. When there is no server, for example when the app is called through <code>app.handle()</code> without <code>listen()</code> (common in tests), the key falls back to the constant <code>'unknown'</code>, shared by every such request.</p>
+
   <p>Add rate limiting to your Elysia application:</p>
 
   <div class="code-block">
@@ -42,6 +44,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
     limit: <span class="num">100</span>,
     window: <span class="str">'1m'</span>
+    <span class="cm">// key defaults to the client IP from server.requestIP(request)</span>
   {"}"}))
   .<span class="fn">get</span>(<span class="str">'/'</span>, () => <span class="str">'Hello World!'</span>)
   .<span class="fn">get</span>(<span class="str">'/api/data'</span>, () => ({"{"} data: <span class="str">'protected'</span> {"}"}))
@@ -93,7 +96,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
 
   <h2 id="custom-key">Custom Key Extraction</h2>
 
-  <p>Rate limit by user ID, API key, or other identifiers:</p>
+  <p>Rate limit by user ID, API key, or other identifiers. <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and <code>onStoreError</code> receive <code>{"{"} request, server {"}"}</code>, where <code>server</code> is the server Elysia is listening with (<code>null</code> under <code>app.handle()</code>):</p>
 
   <div class="code-block">
     <div class="code-header">
@@ -114,6 +117,21 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
     {"}"}
   {"}"}))
   .<span class="fn">get</span>(<span class="str">'/api'</span>, () => <span class="str">'Protected'</span>)</code></pre>
+  </div>
+
+  <p id="behind-a-proxy">Behind a reverse proxy or CDN, set <code>trustProxy</code>: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right, so entries a client forged are ignored), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to <code>server.requestIP(request)</code>. See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">behind-proxy.ts</span>
+    </div>
+    <pre><code><span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))</code></pre>
   </div>
 
   <h2 id="response-customization">Custom Error Response</h2>
@@ -156,7 +174,7 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
     </div>
     <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
 <span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
-<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {"{"} sqliteStore {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
 
 <span class="kw">const</span> app = <span class="kw">new</span> <span class="fn">Elysia</span>()
   .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"}
@@ -188,8 +206,8 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
       </tr>
       <tr>
         <td><code>window</code></td>
-        <td><code>string</code></td>
-        <td>Time window (e.g., '1m', '1h') (default: '1m')</td>
+        <td><code>string | number</code></td>
+        <td>Time window (e.g., '1m', '1h', or milliseconds) (default: '1m')</td>
       </tr>
       <tr>
         <td><code>name</code></td>
@@ -199,11 +217,21 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
       <tr>
         <td><code>key</code></td>
         <td><code>function</code></td>
-        <td>Custom key extraction function</td>
+        <td>Key extraction function, receives <code>{"{"} request, server {"}"}</code>. Default: the client IP from <code>server.requestIP(request)</code>; <code>'unknown'</code> when there is no server (<code>app.handle()</code> without <code>listen()</code>)</td>
+      </tr>
+      <tr>
+        <td><code>trustProxy</code></td>
+        <td><code>boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'</code></td>
+        <td>Where the default key reads the client address from behind a proxy. See <a href="#behind-a-proxy">Behind a Proxy</a></td>
+      </tr>
+      <tr>
+        <td><code>ipv6Subnet</code></td>
+        <td><code>number | false</code></td>
+        <td>How the default key groups IPv6 clients: by their /56 network by default; a number from 1 to 128 is the prefix length, <code>false</code> counts every address on its own. Ignored when <code>key</code> is set. See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a></td>
       </tr>
       <tr>
         <td><code>store</code></td>
-        <td><code>Store</code></td>
+        <td><code>HitLimitStore</code></td>
         <td>Storage backend (memory, sqlite, redis)</td>
       </tr>
       <tr>
@@ -226,8 +254,49 @@ console.<span class="fn">log</span>(<span class="str">'Server running on port 30
         <td><code>function</code></td>
         <td>Function to resolve which tier a request belongs to</td>
       </tr>
+      <tr>
+        <td><code>headers</code></td>
+        <td><code>object</code></td>
+        <td><code>{"{"} standard, legacy, retryAfter {"}"}</code> toggles (all default to <code>true</code>)</td>
+      </tr>
+      <tr>
+        <td><code>ban</code></td>
+        <td><code>object</code></td>
+        <td>Auto-ban after repeated violations (<code>threshold</code> + <code>duration</code>)</td>
+      </tr>
+      <tr>
+        <td><code>group</code></td>
+        <td><code>string | function</code></td>
+        <td>Group identifier; namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code></td>
+      </tr>
+      <tr>
+        <td><code>onStoreError</code></td>
+        <td><code>function</code></td>
+        <td>Called when the store, the <code>key</code> function or the <code>response</code> formatter throws, with sync stores (memory, SQLite) as well as async ones; return <code>'allow'</code> (default) or <code>'deny'</code>. Errors thrown by <code>skip</code> propagate to Elysia</td>
+      </tr>
     </tbody>
   </table>
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>The plugin decorates the context with <code>hitlimit</code>, and the plugin object carries the same controls as <code>plugin.hitlimit</code>. <code>get(keyOrContext)</code> and <code>reset(keyOrContext)</code> take the handler's context (anything with <code>request</code> and <code>server</code>) to reach the plugin's counter, or the string your <code>key</code> returns. With several hitlimit plugins on one app, the context decorator belongs to the first; use each plugin's <code>.hitlimit</code> property to reach the others.</p>
+
+  <div class="code-block">
+    <pre><code>{`const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+new Elysia()
+  .use(loginLimit)
+  .post('/login', async ({ body, set }) => {
+    if (!(await checkPassword(body))) { set.status = 401; return { ok: false } }
+    return { ok: true }   // refunded in onAfterResponse
+  })
+  .get('/login/status', (ctx) => ctx.hitlimit.get(ctx))
+  .listen(3000)
+
+await loginLimit.hitlimit.reset('203.0.113.7')`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> the plugin adds an <code>onAfterResponse</code> hook that reads <code>set.status</code> or the returned <code>Response</code>. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
 
   <h2 id="next-steps">Next Steps</h2>
 

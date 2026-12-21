@@ -1,0 +1,176 @@
+{
+  "benchmark": {
+    "framework": "bun-serve",
+    "library": "hitlimit",
+    "store": "memory",
+    "runtime": "bun"
+  },
+  "environment": {
+    "runtimeVersion": "1.4.4",
+    "os": "Linux 6.18.44-fc-v3140",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) Processor",
+    "cpuCores": 4,
+    "memoryGB": 16,
+    "docker": false
+  },
+  "versions": {
+    "hitlimit-bun": "2.0.0"
+  },
+  "config": {
+    "warmupIterations": 5000,
+    "iterations": 50000,
+    "runs": 5,
+    "targetBatchNs": 100000,
+    "maxBatchSize": 1000
+  },
+  "date": "2026-12-20T20:30:41.079Z",
+  "scenarios": {
+    "single-ip": {
+      "description": "Single IP, best cache locality",
+      "keys": 1,
+      "memoryMB": 0.04,
+      "batchSize": 148,
+      "runOpsPerSec": [
+        4500448,
+        4982553,
+        4858000,
+        4699917,
+        4011952
+      ],
+      "opsPerSec": 4699917,
+      "spreadPct": 26.8,
+      "latency": {
+        "avgNs": 218,
+        "p50Ns": 138,
+        "p95Ns": 328,
+        "p99Ns": 3361,
+        "minNs": 103,
+        "maxNs": 17148
+      },
+      "stdDev": 579.36,
+      "marginOfError": 27.62,
+      "passOpsPerSec": [
+        4699917,
+        4740858
+      ]
+    },
+    "multi-ip-1k": {
+      "description": "1,000 unique IPs, typical API",
+      "keys": 1000,
+      "memoryMB": 0.03,
+      "batchSize": 181,
+      "runOpsPerSec": [
+        4144916,
+        4064804,
+        4507541,
+        4352225,
+        3897558
+      ],
+      "opsPerSec": 4144916,
+      "spreadPct": 17,
+      "latency": {
+        "avgNs": 239,
+        "p50Ns": 153,
+        "p95Ns": 366,
+        "p99Ns": 3104,
+        "minNs": 105,
+        "maxNs": 7959
+      },
+      "stdDev": 480.54,
+      "marginOfError": 25.31,
+      "passOpsPerSec": [
+        4759865,
+        4144916
+      ]
+    },
+    "multi-ip-10k": {
+      "description": "10,000 unique IPs, high traffic",
+      "keys": 10000,
+      "memoryMB": 0,
+      "batchSize": 172,
+      "runOpsPerSec": [
+        2996205,
+        3466533,
+        3414109,
+        3659371,
+        3425615
+      ],
+      "opsPerSec": 3425615,
+      "spreadPct": 19.4,
+      "latency": {
+        "avgNs": 296,
+        "p50Ns": 209,
+        "p95Ns": 480,
+        "p99Ns": 3184,
+        "minNs": 126,
+        "maxNs": 11560
+      },
+      "stdDev": 493.12,
+      "marginOfError": 25.34,
+      "passOpsPerSec": [
+        3798623,
+        3425615
+      ]
+    },
+    "custom-key-10k": {
+      "description": "10,000 clients keyed by an API-key header",
+      "keys": 10000,
+      "memoryMB": 1.81,
+      "batchSize": 52,
+      "runOpsPerSec": [
+        1807411,
+        2116426,
+        2046298,
+        2076702,
+        2078108
+      ],
+      "opsPerSec": 2076702,
+      "spreadPct": 22.6,
+      "latency": {
+        "avgNs": 495,
+        "p50Ns": 421,
+        "p95Ns": 1012,
+        "p99Ns": 1545,
+        "minNs": 188,
+        "maxNs": 23249
+      },
+      "stdDev": 738.25,
+      "marginOfError": 20.86,
+      "passOpsPerSec": [
+        2546972,
+        2076702
+      ]
+    },
+    "blocked-1k": {
+      "description": "1,000 IPs, every request over the limit",
+      "keys": 1000,
+      "memoryMB": 0.01,
+      "batchSize": 165,
+      "runOpsPerSec": [
+        1803098,
+        1966223,
+        1845315,
+        1918565,
+        2011783
+      ],
+      "opsPerSec": 1918565,
+      "spreadPct": 10.9,
+      "latency": {
+        "avgNs": 525,
+        "p50Ns": 462,
+        "p95Ns": 733,
+        "p99Ns": 2928,
+        "minNs": 321,
+        "maxNs": 5876
+      },
+      "stdDev": 401.64,
+      "marginOfError": 20.19,
+      "passOpsPerSec": [
+        1960094,
+        1918565
+      ]
+    }
+  },
+  "passes": 2
+}

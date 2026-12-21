@@ -1,0 +1,113 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import Tabs from '../../../components/Tabs.astro';
+---
+
+<DocsLayout
+  title="Nuxt and Nitro Rate Limiting | hitlimit"
+  description="Rate limit Nuxt 3, Nuxt 4 and Nitro server routes with hitlimit's h3 adapter: a server middleware file, per-route limits, login protection and shared stores."
+  keywords="nuxt rate limit, nuxt 3 rate limit, nuxt 4 rate limit, nitro rate limit, nuxt server middleware rate limiting, nuxt api throttle, h3 rate limit"
+>
+  <h1>Nuxt and Nitro</h1>
+
+  <p>Nuxt 3 and Nuxt 4 run their server routes on Nitro 2, which uses h3 v1. hitlimit's <a href="/docs/adapters/h3">h3 adapter</a> works with h3 v1 (from 1.8) and v2, so the handler it returns can be used directly as a Nitro server middleware. Nothing to configure in <code>nuxt.config</code>.</p>
+
+  <h2 id="installation">Installation</h2>
+
+  <Tabs
+    tabs={[
+      { label: 'npm', content: 'npm install @joint-ops/hitlimit' },
+      { label: 'pnpm', content: 'pnpm add @joint-ops/hitlimit' },
+      { label: 'yarn', content: 'yarn add @joint-ops/hitlimit' },
+      { label: 'bun', content: 'bun add @joint-ops/hitlimit' },
+    ]}
+  />
+
+  <p>h3 is already installed with Nuxt.</p>
+
+  <h2 id="server-middleware">Server middleware</h2>
+
+  <p>Nitro runs every file in <code>server/middleware/</code> on every request, before the route. When a middleware returns a value, Nitro sends it and stops, which is how the 429 ends the request:</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">server/middleware/ratelimit.ts</span></div>
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit/h3'
+
+export default defineEventHandler(hitlimit({
+  limit: 100,
+  window: '1m',
+  // only the API; pages and assets are not limited
+  skip: (event) => !event.path.startsWith('/api/')
+}))`}</code></pre>
+  </div>
+
+  <p>Allowed requests get the <code>RateLimit-*</code> and <code>X-RateLimit-*</code> headers; blocked ones get status 429, <code>Retry-After</code> and the JSON body.</p>
+
+  <h2 id="per-route">One route</h2>
+
+  <p>To limit a single API route, call the limiter at the start of its handler (h3 v1 route hooks cannot end a request):</p>
+
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">server/api/login.post.ts</span></div>
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit/h3'
+
+// 5 failed logins per 15 minutes; successful ones are not counted
+const loginLimit = hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+export default defineEventHandler(async (event) => {
+  const blocked = await loginLimit(event)   // the 429 body, or undefined
+  if (blocked) return blocked
+
+  const body = await readBody(event)
+  if (!(await checkPassword(body))) throw createError({ statusCode: 401 })
+  return { ok: true }
+})`}</code></pre>
+  </div>
+
+  <p>The limiter is created once, at module level, so its counter lives as long as the server. <code>loginLimit.get(event)</code> and <code>loginLimit.reset(event)</code> read and clear the client's count; see <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> and <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <h2 id="proxies">Client address and proxies</h2>
+
+  <p>The default key is the connection address, as <code>getRequestIP(event)</code> returns it; <code>X-Forwarded-For</code> is not read. When Nuxt runs behind a proxy or on a platform, set <code>trustProxy</code>, or every client shares the proxy's address:</p>
+
+  <div class="code-block">
+    <pre><code>{`export default defineEventHandler(hitlimit({ limit: 100, window: '1m', trustProxy: 'vercel' }))`}</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a>.</p>
+
+  <h2 id="stores">Stores</h2>
+
+  <p>The memory store is per process. With several instances, or a serverless deployment where each instance has its own memory, use a shared store such as Redis or Postgres. On edge presets, use the <a href="/docs/stores/upstash">Upstash store</a>; TCP drivers do not run there. The Upstash store is tested on Node.js, Bun and workerd (Miniflare) only, not on Nitro edge presets.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit/h3'
+import { redisStore } from '@joint-ops/hitlimit/stores/redis'
+
+export default defineEventHandler(hitlimit({
+  limit: 100,
+  window: '1m',
+  store: redisStore({ url: process.env.REDIS_URL })
+}))`}</code></pre>
+  </div>
+
+  <h2 id="tested">What is tested</h2>
+
+  <p>The h3 adapter's test suite runs against h3 v1 and h3 v2, including a real Node.js server on h3 v1. Nuxt and Nitro themselves are not part of the test suite.</p>
+
+  <h2 id="next-steps">Next Steps</h2>
+
+  <ul>
+    <li><a href="/docs/adapters/h3">h3 Adapter</a> - all options and h3 v2</li>
+    <li><a href="/docs/configuration/options">Configuration Options</a></li>
+    <li><a href="/docs/stores/overview">Stores</a></li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

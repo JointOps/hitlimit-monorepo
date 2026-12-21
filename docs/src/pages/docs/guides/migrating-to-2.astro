@@ -1,0 +1,574 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+---
+
+<DocsLayout
+  title="Migrating from hitlimit 1.x to 2.0 | hitlimit"
+  description="Upgrade hitlimit and hitlimit-bun from 1.x to 2.0: every behaviour change, who it affects and what to do, with before and after code."
+  keywords="hitlimit 2.0, hitlimit migration, upgrade hitlimit, hitlimit breaking changes, hitlimit-bun 2.0, rate limiter upgrade guide, redis key layout change, nestjs rate limit per route"
+>
+  <h1>Migrating from 1.x to 2.0</h1>
+
+  <p>
+    Most apps need no code changes. Option names, defaults and the adapter functions are the same as in 1.x, and a store
+    written for 1.x still works. What you might notice:
+  </p>
+
+  <ul>
+    <li><strong>Redis, Valkey, DragonflyDB and KiviDB:</strong> counters and bans start from zero after the upgrade, because the key names changed.</li>
+    <li><strong>Hono and Elysia:</strong> the default key is now the client's connection address. Behind a proxy, add <code>trustProxy</code>.</li>
+    <li><strong>NestJS:</strong> each route with its own <code>@HitLimit()</code> options now has its own counter.</li>
+    <li><strong>IPv6 clients:</strong> the default key now counts them by their /56 network, not their single address.</li>
+    <li><strong>Headers:</strong> <code>RateLimit-Reset</code> is now always a Unix timestamp.</li>
+    <li><strong>Start-up checks:</strong> invalid option values throw a <code>ConfigError</code> when the limiter is created instead of misbehaving later.</li>
+  </ul>
+
+  <p>Upgrade the package, then go through the checklist below.</p>
+
+  <RuntimeCodeTabs
+    node='npm install @joint-ops/hitlimit@^2'
+    bun='bun add @joint-ops/hitlimit-bun@^2'
+  />
+
+  <h2 id="checklist">Checklist</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Change</th><th>Affects you if</th><th>What to do</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><a href="#redis-keys">Redis-family key layout</a></td><td>You use <code>redisStore</code>, <code>valkeyStore</code>, <code>dragonflyStore</code> or <code>kividbStore</code></td><td>Expect counts and bans to start over; roll out to every instance quickly; update tools that read hitlimit's keys</td></tr>
+      <tr><td><a href="#redis-timeout">Redis command timeout, default 2 s</a></td><td>The same stores, created from <code>url</code> or <code>cluster</code>, and your Redis can take longer than 2 s to answer</td><td>Set <code>timeout</code>, or <code>0</code> for the 1.x behaviour</td></tr>
+      <tr><td><a href="#memory-max-keys">Memory store holds at most 100,000 keys</a></td><td>One process tracks more than 100,000 clients within one window</td><td>Set <code>maxKeys</code></td></tr>
+      <tr><td><a href="#hono">Hono default key</a></td><td>You use the Hono adapter without <code>key</code>, behind a proxy, CDN or on Cloudflare Workers</td><td>Add <code>trustProxy</code> or <code>key</code></td></tr>
+      <tr><td><a href="#elysia">Elysia default key</a></td><td>You use the Elysia plugin without <code>key</code></td><td>Behind a proxy, add <code>trustProxy</code>; review your limits</td></tr>
+      <tr><td><a href="#ipv6-subnet">IPv6 clients are counted by /56 network</a></td><td>You use the default key (no <code>key</code> option) and have IPv6 clients</td><td>Nothing, or set <code>ipv6Subnet: false</code> for the 1.x behaviour; update code that passes an IPv6 address to <code>get()</code> / <code>reset()</code></td></tr>
+      <tr><td><a href="#ratelimit-reset"><code>RateLimit-Reset</code> is a Unix timestamp</a></td><td>A client reads <code>RateLimit-Reset</code> as seconds from now</td><td>Read <code>Retry-After</code>, or set <code>headers: {'{'} standard: 'draft-6' {'}'}</code></td></tr>
+      <tr><td><a href="#ban-headers">Ban headers report the time left</a></td><td>You use <code>ban</code></td><td>Nothing</td></tr>
+      <tr><td><a href="#config-errors">Start-up <code>ConfigError</code>s</a></td><td>An option value is invalid (window, limit, tiers, ban, headers, store options)</td><td>Fix the value the error names</td></tr>
+      <tr><td><a href="#store-errors">Store and formatter errors go to <code>onStoreError</code></a></td><td>Your memory or SQLite store, or <code>response</code> formatter, can throw and you relied on the framework's error handler</td><td>Handle it in <code>onStoreError</code></td></tr>
+      <tr><td><a href="#skip-errors">Errors from <code>skip</code></a></td><td>Your <code>skip</code> can throw or reject (Express 4)</td><td>Nothing; the error now reaches your error handler</td></tr>
+      <tr><td><a href="#check-sync"><code>createHitLimit().check()</code> may return a plain value</a></td><td>You call <code>check()</code> (Node.js HTTP or Bun) and use <code>.then()</code> on the result</td><td>Use <code>await</code></td></tr>
+      <tr><td><a href="#reset-group"><code>createHitLimit().reset()</code> adds the group prefix</a></td><td>You set a static <code>group</code> and pass a string to <code>reset()</code></td><td>Pass the key without <code>group:&lt;id&gt;:</code></td></tr>
+      <tr><td><a href="#nest-routes">NestJS per-route counters</a></td><td>Routes have their own <code>@HitLimit()</code> options</td><td>Add <code>shared: true</code> where routes should share one counter</td></tr>
+      <tr><td><a href="#nest-shared">NestJS: one counter per module registration</a></td><td><code>HitLimitGuard</code> is used in several places, or a route is guarded twice</td><td>Remove the duplicate guard</td></tr>
+      <tr><td><a href="#nest-key">NestJS module <code>key</code> always used</a></td><td>You set <code>key</code> in <code>HitLimitModule.register()</code> with the memory or SQLite store</td><td>Nothing; check the limit suits per-key counting</td></tr>
+      <tr><td><a href="#nest-fastify">NestJS on Fastify now limits</a></td><td>You use <code>@nestjs/platform-fastify</code></td><td>Check your limits before deploying: 1.x never limited (every request passed, or got a 500 on the default memory store)</td></tr>
+      <tr><td><a href="#nest-startup">NestJS route limiters built at start-up</a></td><td>A route's options are invalid, or a guard error used to be swallowed</td><td>Fix the route options; <code>app.init()</code> now fails on them</td></tr>
+      <tr><td><a href="#logger"><code>logger</code> is now called</a></td><td>You pass a <code>logger</code></td><td>Expect one <code>info</code> line per 429</td></tr>
+      <tr><td><a href="#hono-headers">Hono adds headers to any Response</a></td><td>Hono handlers return <code>new Response()</code></td><td>Nothing</td></tr>
+      <tr><td><a href="#bun-handler-errors">Bun.serve handler errors propagate</a></td><td>Your <code>Bun.serve</code> handler can throw</td><td>Nothing; it now runs once and the error reaches Bun</td></tr>
+      <tr><td><a href="#sql-tables">New tables in SQL stores and MongoDB</a></td><td>The database user cannot create tables or collections</td><td>Create the new tables yourself, or allow it</td></tr>
+      <tr><td><a href="#custom-stores">Custom stores</a></td><td>You wrote your own store</td><td>Nothing, unless you want the new features</td></tr>
+      <tr><td><a href="#decorators">New <code>hitlimit</code> decorators</a></td><td>Your Fastify or Elysia app decorates a <code>hitlimit</code> property itself</td><td>Rename yours to reach hitlimit's</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="stores">Stores</h2>
+
+  <h3 id="redis-keys">Redis-family key layout</h3>
+
+  <p>
+    <strong>What changed:</strong> the Redis, Valkey, DragonflyDB and KiviDB stores (Node.js and Bun) now put the rate limit key in a
+    hash tag, so all keys for one client land in the same Redis Cluster slot:
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Data</th><th>1.x key</th><th>2.0 key</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Hit counter</td><td><code>hitlimit:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:hits</code></td></tr>
+      <tr><td>Ban</td><td><code>hitlimit:ban:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:ban</code></td></tr>
+      <tr><td>Violations</td><td><code>hitlimit:violations:&lt;key&gt;</code></td><td><code>hitlimit:{'{'}&lt;key&gt;{'}'}:violations</code></td></tr>
+    </tbody>
+  </table>
+
+  <p>
+    (<code>hitlimit:</code> is the default <code>keyPrefix</code>. A key that is empty or contains <code>{'{'}</code> or <code>{'}'}</code> is stored
+    under a brace-free tag; see <a href="/docs/stores/redis#key-layout">Key layout</a>.)
+  </p>
+
+  <p><strong>Who is affected:</strong> everyone on these stores. 2.0 does not read the keys 1.x wrote, so:</p>
+  <ul>
+    <li>Every client's count starts from zero after the upgrade, and active bans are lifted. The old keys expire on their own at the end of their window or ban.</li>
+    <li>During a rolling deploy, 1.x and 2.0 instances count separately. A client can get up to <code>limit</code> from each version until every instance runs 2.0.</li>
+    <li>Scripts, dashboards or admin tools that read or delete hitlimit's keys by name need the new names. Inside your app, use <code>limiter.get()</code> and <code>limiter.reset()</code> instead.</li>
+    <li>A <code>keyPrefix</code> containing <code>{'{'}</code> or <code>{'}'}</code> now throws a <code>ConfigError</code>.</li>
+  </ul>
+
+  <p>
+    <strong>What to do:</strong> deploy 2.0 to all instances in one go if a short period of relaxed limits matters to you (for example on a
+    login route with bans), or accept it for one window. The Postgres, MySQL, MongoDB and SQLite stores keep their 1.x tables and
+    counters.
+  </p>
+
+  <h3 id="redis-timeout">Redis command timeout, default 2 seconds</h3>
+
+  <p>
+    <strong>What changed:</strong> the Redis-family stores have a new <code>timeout</code> option, default <code>2000</code> ms. It bounds commands and
+    connection attempts on the connection the store creates (<code>commandTimeout</code> and <code>connectTimeout</code> in <code>redisOptions</code> take precedence).
+    In 1.x there was no command timeout: with Redis down, a request waited about 10 seconds in ioredis's offline queue, or forever if
+    Redis accepted connections but never answered.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps whose Redis can legitimately take longer than 2 seconds. Such a command now fails and goes to
+    <code>onStoreError</code> (by default the request is allowed) or to the <code>fallback</code> store. A client passed as <code>client</code> is never changed.
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/redis&#39;</span>\n\n<span class="cm">// Wait longer for a slow Redis</span>\n<span class="fn">redisStore</span>({ url: process.env.REDIS_URL, timeout: <span class="num">5000</span> })\n\n<span class="cm">// 1.x behaviour: no timeout</span>\n<span class="fn">redisStore</span>({ url: process.env.REDIS_URL, timeout: <span class="num">0</span> })'
+    bun='<span class="kw">import</span> { redisStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/redis&#39;</span>\n\n<span class="cm">// Wait longer for a slow Redis</span>\n<span class="fn">redisStore</span>({ url: process.env.REDIS_URL, timeout: <span class="num">5000</span> })\n\n<span class="cm">// 1.x behaviour: no timeout</span>\n<span class="fn">redisStore</span>({ url: process.env.REDIS_URL, timeout: <span class="num">0</span> })'
+  />
+
+  <p>
+    A negative, <code>NaN</code> or infinite <code>timeout</code> throws a <code>ConfigError</code>. See
+    <a href="/docs/stores/redis#timeout">When the server is down</a>.
+  </p>
+
+  <h3 id="memory-max-keys">Memory store: at most 100,000 keys</h3>
+
+  <p>
+    <strong>What changed:</strong> <code>memoryStore()</code> has a new <code>maxKeys</code> option, default <code>100_000</code>. When it is full, a new key
+    removes the oldest one, which starts from zero at its next request. Hits, bans and violations are capped separately. In 1.x there was no
+    cap, so a flood of distinct keys could grow memory until the cleanup sweep caught up.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> a process that sees more than 100,000 different clients within one window. Some of them get a fresh
+    count early.
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">memoryStore</span>({ maxKeys: <span class="num">500_000</span> })  <span class="cm">// or Infinity for no cap, as in 1.x</span>\n}))'
+    bun='<span class="kw">import</span> { hitlimit, memoryStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\nBun.<span class="fn">serve</span>({\n  fetch: <span class="fn">hitlimit</span>({\n    limit: <span class="num">100</span>,\n    window: <span class="str">&#39;1m&#39;</span>,\n    store: <span class="fn">memoryStore</span>({ maxKeys: <span class="num">500_000</span> })  <span class="cm">// or Infinity for no cap, as in 1.x</span>\n  }, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n})'
+  />
+
+  <p><code>0</code>, a negative number, <code>NaN</code> or a non-number throws a <code>ConfigError</code>. See <a href="/docs/stores/memory">Memory Store</a>.</p>
+
+  <h3 id="sql-tables">New tables in the SQL stores and MongoDB</h3>
+
+  <p>
+    <strong>What changed:</strong> to support the token bucket and the sliding window, the stores create extra tables (or collections) during
+    their usual setup, next to the existing ones:
+  </p>
+  <ul>
+    <li>Postgres: <code>&lt;tablePrefix&gt;_buckets</code> and <code>&lt;tablePrefix&gt;_sliding</code></li>
+    <li>MySQL: <code>&lt;tablePrefix&gt;_buckets</code></li>
+    <li>MongoDB: <code>&lt;collectionPrefix&gt;_buckets</code> and <code>&lt;collectionPrefix&gt;_sliding</code></li>
+    <li>SQLite: <code>hitlimit_buckets</code> and <code>hitlimit_sliding</code></li>
+  </ul>
+  <p>
+    The 1.x tables are unchanged, so existing counts and bans carry over. <strong>Who is affected:</strong> deployments where the database user
+    may not create tables. Create them with a user that may, or grant the permission. If setup fails, 2.0 rejects only the calls waiting for it
+    (they go to <code>onStoreError</code> or <code>fallback</code>) and tries again on the next call; 1.x raised an unhandled rejection and failed until restart.
+  </p>
+
+  <h3 id="custom-stores">Custom stores</h3>
+
+  <p>
+    A store written for 1.x keeps working. <code>hit()</code> now receives a fourth argument, <code>cost</code>, which a 1.x store ignores, and
+    <code>hitWithBan()</code> may return its result synchronously. The new features need new optional methods (<code>peek</code>,
+    <code>supportsCost</code>, <code>hitBucket</code>, <code>hitSliding</code>, <code>banExpiresAt</code>). If you turn on a feature your store cannot
+    serve, the limiter throws a <code>ConfigError</code> at start-up naming what to add. See <a href="/docs/stores/custom">Custom Stores</a>.
+  </p>
+
+  <h2 id="keys">Default keys</h2>
+
+  <h3 id="hono">Hono no longer trusts X-Forwarded-For</h3>
+
+  <p>
+    <strong>What changed:</strong> in 1.x the Hono adapters (Node.js and Bun) keyed on the first <code>X-Forwarded-For</code> entry, then
+    <code>X-Real-IP</code>. Any client can set those headers, so a client could pick a new key on every request. In 2.0 the default key is the
+    connection address from the server Hono runs on (<code>@hono/node-server</code>, <code>Bun.serve({'{'} fetch: app.fetch {'}'})</code>,
+    <code>Deno.serve</code>). A forwarding header is only read when you set <code>trustProxy</code>.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> Hono apps without a <code>key</code> option that run behind a reverse proxy, load balancer or CDN. Without
+    <code>trustProxy</code>, every request appears to come from the proxy and all clients share one limit. Where Hono exposes no address at all
+    (Cloudflare Workers, <code>app.request()</code> in tests), the key is <code>'unknown'</code> and hitlimit logs one warning. On Bun, reading the
+    address needs Hono 4.2 or later.
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/hono&#39;</span>\n\n<span class="cm">// 1.x: keyed on X-Forwarded-For by default</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> }))\n\n<span class="cm">// 2.0: one load balancer in front of the app</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }))\n\n<span class="cm">// 2.0: behind Cloudflare, including Workers</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;cloudflare&#39;</span> }))'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/hono&#39;</span>\n\n<span class="cm">// 1.x: keyed on X-Forwarded-For by default</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> }))\n\n<span class="cm">// 2.0: one load balancer in front of the app</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }))\n\n<span class="cm">// Pass app.fetch to Bun.serve so Hono can see the connection address</span>\nBun.<span class="fn">serve</span>({ port: <span class="num">3000</span>, fetch: app.fetch })'
+  />
+
+  <p>
+    Which value to use for your platform, and why hitlimit counts <code>X-Forwarded-For</code> entries from the right, is in
+    <a href="/docs/guides/proxies">Behind a Proxy</a>.
+  </p>
+
+  <h3 id="elysia">Elysia keys on the client IP</h3>
+
+  <p>
+    <strong>What changed:</strong> in 1.x the Elysia plugin's default key was the constant <code>'unknown'</code>, so all clients shared one
+    counter: the limit applied to the whole app, not per client. In 2.0 it is the client address from <code>server.requestIP(request)</code>,
+    falling back to <code>'unknown'</code> when there is no server (for example <code>app.handle()</code> without <code>listen()</code>).
+  </p>
+  <p>
+    <strong>Who is affected:</strong> Elysia apps without a <code>key</code> option. Each client now gets the full <code>limit</code>, so a limit
+    that was sized for the whole app is now much looser. Behind a proxy, every request comes from the proxy's address, which behaves like 1.x
+    until you set <code>trustProxy</code>. Your <code>key</code>, <code>skip</code>, <code>tier</code>, <code>group</code> and
+    <code>onStoreError</code> functions now receive <code>{'{'} request, server {'}'}</code> instead of <code>{'{'} request {'}'}</code>.
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} Elysia {"}"} <span class="kw">from</span> <span class="str">'elysia'</span>
+<span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
+
+<span class="kw">new</span> <span class="fn">Elysia</span>()
+  <span class="cm">// Per client; behind one proxy, read its X-Forwarded-For entry</span>
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="num">1</span> {"}"}))
+  .<span class="fn">get</span>(<span class="str">'/'</span>, () =&gt; <span class="str">'Hello'</span>)
+  .<span class="fn">listen</span>(<span class="num">3000</span>)
+
+<span class="cm">// To keep one limit for the whole app, as 1.x did by accident:</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">1000</span>, window: <span class="str">'1m'</span>, key: () =&gt; <span class="str">'global'</span> {"}"})</code></pre>
+  </div>
+
+  <h3 id="ipv6-subnet">IPv6 clients are counted by /56 network</h3>
+
+  <p>
+    <strong>What changed:</strong> in 1.x the default key was the client's full address. One IPv6 customer usually controls a whole
+    /56 or /64 network, so a client could dodge the limit by changing address. In 2.0 the default key of every adapter counts an IPv6
+    client by its /56 network, and the key is that network: <code>2001:db8:abcd:12ff::1</code> is counted under
+    <code>2001:db8:abcd:1200::/56</code>. IPv4 clients, IPv4-mapped addresses (<code>::ffff:1.2.3.4</code>) and <code>::1</code> keep their keys.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps that use the default key and have IPv6 clients. Clients in the same /56 now share one limit.
+    <code>info.key</code>, log lines and store keys show the network, and <code>limiter.get()</code> / <code>limiter.reset()</code> with a
+    string need that network, not the address (passing the request still works). With a persistent store, IPv6 clients' counts start over once.
+    A custom <code>key</code> is never changed.
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} hitlimit, ipv6Subnet {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+
+<span class="cm">// 1.x behaviour: every IPv6 address has its own limit</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> {"}"})
+
+<span class="cm">// Group by /64 instead of /56</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> {"}"})
+
+<span class="cm">// Clear a client by address: with the default key, the address or its network both work</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>)              <span class="cm">// resets '2001:db8:abcd:1200::/56'</span>
+<span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="fn">ipv6Subnet</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>))  <span class="cm">// resets '2001:db8:abcd:1200::/56'</span></code></pre>
+  </div>
+  <p>See <a href="/docs/configuration/options#ipv6-subnet">IPv6 clients</a>.</p>
+
+  <h2 id="headers">Headers</h2>
+
+  <h3 id="ratelimit-reset">RateLimit-Reset is always a Unix timestamp</h3>
+
+  <p>
+    <strong>What changed:</strong> with the default <code>headers.standard: true</code>, 1.x sent <code>RateLimit-Reset</code> as seconds until the
+    reset on its fast paths, and as a Unix timestamp in seconds otherwise. The fast paths were: Express and <code>Bun.serve</code> without
+    <code>skip</code>, <code>tiers</code>, <code>ban</code> or <code>group</code>; Fastify, Hono, NestJS and Elysia only when in addition the store was
+    the memory or SQLite store and no custom <code>key</code> was set (on NestJS, no route-level <code>key</code>). <code>X-RateLimit-Reset</code> and <code>Retry-After</code> are unchanged. 2.0 sends the Unix timestamp on every path and adapter, matching <code>X-RateLimit-Reset</code> and the 1.x
+    documentation.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> clients that read <code>RateLimit-Reset</code> as a number of seconds to wait. They would now wait decades.
+    <strong>What to do:</strong> on a 429, read <code>Retry-After</code> (seconds, unchanged), subtract the current time, or send the
+    IETF draft-6 headers, whose <code>RateLimit-Reset</code> is seconds from now:
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset (seconds from now)</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, headers: {"{"} standard: <span class="str">'draft-6'</span> {"}"} {"}"})</code></pre>
+  </div>
+
+  <p>
+    <code>'draft-7'</code> and <code>'draft-8'</code> send the newer combined <code>RateLimit</code> and <code>RateLimit-Policy</code> headers. Any value other
+    than <code>true</code>, <code>false</code>, <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code> now throws a <code>ConfigError</code>
+    (1.x treated any truthy value as <code>true</code>). See <a href="/docs/configuration/headers#ietf-drafts">IETF Draft Versions</a>.
+  </p>
+
+  <h3 id="ban-headers">Ban headers report the time left</h3>
+
+  <p>
+    <strong>What changed:</strong> two fixes to the headers of banned clients. On the memory and SQLite stores, 1.x reported the full ban duration
+    counted from each new request; 2.0 reports the time actually left on every built-in store (a custom store needs <code>banExpiresAt()</code> or <code>hitWithBan()</code> for that). On the
+    request that triggers a ban, <code>Retry-After</code> and <code>RateLimit-Reset</code> described the end of the rate limit window; they now report
+    the end of the ban. <strong>Who is affected:</strong> apps using <code>ban</code>. Clients that honour <code>Retry-After</code> now retry at the right
+    time. Nothing to change.
+  </p>
+
+  <h2 id="errors">Validation and errors</h2>
+
+  <h3 id="config-errors">Start-up ConfigErrors</h3>
+
+  <p>
+    <strong>What changed:</strong> options are checked when the limiter is created, and a bad value throws a <code>ConfigError</code> whose message
+    names the option and says what to write. In 1.x some of these were accepted and misbehaved later; a bad tier window threw on every request
+    of that tier, which the default <code>onStoreError: 'allow'</code> turned into no limit at all.
+  </p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Must be</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>window</code>, <code>tiers[name].window</code>, <code>ban.duration</code></td><td>A positive number of milliseconds, or a string like <code>'30s'</code>, <code>'1m'</code>, <code>'1h'</code>, <code>'1d'</code>. <code>0</code>, negative numbers, <code>NaN</code> and strings like <code>'1 hour'</code> throw.</td></tr>
+      <tr><td><code>limit</code>, <code>tiers[name].limit</code></td><td>A whole number (<code>0</code> blocks every request) or <code>Infinity</code>. Fractions and negative numbers throw.</td></tr>
+      <tr><td><code>tiers</code>, <code>tiers[name]</code></td><td>Objects</td></tr>
+      <tr><td><code>ban</code>, <code>ban.threshold</code></td><td>An object; the threshold a whole number of at least 1</td></tr>
+      <tr><td><code>headers.standard</code></td><td><code>true</code>, <code>false</code>, <code>'draft-6'</code>, <code>'draft-7'</code> or <code>'draft-8'</code></td></tr>
+      <tr><td><code>ipv6Subnet</code> (new)</td><td>A whole number from 1 to 128, or <code>false</code></td></tr>
+      <tr><td><code>trustProxy</code> (new)</td><td><code>true</code>, <code>false</code>, a whole number of proxies, or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code></td></tr>
+      <tr><td>Redis-family <code>keyPrefix</code></td><td>A string without <code>{'{'}</code> or <code>{'}'}</code></td></tr>
+      <tr><td>Postgres and MySQL <code>tablePrefix</code></td><td>Letters, digits and <code>_</code>, not starting with a digit (it becomes part of the table names). On Bun, <code>postgresStore</code> already checked this in 1.x but threw a plain <code>Error</code>.</td></tr>
+      <tr><td>Redis-family <code>timeout</code>, memory <code>maxKeys</code> (new)</td><td>See <a href="#redis-timeout">above</a></td></tr>
+    </tbody>
+  </table>
+
+  <p>
+    <strong>Who is affected:</strong> anyone whose configuration had one of these values. The app now fails at start-up instead of in production
+    traffic. Fix the value the message names.
+  </p>
+
+  <h3 id="store-errors">Store and formatter errors go to onStoreError</h3>
+
+  <p>
+    <strong>What changed:</strong> in 1.x, an error thrown by the memory or SQLite store, or by a <code>response</code> formatter, on the synchronous fast
+    path (no <code>skip</code>, <code>tiers</code>, <code>ban</code>, <code>group</code> or custom <code>key</code>) bypassed <code>onStoreError</code> and reached the
+    framework, which usually answered 500. In 2.0 every adapter (Express, Fastify, Hono, NestJS and Node.js HTTP on Node.js; Bun.serve, Elysia and
+    Hono on Bun) sends errors from the store, the <code>key</code> function and the <code>response</code> formatter to <code>onStoreError</code>, on every path.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps that relied on such an error becoming a 500. With the default <code>onStoreError</code> the request is now allowed.
+    Return <code>'deny'</code> from <code>onStoreError</code> to reject instead. Also fixed: on Express, a formatter that threw could leave
+    <code>Retry-After</code> on a request <code>onStoreError</code> then allowed; nothing of the 429 is set now unless it is sent.
+  </p>
+
+  <h3 id="skip-errors">Errors from skip</h3>
+
+  <p>
+    Errors thrown by <code>skip</code> are still not sent to <code>onStoreError</code>; they go to the framework, as in 1.x. One fix: on Express, a
+    rejected promise from an async <code>skip</code> or <code>onStoreError</code> is now passed to <code>next(err)</code>. On Express 4 it used to leave the request
+    hanging. With <code>createHitLimit().check()</code>, a <code>skip</code> that throws synchronously now makes <code>check()</code> throw instead of returning a
+    rejected promise; inside an <code>async</code> function with <code>await</code> the two behave the same.
+  </p>
+
+  <h3 id="bun-handler-errors">Bun.serve handler errors propagate</h3>
+
+  <p>
+    In 1.x, when the handler passed to <code>hitlimit(options, handler)</code> threw, the error was treated as a store error and the handler ran a second
+    time. In 2.0 the handler runs once and its error reaches Bun. A value that is not a <code>Response</code> (a handler that returns nothing after
+    <code>server.upgrade(req)</code>) is passed through unchanged.
+  </p>
+
+  <h2 id="api">Programmatic API</h2>
+
+  <h3 id="check-sync">createHitLimit().check() may return a plain value</h3>
+
+  <p>
+    <strong>What changed:</strong> <code>check()</code> from <code>@joint-ops/hitlimit/node</code> and from <code>@joint-ops/hitlimit-bun</code> returns a plain
+    result whenever the <code>key</code> function, <code>skip</code> function and store all answer synchronously. In 1.x that only happened with the default key
+    and no <code>skip</code>; a custom key or <code>skip</code> always gave a promise (and Bun's <code>check()</code> always returned a promise). The declared return
+    types already allowed both.
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/node&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, key: (req) =&gt; req.headers[<span class="str">&#39;x-api-key&#39;</span>] ?? <span class="str">&#39;anon&#39;</span> })\n\n<span class="cm">// Breaks in 2.0 when check() returns a plain result</span>\nlimiter.<span class="fn">check</span>(req).<span class="fn">then</span>(handle)\n\n<span class="cm">// Works with both</span>\n<span class="kw">const</span> result = <span class="kw">await</span> limiter.<span class="fn">check</span>(req)'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span> })\n\n<span class="cm">// Breaks in 2.0 when check() returns a plain value</span>\nlimiter.<span class="fn">check</span>(req, server).<span class="fn">then</span>(handle)\n\n<span class="cm">// Works with both</span>\n<span class="kw">const</span> blocked = <span class="kw">await</span> limiter.<span class="fn">check</span>(req, server)'
+  />
+
+  <h3 id="reset-group">createHitLimit().reset() adds the group prefix</h3>
+
+  <p>
+    <strong>What changed:</strong> with a static <code>group</code>, the limiter stores keys as <code>group:&lt;id&gt;:&lt;key&gt;</code>. In 1.x,
+    <code>reset('203.0.113.7')</code> on <code>createHitLimit()</code> cleared that literal key, which was not the one the limiter used, so it did nothing. In 2.0
+    a string gets the static group's prefix added, as the middleware stores it. <code>reset()</code> also accepts a request now, resolved through
+    <code>key</code> and <code>group</code>.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> code with a static <code>group</code> that passed the full stored key (<code>reset('group:api:203.0.113.7')</code>).
+    It would now be prefixed twice. Pass the key alone: <code>reset('203.0.113.7')</code>. With a <code>group</code> function the group cannot be known from a
+    string, so a string is still used as the full stored key; pass the request instead.
+  </p>
+
+  <h3 id="decorators">New hitlimit decorators in Fastify and Elysia</h3>
+
+  <p>
+    2.0 adds <code>get()</code> and <code>reset()</code> to every limiter. In Fastify they are exposed as <code>fastify.hitlimit</code> (the first limiter in a scope;
+    a limiter in a child scope decorates that scope) and, for limiters registered with a <code>name</code>, as <code>fastify.hitlimits.&lt;name&gt;</code>. Elysia
+    handlers get a <code>hitlimit</code> context property. If your app already decorates <code>hitlimit</code> (on the same Fastify scope, or on the Elysia app),
+    yours is kept and hitlimit's is not added, so rename yours to use hitlimit's. See <a href="/docs/adapters/fastify#get-reset">Fastify</a> and <a href="/docs/bun/elysia#get-reset">Elysia</a>.
+  </p>
+
+  <h2 id="nestjs">NestJS</h2>
+
+  <h3 id="nest-routes">Per-route counters</h3>
+
+  <p>
+    <strong>What changed:</strong> a handler with its own <code>@HitLimit()</code> options now has its own counter: its keys (bans and groups included) are
+    prefixed with <code>ControllerName.handlerName:</code>. In 1.x every decorated route without its own <code>key</code> or <code>store</code> counted on the
+    client's module-level counter, so calls to a list route used up a login route's limit. Handlers without <code>@HitLimit()</code> still share the
+    module-level counter.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps with <code>@HitLimit()</code> on routes. Each such route now allows its own <code>limit</code>, separately from the
+    rest of the app. Counts stored under 1.x keys are not carried over. To keep a route on the module-level counter, add <code>shared: true</code>:
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} Controller, Get, Post {"}"} <span class="kw">from</span> <span class="str">'@nestjs/common'</span>
+<span class="kw">import</span> {"{"} HitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/nest'</span>
+
+@<span class="fn">Controller</span>(<span class="str">'auth'</span>)
+<span class="kw">export class</span> AuthController {"{"}
+  <span class="cm">// 2.0: its own counter (keys start with 'AuthController.login:')</span>
+  @<span class="fn">Post</span>(<span class="str">'login'</span>)
+  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">5</span>, window: <span class="str">'15m'</span> {"}"})
+  <span class="fn">login</span>() {"{"} {"}"}
+
+  <span class="cm">// Counts on the module-level counter, as every decorated route did in 1.x</span>
+  @<span class="fn">Get</span>(<span class="str">'me'</span>)
+  @<span class="fn">HitLimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, shared: <span class="kw">true</span> {"}"})
+  <span class="fn">me</span>() {"{"} {"}"}
+{"}"}</code></pre>
+  </div>
+
+  <h3 id="nest-shared">One counter per module registration</h3>
+
+  <p>
+    <strong>What changed:</strong> every <code>HitLimitGuard</code> built from the same <code>HitLimitModule</code> options (an <code>APP_GUARD</code>, and
+    <code>@UseGuards(HitLimitGuard)</code> in several modules) now counts on the same store and counters. In 1.x each guard instance without a
+    <code>store</code> option created its own memory store, so two feature modules using the guard counted separately.
+  </p>
+  <p>
+    <strong>Who is affected:</strong> apps that use the guard in several places on the default memory store. Clients now share one count across those
+    places. A route guarded twice by the same registration (a global <code>APP_GUARD</code> plus <code>@UseGuards(HitLimitGuard)</code>) is now counted twice
+    per request, as it already was with a shared store such as Redis. Remove one of the two guards.
+  </p>
+
+  <h3 id="nest-key">The module key is always used</h3>
+
+  <p>
+    In 1.x a <code>key</code> set in <code>HitLimitModule.register()</code> was ignored with the memory or SQLite store unless <code>skip</code>, <code>tiers</code>,
+    <code>ban</code> or <code>group</code> was set: requests were counted per IP. In 2.0 it is used for every route without its own <code>key</code>. If your key is,
+    say, a user ID, clients behind one IP no longer share a count.
+  </p>
+
+  <h3 id="nest-fastify">NestJS on Fastify now limits requests</h3>
+
+  <p>
+    In 1.x, on <code>@nestjs/platform-fastify</code>, the guard wrote to the response with Express methods that a <code>FastifyReply</code> does not have. With
+    a network store, or with <code>skip</code>, <code>tiers</code>, <code>ban</code>, <code>group</code> or a route-level <code>key</code>, the resulting error went to <code>onStoreError</code>, whose
+    default allows the request, so every request passed without headers. On the memory or SQLite store without those options the error was not
+    caught, and every request got a 500. 2.0 writes to the Fastify
+    reply, so your configured limits apply for the first time. Check them before you deploy.
+  </p>
+
+  <h3 id="nest-startup">Route limiters are built at start-up</h3>
+
+  <p>
+    <code>HitLimitModule</code> now imports Nest's <code>DiscoveryModule</code> and builds every <code>@HitLimit()</code> route's limiter when the module starts. A
+    route whose options cannot work throws its <code>ConfigError</code> from <code>app.init()</code> instead of on every request to that route. Errors while writing
+    headers or the 429 now propagate to Nest (a 500 through its exception handling) instead of going to <code>onStoreError</code>; only the
+    <code>key</code> function, the store and the <code>response</code> formatter go there.
+  </p>
+
+  <h2 id="other">Other changes you may notice</h2>
+
+  <h3 id="logger">The logger option is called</h3>
+
+  <p>
+    In 1.x, <code>logger</code> was accepted but never called. In 2.0 it logs <code>info('hitlimit: limit exceeded', {'{'} key, limit, resetIn {'}'})</code> on each 429,
+    <code>warn('hitlimit: store error', {'{'} error, action {'}'})</code> whenever <code>onStoreError</code> decides, and <code>warn('hitlimit: banned', ...)</code> when a ban
+    is applied, plus the fallback and set-up warnings. Allowed requests are not logged. If one line per 429 is too much, raise the level of the
+    logger you pass. See <a href="/docs/guides/monitoring">Monitoring</a>.
+  </p>
+
+  <h3 id="hono-headers">Hono adds headers to any Response</h3>
+
+  <p>
+    In 1.x a Hono handler that returned <code>new Response(...)</code>, <code>Response.redirect()</code> or a proxied <code>fetch()</code> got no rate limit headers.
+    2.0 adds them after the handler runs (copying a response whose headers are immutable) and leaves alone a rate limit header the handler set itself.
+  </p>
+
+  <h3 id="sqlite-path">Bun: sqlitePath is ignored</h3>
+
+  <p>
+    Not new in 2.0, but the deprecation warning links here. Since 1.1.0 the default store of <code>@joint-ops/hitlimit-bun</code> is the memory store,
+    and the <code>sqlitePath</code> option of <code>hitlimit()</code>, <code>createHitLimit()</code> and the Elysia plugin is deprecated: it is ignored, no database
+    file is created, and a warning is printed when it is set without <code>store</code>. To keep counters in SQLite, pass the store yourself:
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {'{'} hitlimit {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
+<span class="kw">import</span> {'{'} sqliteStore {'}'} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/sqlite'</span>
+
+<span class="cm">// Before: ignored, counts are kept in memory</span>
+<span class="fn">hitlimit</span>({'{'} sqlitePath: <span class="str">'./ratelimit.db'</span> {'}'}, handler)
+
+<span class="cm">// After</span>
+<span class="fn">hitlimit</span>({'{'} store: <span class="fn">sqliteStore</span>({'{'} path: <span class="str">'./ratelimit.db'</span> {'}'}) {'}'}, handler)</code></pre>
+  </div>
+
+  <p>See <a href="/docs/bun/api/stores#sqlite-store">sqliteStore()</a>.</p>
+
+  <h3 id="smaller-fixes">Smaller fixes</h3>
+
+  <ul>
+    <li>Redis-family stores no longer print <code>Unhandled error event</code> on every reconnect attempt during an outage; <code>shutdown()</code> no longer hangs when Redis does not answer.</li>
+    <li>With <code>tiers</code>, <code>ban</code>, <code>group</code> or an async <code>key</code> on the memory store, concurrent requests could read another client's result, letting a blocked client through. Fixed.</li>
+    <li>The SQLite store's cleanup timer no longer keeps the process alive, and the memory store starts its sweep timer on the first hit (so it can be created at module scope on Cloudflare Workers).</li>
+    <li>On the Redis-family stores, a violation counter could be left without an expiry; it now always expires.</li>
+    <li><code>Bun.serve</code>: one limiter shared by several servers could read the client IP from the wrong server with <code>tiers</code>, <code>ban</code> or <code>group</code>; a <code>response</code> formatter function gave an empty 429 body on the fast paths; headers could describe another request when the handler was async. All fixed.</li>
+  </ul>
+
+  <h2 id="whats-new">What's New in 2.0</h2>
+
+  <p>Everything below is opt-in: nothing changes until you set the option.</p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Feature</th><th>Option or API</th><th>Docs</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Sliding window and token bucket</td><td><code>algorithm</code>, <code>burst</code></td><td><a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
+      <tr><td>Weighted requests</td><td><code>cost</code></td><td><a href="/docs/configuration/cost">Request Cost</a></td></tr>
+      <tr><td>Several limits on one route</td><td><code>limits</code></td><td><a href="/docs/configuration/limits">Several Limits</a></td></tr>
+      <tr><td>Count only failed or successful responses</td><td><code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code>, <code>isFailure</code></td><td><a href="/docs/configuration/skip-responses">Count Failed/Successful Only</a></td></tr>
+      <tr><td>Wait instead of 429</td><td><code>queue</code></td><td><a href="/docs/configuration/queue">Request Queueing</a></td></tr>
+      <tr><td>Keep limiting while the store is down</td><td><code>fallback</code>, <code>fallbackRetry</code></td><td><a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
+      <tr><td>Real client IP behind proxies and platforms</td><td><code>trustProxy</code></td><td><a href="/docs/guides/proxies">Behind a Proxy</a></td></tr>
+      <tr><td>Read and clear a client's state</td><td><code>get()</code>, <code>reset()</code> on every limiter; NestJS <code>HitLimitService</code></td><td><a href="/docs/api/hitlimit#get-reset">get() and reset()</a>, <a href="/docs/adapters/nestjs#get-reset">NestJS</a></td></tr>
+      <tr><td>IETF draft headers</td><td><code>headers.standard: 'draft-6' | 'draft-7' | 'draft-8'</code></td><td><a href="/docs/configuration/headers#ietf-drafts">Headers</a></td></tr>
+      <tr><td>Upstash Redis over REST (Node.js, Bun, edge)</td><td><code>upstashStore()</code></td><td><a href="/docs/stores/upstash">Upstash Store</a></td></tr>
+      <tr><td>Cloudflare Durable Objects (Node.js package)</td><td><code>durableObjectStore()</code></td><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td></tr>
+      <tr><td>KiviDB</td><td><code>kividbStore()</code></td><td><a href="/docs/stores/kividb">KiviDB Store</a></td></tr>
+      <tr><td>Redis Cluster</td><td><code>redisStore({'{'} cluster {'}'})</code></td><td><a href="/docs/stores/redis#cluster">Redis Cluster</a></td></tr>
+      <tr><td>Existing ioredis client, extra ioredis options</td><td><code>client</code>, <code>redisOptions</code></td><td><a href="/docs/stores/redis#connection-options">Connection Options</a></td></tr>
+      <tr><td>h3, Nuxt and Nitro</td><td><code>@joint-ops/hitlimit/h3</code></td><td><a href="/docs/adapters/h3">h3</a>, <a href="/docs/adapters/nuxt">Nuxt &amp; Nitro</a></td></tr>
+      <tr><td>Koa</td><td><code>@joint-ops/hitlimit/koa</code></td><td><a href="/docs/adapters/koa">Koa</a></td></tr>
+      <tr><td>Web Request/Response (Next.js, Remix, SvelteKit, Deno, Workers)</td><td><code>@joint-ops/hitlimit/web</code></td><td><a href="/docs/adapters/web">Web adapter</a></td></tr>
+      <tr><td>Named Fastify limiters</td><td><code>name</code>, <code>fastify.hitlimits</code></td><td><a href="/docs/adapters/fastify#named-limiters">Fastify</a></td></tr>
+      <tr><td>Bun console logger</td><td><code>@joint-ops/hitlimit-bun/loggers/console</code></td><td><a href="/docs/configuration/options#logging">Logging</a></td></tr>
+    </tbody>
+  </table>
+
+  <p>The full list, with every fix, is in the <a href="https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">changelog</a>.</p>
+
+  <h2 id="next-steps">Next Steps</h2>
+  <ul>
+    <li><a href="/docs/guides/proxies">Behind a Proxy</a>: pick the right <code>trustProxy</code></li>
+    <li><a href="/docs/guides/production">Production Deployment</a></li>
+    <li><a href="/docs/configuration/options">All Options</a></li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+</style>

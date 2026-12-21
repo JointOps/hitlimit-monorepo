@@ -1,0 +1,119 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { connect } from 'node:net'
+import { describeBanExpiry, describeSliding, type SlidingCase } from './sliding.suite.js'
+import { memoryStore } from '../../src/stores/memory.js'
+import { sqliteStore } from '../../src/stores/sqlite.js'
+import { redisStore } from '../../src/stores/redis.js'
+import { valkeyStore } from '../../src/stores/valkey.js'
+import { dragonflyStore } from '../../src/stores/dragonfly.js'
+import { kividbStore } from '../../src/stores/kividb.js'
+import { postgresStore } from '../../src/stores/postgres.js'
+import { mysqlStore } from '../../src/stores/mysql.js'
+import { mongoStore } from '../../src/stores/mongodb.js'
+
+// hitSliding and banExpiresAt on every store that runs here (Upstash, Durable Objects and
+// Redis Cluster: in their own test files). MySQL has no hitSliding (its sliding window is
+// the generic one), so only banExpiresAt runs there.
+
+const t = { describe, it, expect, beforeAll, afterAll }
+const listening = (url: string) => new Promise<void>((resolve, reject) => {
+  const { hostname, port } = new URL(url)
+  const socket = connect(Number(port), hostname, () => { socket.end(); resolve() })
+  socket.on('error', reject)
+})
+const unique = () => `sw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+const both = (c: SlidingCase, sliding = true) => {
+  if (sliding) describeSliding(t, c)
+  describeBanExpiry(t, c)
+}
+
+both({ name: 'MemoryStore', create: () => memoryStore() })
+both({ name: 'SqliteStore', create: () => sqliteStore() })
+
+const redisFamily = [
+  ['RedisStore', redisStore, process.env.REDIS_URL || 'redis://localhost:6379'],
+  ['ValkeyStore', valkeyStore, process.env.VALKEY_URL || 'redis://localhost:6381'],
+  ['DragonflyStore', dragonflyStore, process.env.DRAGONFLY_URL || 'redis://localhost:6382'],
+  ['KiviDBStore', kividbStore, process.env.KIVIDB_URL || 'redis://localhost:6383']
+] as const
+
+for (const [name, factory, url] of redisFamily) {
+  both({ name, setup: () => listening(url), create: () => factory({ url, keyPrefix: `hitlimit:${unique()}:`, timeout: 1500 }) })
+}
+
+const TABLES = ['hits', 'bans', 'violations', 'buckets', 'sliding']
+
+{
+  let pool: any
+  let prefix = ''
+  both({
+    name: 'PostgresStore',
+    setup: async () => {
+      if (pool) return
+      const pg = await import('pg')
+      pool = new pg.default.Pool({
+        connectionString: process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test',
+        max: 60
+      })
+      await pool.query('SELECT 1')
+    },
+    create: () => postgresStore({ pool, tablePrefix: (prefix = unique()) }),
+    destroy: async () => {
+      for (const table of TABLES) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${table}`)
+    }
+  })
+  afterAll(async () => { await pool?.end() })
+}
+
+{
+  let pool: any
+  let prefix = ''
+  both({
+    name: 'MySQLStore',
+    setup: async () => {
+      const mysql = await import('mysql2/promise')
+      pool = mysql.default.createPool({
+        host: process.env.MYSQL_HOST || 'localhost',
+        port: parseInt(process.env.MYSQL_PORT || '3306'),
+        user: process.env.MYSQL_USER || 'hitlimit',
+        password: process.env.MYSQL_PASSWORD || 'hitlimit',
+        database: process.env.MYSQL_DATABASE || 'hitlimit_test',
+        waitForConnections: true,
+        connectionLimit: 20
+      })
+      await pool.execute('SELECT 1')
+    },
+    teardown: async () => { await pool?.end() },
+    create: () => mysqlStore({ pool, tablePrefix: (prefix = unique()) }),
+    destroy: async () => {
+      for (const table of TABLES) await pool.execute(`DROP TABLE IF EXISTS ${prefix}_${table}`)
+    }
+  }, false)
+}
+
+{
+  let client: any
+  let db: any
+  let prefix = ''
+  both({
+    name: 'MongoStore',
+    setup: async () => {
+      if (client) return
+      const mongodb = await import('mongodb')
+      client = new mongodb.MongoClient(process.env.MONGODB_URL || 'mongodb://localhost:27017', { serverSelectionTimeoutMS: 2000 })
+      await client.connect()
+      db = client.db('hitlimit_test')
+    },
+    create: () => mongoStore({ db, collectionPrefix: (prefix = unique()) }),
+    destroy: async () => {
+      for (const name of TABLES) await db.collection(`${prefix}_${name}`).drop().catch(() => {})
+    }
+  })
+  afterAll(async () => { await client?.close() })
+}
+
+describe('MySQLStore: sliding window', () => {
+  it('has no hitSliding: the core uses its generic hit + peek version', () => {
+    expect(mysqlStore({ pool: {}, skipTableCreation: true, cleanupInterval: 1e9 } as any).hitSliding).toBeUndefined()
+  })
+})

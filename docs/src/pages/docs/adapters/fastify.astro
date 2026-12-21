@@ -4,8 +4,8 @@ import Tabs from '../../../components/Tabs.astro';
 ---
 
 <DocsLayout
-  title="Fastify Rate Limit Plugin - hitlimit | Best Fastify Rate Limiter"
-  description="Fastify rate limiting plugin with hitlimit. Protect your Fastify APIs with high-performance rate limiting - route-specific limits, custom keys, Redis/SQLite stores. fastify-rate-limit alternative."
+  title="Fastify Rate Limit Plugin | hitlimit"
+  description="Rate limit Fastify routes with the hitlimit plugin: per-route limits, custom keys, bans, groups and shared stores, plus migrating from @fastify/rate-limit."
   keywords="fastify rate limit, fastify rate limiter, fastify plugin rate limiting, fastify-rate-limit alternative, fastify api protection, fastify brute force protection, fastify throttle, fastify middleware"
 >
   <h1>Fastify Adapter</h1>
@@ -70,6 +70,16 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 {"}"}, {"{"} prefix: <span class="str">'/auth'</span> {"}"})</code></pre>
   </div>
 
+  <h2 id="behind-a-proxy">Behind a Proxy</h2>
+
+  <p>The default key is <code>request.ip</code>, so Fastify's own <code>trustProxy</code> server option applies as usual. To let hitlimit read the client address itself, pass hitlimit's <code>trustProxy</code> option: the number of proxies in front of your app (the client is that many <code>X-Forwarded-For</code> entries from the right), or <code>'cloudflare'</code>, <code>'vercel'</code>, <code>'fly'</code>, <code>'aws'</code>. A missing or malformed header falls back to the socket address.</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">await</span> app.<span class="fn">register</span>(hitlimit, {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'fly'</span> {"}"})</code></pre>
+  </div>
+
+  <p>See <a href="/docs/guides/proxies">Behind a Proxy</a> for every platform.</p>
+
   <h2 id="custom-key">Custom Key Extraction</h2>
 
   <p>Rate limit by user ID, API key, or custom identifiers:</p>
@@ -117,7 +127,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <h2 id="with-stores">Using with Stores</h2>
 
-  <p>Use Redis or SQLite for distributed rate limiting:</p>
+  <p>Use Redis for distributed rate limiting, or SQLite for persistent limits on a single host:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">import</span> {"{"} hitlimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/fastify'</span>
@@ -182,7 +192,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
           <td><code>response: (info) => ...</code></td>
         </tr>
         <tr>
-          <td>No built-in tiered limits</td>
+          <td>No named tiers (<code>max</code> can be a function)</td>
           <td><code>tiers: {"{"} free: ..., pro: ... {"}"}</code></td>
         </tr>
         <tr>
@@ -195,7 +205,7 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 
   <h2 id="advanced">Advanced: Ban + Group Features</h2>
 
-  <p>hitlimit supports auto-banning repeat offenders and shared rate limits across groups.</p>
+  <p>hitlimit supports auto-banning repeat offenders and grouped rate limits.</p>
 
   <h3>Auto-Ban After Threshold Violations</h3>
 
@@ -212,24 +222,61 @@ app.<span class="fn">register</span>(<span class="kw">async</span> (scope) => {"
 {"}"})</code></pre>
   </div>
 
-  <p>When a client exceeds the rate limit 5 times within the tracking window, they'll be banned for 15 minutes. During the ban, all requests return 429 immediately.</p>
+  <p>Every rejected (over-limit) request counts as one violation, and violations are counted within the ban <code>duration</code>. After 5 rejected requests within 15 minutes, the client is banned for 15 minutes. Those 5 can all come from a single burst. During the ban every request gets a 429 with <code>banned: true</code> in the body and an <code>X-RateLimit-Ban</code> header.</p>
 
-  <h3>Shared Rate Limits via GroupId</h3>
+  <h3>Grouped Rate Limits via GroupId</h3>
 
-  <p>Share rate limits across multiple clients using a group identifier:</p>
+  <p><code>group</code> namespaces the counter as <code>group:&lt;groupId&gt;:&lt;key&gt;</code>. With the default key (client IP), each client still gets its own counter inside the group. To share one counter across the whole group, also set a constant <code>key</code>:</p>
 
   <div class="code-block">
     <pre><code><span class="kw">await</span> app.<span class="fn">register</span>(hitlimit, {"{"}
   limit: <span class="num">1000</span>,
   window: <span class="str">'1h'</span>,
   group: (request) => {"{"}
-    <span class="cm">// Share limit across user's team</span>
-    <span class="kw">return</span> request.user?.teamId || request.user?.tier || <span class="str">'free'</span>
-  {"}"}
+    <span class="cm">// One counter per team</span>
+    <span class="kw">return</span> request.user?.teamId || <span class="str">'anonymous'</span>
+  {"}"},
+  <span class="cm">// Constant key so every member of the group hits the same counter</span>
+  key: () => <span class="str">'shared'</span>
 {"}"})</code></pre>
   </div>
 
-  <p>All requests with the same group ID share the same rate limit counter. Perfect for team-based limits in SaaS applications.</p>
+  <p>With a constant <code>key</code>, all requests that resolve to the same group ID share one rate limit counter, which suits team-based limits in SaaS applications. Without it, the limit applies per client within each group.</p>
+
+  <h2 id="get-reset">Reading and Resetting a Client</h2>
+
+  <p>Registering the plugin decorates the instance with <code>hitlimit</code>: <code>fastify.hitlimit.get(keyOrRequest)</code> and <code>fastify.hitlimit.reset(keyOrRequest)</code>. In a route, use <code>request.server.hitlimit</code> (or <code>this.hitlimit</code> in a <code>function</code> handler). A limiter registered in a child scope decorates that scope with its own <code>hitlimit</code>, so inside the scope (and in the variable you keep for it) <code>hitlimit</code> is that limiter, while the parent's <code>hitlimit</code> stays the parent's. A second limiter in the same scope does not replace the first one's <code>hitlimit</code>; give it a <code>name</code> to reach it. See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`await app.register(async (scope) => {
+  await scope.register(hitlimit, { limit: 5, window: '15m', skipSuccessfulRequests: true })
+
+  scope.post('/login', async (request, reply) => {
+    if (!(await checkPassword(request.body))) return reply.code(401).send({ ok: false })
+    return { ok: true }   // 2xx: refunded in an onResponse hook
+  })
+
+  scope.get('/login/status', (request) => request.server.hitlimit.get(request))
+})`}</code></pre>
+  </div>
+
+  <p>With <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code> the plugin adds an <code>onResponse</code> hook that refunds the request by <code>reply.statusCode</code>; without them no hook is added. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>.</p>
+
+  <h3 id="named-limiters">Several limiters: <code>name</code></h3>
+
+  <p>Pass <code>name</code> to reach a limiter from anywhere in the app as <code>fastify.hitlimits[name]</code>. All named limiters of an app share one <code>hitlimits</code> object, set on the scope of the first named registration and inherited by its child scopes; register a limiter in the root scope (the usual setup) and <code>app.hitlimits</code> sees every name. A name used twice in one app throws a <code>ConfigError</code>.</p>
+
+  <div class="code-block">
+    <pre><code>{`await app.register(hitlimit, { name: 'global', limit: 100, window: '1m' })
+
+await app.register(async (scope) => {
+  await scope.register(hitlimit, { name: 'login', limit: 5, window: '15m' })
+  scope.post('/login', loginHandler)
+})
+
+await app.hitlimits.login.reset('203.0.113.7')   // the login limiter
+await app.hitlimit.get('203.0.113.7')            // the root limiter (also app.hitlimits.global)`}</code></pre>
+  </div>
 
   <h2 id="next-steps">Next Steps</h2>
 

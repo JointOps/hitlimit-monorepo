@@ -1,7 +1,7 @@
 {
   "name": "@joint-ops/hitlimit-bun",
-  "version": "1.5.0",
-  "description": "Ultra-fast Bun-native rate limiting - Memory-first with 6M+ ops/sec for Bun.serve, Elysia & Hono",
+  "version": "2.0.0",
+  "description": "Fast Bun-native rate limiting - memory-first, for Bun.serve, Elysia & Hono - API throttling, brute force protection, request limiting",
   "author": {
     "name": "Shayan M Hussain",
     "email": "shayanhussain48@gmail.com",
@@ -34,7 +34,7 @@
     }
   ],
   "license": "MIT",
-  "homepage": "https://hitlimit.jointops.dev/docs/bun",
+  "homepage": "https://hitlimit.jointops.dev/docs/bun/quick-start",
   "repository": {
     "type": "git",
     "url": "https://github.com/JointOps/hitlimit-monorepo",
@@ -83,8 +83,6 @@
     "typescript",
     "high-performance",
     "fast-rate-limiter",
-    "fastest",
-    "sliding-window",
     "fixed-window",
     "rate-limiter-flexible",
     "api-security",
@@ -93,13 +91,13 @@
     "bun-api",
     "bun-framework",
     "lightweight",
-    "zero-dependency",
     "esm",
     "valkey",
     "valkey-rate-limit",
     "dragonfly",
     "dragonflydb",
     "dragonfly-rate-limit",
+    "kividb",
     "redis-alternative",
     "mongodb",
     "mongodb-rate-limit",
@@ -107,7 +105,13 @@
     "mysql",
     "mysql-rate-limit",
     "mysql2-rate-limit",
-    "database-rate-limit"
+    "database-rate-limit",
+    "sliding-window",
+    "token-bucket",
+    "postgres",
+    "postgresql",
+    "upstash",
+    "redis-cluster"
   ],
   "type": "module",
   "main": "./dist/index.js",
@@ -159,6 +163,11 @@
       "bun": "./dist/stores/dragonfly.js",
       "import": "./dist/stores/dragonfly.js"
     },
+    "./stores/kividb": {
+      "types": "./dist/stores/kividb.d.ts",
+      "bun": "./dist/stores/kividb.js",
+      "import": "./dist/stores/kividb.js"
+    },
     "./stores/mongodb": {
       "types": "./dist/stores/mongodb.d.ts",
       "bun": "./dist/stores/mongodb.js",
@@ -168,14 +177,27 @@
       "types": "./dist/stores/mysql.d.ts",
       "bun": "./dist/stores/mysql.js",
       "import": "./dist/stores/mysql.js"
+    },
+    "./stores/upstash": {
+      "types": "./dist/stores/upstash.d.ts",
+      "bun": "./dist/stores/upstash.js",
+      "import": "./dist/stores/upstash.js"
+    },
+    "./loggers/console": {
+      "types": "./dist/loggers/console.d.ts",
+      "bun": "./dist/loggers/console.js",
+      "import": "./dist/loggers/console.js"
     }
+  },
+  "engines": {
+    "bun": ">=1.0.0"
   },
   "files": [
     "dist"
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/elysia.ts ./src/hono.ts ./src/stores/memory.ts ./src/stores/redis.ts ./src/stores/sqlite.ts ./src/stores/postgres.ts ./src/stores/valkey.ts ./src/stores/dragonfly.ts ./src/stores/mongodb.ts ./src/stores/mysql.ts --outdir=./dist --root=./src --target=bun --external=elysia --external=hono --external=ioredis --external=mongodb --external=mysql2 --external=@sinclair/typebox && tsc --emitDeclarationOnly",
+    "build": "bun build ./src/index.ts ./src/elysia.ts ./src/hono.ts ./src/stores/memory.ts ./src/stores/redis.ts ./src/stores/sqlite.ts ./src/stores/postgres.ts ./src/stores/valkey.ts ./src/stores/dragonfly.ts ./src/stores/kividb.ts ./src/stores/mongodb.ts ./src/stores/mysql.ts ./src/stores/upstash.ts ./src/loggers/console.ts --outdir=./dist --root=./src --target=bun --external=elysia --external=hono --external=ioredis --external=mongodb --external=mysql2 --external=@sinclair/typebox && tsc --emitDeclarationOnly",
     "clean": "rm -rf dist",
     "test": "bun test",
     "test:watch": "bun test --watch"

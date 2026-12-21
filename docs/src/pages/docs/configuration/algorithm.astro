@@ -1,0 +1,111 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Rate Limiting Algorithms: Fixed Window, Sliding Window, Token Bucket | hitlimit"
+  description="Pick how hitlimit counts requests with one option: fixed window (default), sliding window (no double bursts at window edges) or token bucket (bursts allowed, average rate held), on every built-in store."
+  keywords="sliding window rate limit, token bucket rate limit, fixed window rate limit, rate limiting algorithm, burst rate limit, leaky bucket alternative, hitlimit algorithm option"
+>
+  <h1>Algorithms</h1>
+  <p><code>algorithm</code> chooses how requests are counted. The default, <code>'fixed-window'</code>, is what hitlimit has always done. Every algorithm works on every built-in store and with every adapter.</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span> {"}"})                                       <span class="cm">// fixed window (default)</span>
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, algorithm: <span class="str">'sliding-window'</span> {"}"})
+<span class="fn">hitlimit</span>({"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, algorithm: <span class="str">'token-bucket'</span>, burst: <span class="num">20</span> {"}"})</code></pre>
+  </div>
+
+  <h2 id="which">Which one do I want?</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>If you want…</th><th>Use</th><th>What clients see</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>The simplest, cheapest limit; a fresh quota every window</td><td><code>'fixed-window'</code> (default)</td><td><code>limit</code> requests, then wait for the window to end. A client can use its quota at the end of one window and again at the start of the next.</td></tr>
+      <tr><td>No double bursts at window edges: "at most N in any minute"</td><td><code>'sliding-window'</code></td><td>Close to a true rolling window. After a burst, room comes back gradually instead of all at once.</td></tr>
+      <tr><td>Short bursts are fine, but hold the average rate</td><td><code>'token-bucket'</code></td><td>Up to <code>burst</code> requests at once, then one request every <code>window / limit</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="fixed-window">Fixed window</h2>
+
+  <p>A counter per key that starts with the key's first request and resets <code>window</code> later. One store operation per request: the fastest option. See <a href="/docs/configuration/window">Time Windows</a>.</p>
+
+  <h2 id="sliding-window">Sliding window</h2>
+
+  <p>The weighted two-window counter: hitlimit counts requests in fixed windows aligned to the clock and estimates the last <code>window</code> as the current window's count plus the previous window's count, weighted by how much of it still overlaps. The estimate is rounded down and must not exceed <code>limit</code>.</p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// limit: 10, window: '1m' — 10 requests at 0:59, then 10 more at 1:01</span>
+<span class="cm">// fixed window:   all 20 allowed (the second 10 are in a new window)</span>
+<span class="cm">// sliding window: 1 of the second 10 allowed (the first 10 still weigh 59/60)</span></code></pre>
+  </div>
+
+  <ul>
+    <li>A blocked request is not counted, so retrying while blocked never pushes the reset later.</li>
+    <li><code>Retry-After</code> is the time until the estimate leaves room for this request. <code>RateLimit-Reset</code> on an allowed request is the end of the current clock window.</li>
+    <li>The store keeps, per key, the current and the previous window's counts and decides in one atomic step (<code>hitSliding</code>): memory, SQLite, the Redis family, Upstash, Cloudflare Durable Objects, Postgres and MongoDB. The Redis family, Upstash, Postgres and MongoDB place windows by the server's clock, so every app server agrees on where a window starts. MySQL builds it from two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window), read at once.</li>
+    <li>A custom store without <code>hitSliding</code> gets the same two-counter version, on <code>peek</code> and <code>supportsCost</code>; a custom store with neither (one written for 1.x) throws a <code>ConfigError</code> at start-up naming both ways. A store with <code>hitSliding</code> needs neither <code>peek</code> nor <code>supportsCost</code> for the sliding window.</li>
+  </ul>
+
+  <h2 id="token-bucket">Token bucket</h2>
+
+  <p>Each key has a bucket of <code>limit</code> tokens that refills continuously, <code>limit</code> tokens per <code>window</code>. A request takes one token (or <a href="/docs/configuration/cost">cost</a> tokens) and is blocked when the bucket does not hold enough; a blocked request takes nothing.</p>
+
+  <p><code>burst</code> sets the bucket size separately from the rate:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"} limit: <span class="num">60</span>, window: <span class="str">'1m'</span>, algorithm: <span class="str">'token-bucket'</span>, burst: <span class="num">5</span> {"}"})
+<span class="cm">// up to 5 at once, then one a second (60 a minute)</span>
+
+<span class="cm">// RateLimit-Limit: 5        the bucket size</span>
+<span class="cm">// RateLimit-Remaining: 4    whole tokens left</span>
+<span class="cm">// RateLimit-Policy: 5;w=5   (draft-7) 5 tokens, 5 seconds to refill them all</span>
+<span class="cm">// Retry-After: 1            on a 429: seconds until enough tokens, at least 1</span></code></pre>
+  </div>
+
+  <ul>
+    <li>The limit headers describe the bucket: <code>limit</code> is its size, <code>remaining</code> the whole tokens left, the reset the time until it is full again, and the policy window the time a full refill takes.</li>
+    <li>Needs a store with <code>hitBucket</code>: every built-in store has one, done atomically in the store (Lua on Redis-family stores and Upstash, one upsert on Postgres and MySQL, one update on MongoDB) using the server's clock where it can. A custom store without it throws a <code>ConfigError</code> at start-up.</li>
+    <li>Bucket state is kept apart from fixed-window counters, so switching an existing key to a bucket starts with a full bucket.</li>
+  </ul>
+
+  <h2 id="checks">Start-up checks</h2>
+
+  <ul>
+    <li>Any other <code>algorithm</code> value throws a <code>ConfigError</code> listing the three valid ones.</li>
+    <li><code>burst</code> without <code>algorithm: 'token-bucket'</code>, a <code>burst</code> that is not a whole number of at least 1, and <code>burst</code> together with <code>tiers</code> or <code>limits</code> (where each tier's or rule's limit is its own bucket size) each throw a <code>ConfigError</code>.</li>
+    <li><code>'token-bucket'</code> needs <code>limit</code> to be a whole number of at least 1 (<code>Infinity</code> is only accepted together with <code>tiers</code>), and each tier's <code>limit</code> to be a whole number of at least 1 (the tier's bucket size) or <code>Infinity</code> (no limit).</li>
+  </ul>
+
+  <h2 id="combining">With other options</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Option</th><th><code>'sliding-window'</code></th><th><code>'token-bucket'</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td><a href="/docs/configuration/cost">cost</a></td><td>Yes</td><td>Yes: a request takes <code>cost</code> tokens</td></tr>
+      <tr><td><a href="/docs/configuration/limits">limits</a></td><td>Yes: each rule slides</td><td>Yes: each rule is a bucket (no <code>burst</code>)</td></tr>
+      <tr><td><a href="/docs/configuration/tiered">tiers</a></td><td>Yes: the tier's limit and window</td><td>Yes: the tier's limit is its bucket size (no <code>burst</code>)</td></tr>
+      <tr><td>ban</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>group, skip, key, headers</td><td>Yes</td><td>Yes</td></tr>
+    </tbody>
+  </table>
+
+  <p>With <code>ban</code>, the sliding window and token bucket check and record bans with the store's <code>banExpiresAt()</code>, <code>recordViolation()</code> and <code>ban()</code> instead of the single <code>hitWithBan()</code> call the fixed window uses. A request that arrives while its key is banned gets the time left as its <code>Retry-After</code> on every built-in store; a custom store with only <code>isBanned()</code> reports the full ban duration instead.</p>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .headers-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .headers-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .headers-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .headers-table tr:last-child td { border-bottom: none; }
+  .headers-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+</style>

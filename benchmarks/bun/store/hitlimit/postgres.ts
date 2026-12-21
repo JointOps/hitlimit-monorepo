@@ -14,7 +14,8 @@ try {
   process.exit(0)
 }
 
-const store = postgresStore({ client, tablePrefix: 'bench_bun_store_hl' })
+// No cleanup tick during the run: on Bun 1.3.10 an extra query while 64 calls are in flight stalls Bun's SQL client
+const store = postgresStore({ client, tablePrefix: 'bench_bun_store_hl', cleanupInterval: 3_600_000 })
 
 await run({
   framework: 'store',

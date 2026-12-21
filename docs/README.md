@@ -22,7 +22,8 @@ pnpm preview
 
 ```
 docs/
-├── public/              # Static assets (favicon, etc.)
+├── integrations/        # Build step that writes a .md copy of every docs page
+├── public/              # Static assets (favicon, llms.txt, llms-full.txt, etc.)
 ├── src/
 │   ├── components/      # Astro components
 │   ├── data/
@@ -39,152 +40,94 @@ docs/
 
 ## Benchmark Data System
 
-All benchmark numbers across the entire docs site come from a **single JSON file**. No page has hardcoded benchmark numbers — every ops/sec, latency, speedup ratio, and comparison is computed from this one file at build time.
+All benchmark numbers across the docs site come from a **single generated JSON file**. No page hard-codes a benchmark number: every ops/sec figure, ratio, environment string and date is read from this file at build time, and every place that shows a figure also shows the caveat (`<BenchmarkNote />`).
 
 ### How it works
 
 ```
-benchmarks/results/v1.5.0/*.json   ← raw benchmark outputs
+benchmarks/results/v{latest}/*.json              ← raw benchmark outputs (one per runtime/framework/library/store)
         ↓
-benchmarks/scripts/generate-benchmark-data.ts   ← generator script
+benchmarks/scripts/generate-benchmark-data.ts    ← generator (also measures dist/ sizes)
         ↓
-docs/src/data/benchmarks.json      ← single source of truth
+docs/src/data/benchmarks.json                    ← single source of truth (never edit by hand)
         ↓
-docs/src/data/benchmarks.ts        ← formatting helpers
+docs/src/data/benchmarks.ts                      ← types, lookups and formatting helpers
         ↓
-docs/src/**/*.astro                ← every doc page imports from here
+docs/src/**/*.astro                              ← pages and components
 ```
 
 ### The data file: `src/data/benchmarks.json`
 
-Contains all benchmark numbers organized by runtime and store:
+| Key | Contents |
+|-----|----------|
+| `version`, `hitlimitVersion`, `date`, `dateRange` | Results folder, package versions measured, date of the newest result file |
+| `passes`, `runsPerPass`, `iterationsPerRun`, `concurrencyLevels` | How the numbers were taken (`passes` is 1 unless several passes of the suite were combined) |
+| `environment` | CPU, cores, OS, arch, RAM, Node.js and Bun versions, plus a one-line `machine` string |
+| `scenarios` | Labels for `singleIp`, `multi1k`, `multi10k`, `customKey10k`, `blocked1k` |
+| `stores` | Every store with `status.node` / `status.bun` (`measured`, `partial`, `not-measured`) and a `statusNote` such as "Not measured yet" |
+| `frameworks` | Frameworks measured per runtime and the libraries measured on each |
+| `node`, `bun` | hitlimit store-only results keyed by store |
+| `results` | Every result: `results[runtime][framework][library][store]` |
+| `comparisons` | Every hitlimit vs competitor pairing: both numbers, spreads, `ratio` and a `verdict` (`ahead`, `tie` when the gap is within the run-to-run spread, `behind`), serial and per concurrency level |
+| `bundleSize` | Raw and gzip size of `dist/index.js` and of all `dist/**/*.js`, per package (only when the packages were built) |
+| `suites` | The extra suites: `algorithms`, `features`, `cluster`, `upstash` |
+| `resultFiles` | How many result files were read |
 
-```json
-{
-  "node": {
-    "memory": {
-      "singleIp": { "opsPerSec": 5412404, "latencyAvgNs": 185 },
-      "multi1k":  { "opsPerSec": 3627222, "latencyAvgNs": 276 },
-      "multi10k": { "opsPerSec": 3206714, "latencyAvgNs": 312, "memoryMB": 5.07 }
-    },
-    "sqlite": { ... },
-    "redis": { ... },
-    "postgres": { ... },
-    "mongodb": { ... }
-  },
-  "bun": {
-    "memory": { ... },
-    "sqlite": { ... },
-    "redis": { ... },
-    "postgres": { ... }
-  },
-  "competitors": {
-    "rateLimiterFlexible": { "memory": { ... }, "redis": { ... }, "postgres": { ... } },
-    "expressRateLimit": { "memory": { ... } }
-  },
-  "httpOverhead": { ... },
-  "bundleSize": { ... }
-}
-```
-
-Each store has up to 3 scenarios:
-- `singleIp` — one IP hitting the limiter repeatedly
-- `multi1k` — 1,000 unique IPs
-- `multi10k` — 10,000 unique IPs (most realistic for production)
+Each scenario entry has `opsPerSec`, `spreadPct`, `latencyAvgNs`/`P50`/`P95`/`P99`, and optionally `batchSize`, `memoryMB`, `passOpsPerSec` and, for network stores, `concurrent["16"]` / `concurrent["64"]`. **Anything a run did not measure is absent**, so every lookup can be `undefined`; show "not measured" or leave the row out, never a fallback number.
 
 ### The helpers: `src/data/benchmarks.ts`
 
-Formatting functions that every Astro page uses:
-
-| Function | Example Input | Example Output |
-|----------|--------------|----------------|
-| `formatOps(n)` | `3206714` | `"3.21M"` |
-| `formatOpsPlus(n)` | `3206714` | `"3.21M+"` |
-| `formatOpsComma(n)` | `3206714` | `"3,206,714"` |
-| `formatOpsCommaPlus(n)` | `3206714` | `"3,206,714+"` |
-| `formatLatency(ns)` | `312` | `"312ns"` |
-| `formatLatency(ns)` | `150000` | `"150μs"` |
-| `formatLatencyApprox(ns)` | `312` | `"~312ns"` |
-| `speedup(a, b)` | `3206714, 1202274` | `"2.7x"` |
-| `pctOfFastest(val, max)` | `1202274, 3206714` | `"37%"` |
-| `overheadPct(without, with)` | `65000, 61000` | `"~6%"` |
-| `opsRange(lo, hi)` | `362981, 453811` | `"363-454K"` |
-| `opsRangeDecimal(lo, hi)` | `6700, 6900` | `"6.7-6.9K"` |
-| `toMillions(n)` | `3206714` | `3.21` |
-| `formatReqSec(n)` | `45000` | `"45,000 req/s"` |
+| Helper | What it does |
+|--------|--------------|
+| `storeResult(runtime, store, scenario?)` | hitlimit store-only result (default scenario `multi10k`) |
+| `result(runtime, framework, library, store, scenario?)` | Any measured result |
+| `comparison(...)`, `comparisonsFor(runtime, store?)`, `pairing(runtime, framework, store, competitor, scenario?, inFlight?)` | Head-to-head lookups |
+| `formatOps(n)` | `5309373` → `"5.31M"` |
+| `formatOpsMeasured(m)` | Same, but rounded with `~` when `spreadPct` ≥ 15: `"~5.3M"` |
+| `vsText(p)` / `verdictText(p)` | `"~5.3M vs ~870K"` / `"hitlimit 6.1x"`, `"within noise"` |
+| `notMeasuredText(store, runtime)` | `"Not measured yet"`, `"Not re-measured for v1.5.0"`, ... |
+| `bundleText(runtime)` | `"dist/index.js 7.7 kB (1.5 kB gzipped)"` |
+| `environmentText`, `methodText`, `RUN_COMMAND` | Strings for the caveat |
 
 ### Using benchmark data in Astro pages
 
-Every page that shows benchmark numbers imports from the data layer:
-
 ```astro
 ---
-import { bench, formatOps, formatLatency, speedup } from '../../data/benchmarks';
+import BenchmarkNote from '../../components/BenchmarkNote.astro';
+import { pairing, vsText } from '../../data/benchmarks';
+const express = pairing('node', 'express', 'memory', 'express-rate-limit');
 ---
 
-<!-- Use in HTML -->
-<p>Memory store: {formatOps(bench.node.memory.singleIp.opsPerSec)} ops/sec</p>
-<p>Latency: {formatLatency(bench.node.memory.singleIp.latencyAvgNs)}</p>
-<p>hitlimit is {speedup(bench.node.memory.multi10k.opsPerSec, bench.competitors.rateLimiterFlexible.memory.multi10k.opsPerSec)} faster</p>
-
-<!-- Use in meta descriptions -->
-<DocsLayout
-  description={`Achieves ${formatOps(bench.node.memory.multi10k.opsPerSec)} ops/sec`}
->
+{express && <p>{vsText(express)} ops/sec against express-rate-limit through Express.</p>}
+<BenchmarkNote variant="compact" />
 ```
+
+Use `<BenchmarkNote />` (full) next to tables and `<BenchmarkNote variant="compact" />` beside a single figure. For a store page's "Speed" line use `<StoreSpeed store="redis" />`.
 
 ### Updating benchmark numbers
 
-After re-running benchmarks, update the docs in one step:
-
 ```bash
-# Option 1: Auto-generate from benchmark results
 cd benchmarks
-pnpm bench:update-docs
-
-# Option 2: Edit the JSON directly
-# Just edit docs/src/data/benchmarks.json
-
-# Verify everything builds
-cd docs
-pnpm build
+pnpm bench:update-docs     # or: npx tsx scripts/generate-benchmark-data.ts
 ```
 
-The generator script (`benchmarks/scripts/generate-benchmark-data.ts`):
-1. Reads raw results from `benchmarks/results/v{latest}/`
-2. Writes the structured JSON to `docs/src/data/benchmarks.json`
-3. Updates README sections between `<!-- BENCH:xxx -->` markers
-
-**That's it.** One file change, zero hunting through docs pages. Every number across all 51 pages updates automatically on the next build.
+The generator reads `benchmarks/results/v{latest}/`, writes `docs/src/data/benchmarks.json`, measures `packages/*/dist` if built, writes the README charts to `assets/charts/`, and rewrites the `<!-- BENCH:NAME -->` blocks listed below. Re-running it is all that is needed after new results land.
 
 ### README benchmark markers
 
-Package READMEs can't import TypeScript, so they use HTML comment markers that the generator script fills in:
+Files that can't import TypeScript use HTML comment markers; the generator replaces everything between `<!-- BENCH:NAME -->` and `<!-- /BENCH:NAME -->`:
 
-```markdown
-<!-- BENCH:NODE_STORE_TABLE -->
-| Store | Ops/sec | Latency |
-|-------|---------|---------|
-| Memory | 3,206,714+ | ~312ns |
-...
-<!-- /BENCH:NODE_STORE_TABLE -->
-```
-
-The generator script replaces content between matching `<!-- BENCH:xxx -->` / `<!-- /BENCH:xxx -->` pairs. Files with markers:
-- `packages/hitlimit/README.md` — `NODE_HERO`, `NODE_STORE_TABLE`, `NODE_COMPETITOR_TABLE`
-- `packages/hitlimit-bun/README.md` — `BUN_HERO`, `BUN_STORE_TABLE`, `BUN_VS_NODE_TABLE`, `BUN_VS_NODE_TEXT`
-- `benchmarks/README.md` — `EXAMPLES`
+- `README.md` — `ROOT_SUMMARY`, `CHART_NODE_FRAMEWORKS`, `CHART_BUN_FRAMEWORKS`, `BUN_SOLO_NOTE`, `CHART_NODE_NETWORK`, `COMPARISONS`, `NOTE`
+- `packages/hitlimit/README.md` — `NODE_HERO`, `CHART_NODE_FRAMEWORKS`, `CHART_NODE_NETWORK`, `NODE_COMPETITOR_TABLE`, `NODE_STORE_TABLE`, `NOTE`
+- `packages/hitlimit-bun/README.md` — `BUN_HERO`, `CHART_BUN_FRAMEWORKS`, `BUN_SOLO_NOTE`, `CHART_BUN_NETWORK`, `BUN_COMPETITOR_TABLE`, `BUN_STORE_TABLE`, `NOTE`
+- `benchmarks/README.md` — `COMPARISONS`, `NOTE`, `EXAMPLES`, `ALGORITHMS`, `FEATURES`, `UPSTASH`, `CLUSTER`
+- `docs/public/llms.txt` — `LLMS_FACTS`; `docs/public/llms-full.txt` — `LLMS_BENCHMARKS`
 
 ### Adding a new store to the docs
 
-1. Add benchmark data for the new store in `benchmarks.json` under the appropriate runtime
-2. Reference it in Astro pages: `bench.node.newStore.multi10k.opsPerSec`
-3. Add a README marker if needed
-4. Run `pnpm build` in `docs/` to verify
-
-### Adding a new formatting helper
-
-Add the function to `src/data/benchmarks.ts`, then import it in any Astro page that needs it.
+1. Add it to `STORES` in the generator (label and whether it is a network store) and run the benchmarks for it
+2. Re-run the generator; tables built from `bench.stores` pick it up automatically
+3. Use `<StoreSpeed store="newstore" />` on its store page
 
 ## Features
 

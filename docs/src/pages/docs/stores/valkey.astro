@@ -1,11 +1,13 @@
 ---
 import DocsLayout from '../../../layouts/DocsLayout.astro';
 import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+import StoreSpeed from '../../../components/StoreSpeed.astro';
+import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 ---
 
 <DocsLayout
-  title="Valkey Rate Limiting Store - hitlimit | Open-Source Redis Alternative Rate Limiter"
-  description="Valkey store for hitlimit distributed rate limiting. Drop-in Redis replacement backed by the Linux Foundation. ioredis support, atomic Lua scripts, and zero migration effort. Works with AWS ElastiCache for Valkey."
+  title="Valkey Rate Limiting Store | hitlimit"
+  description="Rate limit with Valkey, the Linux Foundation fork of Redis, using the same ioredis client and Lua scripts as hitlimit's Redis store."
   keywords="valkey rate limit, valkey rate limiter, valkey distributed rate limiting, valkey throttle, redis alternative rate limit, redis fork rate limiter, linux foundation valkey, aws elasticache valkey rate limit, valkey ioredis, valkey lua scripts, open source redis rate limit, bun valkey rate limit, valkey api protection"
 >
   <h1>Valkey Store</h1>
@@ -13,7 +15,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <p>
     The Valkey store enables distributed rate limiting using <strong>Valkey</strong> — the Linux Foundation's
     open-source fork of Redis 7.2, backed by AWS, Google, and Oracle. It's a drop-in replacement for the
-    Redis store with identical performance, using the same <code>ioredis</code> client and atomic Lua scripts.
+    Redis store, using the same <code>ioredis</code> client and atomic Lua scripts.
   </p>
 
   <h2 id="what-is-valkey">What is Valkey?</h2>
@@ -38,7 +40,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
 
   <RuntimeCodeTabs
     node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/stores/valkey&#39;</span>\n\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">valkeyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n}))'
-    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/valkey&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">hitlimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">valkeyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
+    bun='<span class="kw">import</span> { createHitLimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n<span class="kw">import</span> { valkeyStore } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/stores/valkey&#39;</span>\n\n<span class="kw">const</span> limiter = <span class="fn">createHitLimit</span>({\n  limit: <span class="num">100</span>,\n  window: <span class="str">&#39;1m&#39;</span>,\n  store: <span class="fn">valkeyStore</span>({\n    url: <span class="str">&#39;redis://localhost:6379&#39;</span>\n  })\n})'
   />
 
   <h2 id="options">Options</h2>
@@ -48,10 +50,15 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>url</code></td><td>string</td><td>-</td><td>Valkey connection URL (uses <code>redis://</code> scheme)</td></tr>
-      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries</td></tr>
+      <tr><td><code>url</code></td><td>string</td><td>'redis://localhost:6379'</td><td>Valkey connection URL (uses <code>redis://</code> scheme)</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Key prefix for rate limit entries. Must not contain <code>{"{"}</code> or <code>{"}"}</code></td></tr>
+      <tr><td><code>redisOptions</code></td><td>RedisOptions (ioredis)</td><td>-</td><td>Extra ioredis options for the connection the store creates (TLS, timeouts, retry strategy, ...). Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a command or connection attempt may take before it fails. A failed command goes to <code>onStoreError</code> (default: allow), so while the server is down or not answering, requests wait at most about this long. Sets ioredis <code>connectTimeout</code> and times commands, unless <code>redisOptions</code> sets <code>connectTimeout</code> / <code>commandTimeout</code>. <code>0</code> disables. Ignored when <code>client</code> is given</td></tr>
+      <tr><td><code>client</code></td><td>Redis | Cluster (ioredis)</td><td>-</td><td>An existing ioredis client to use instead of creating one. <code>url</code>, <code>redisOptions</code> and <code>timeout</code> are ignored. The store does not close a client it did not create: <code>shutdown()</code> leaves it connected</td></tr>
     </tbody>
   </table>
+
+  <p>These are the Redis store's options; see <a href="/docs/stores/redis#connection-options">Redis store: connection options</a> for examples of <code>redisOptions</code> and <code>client</code>, and <a href="/docs/stores/redis#timeout">Redis store: when the server is down</a> for <code>timeout</code>. <code>cluster</code> connects to a Valkey cluster exactly as to a Redis Cluster (the repository's cluster tests run against Redis 7; it has no Valkey cluster setup): see <a href="/docs/stores/redis#cluster">Redis store: Redis Cluster</a>. Keys follow the <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>hitlimit:{"{"}&lt;key&gt;{"}"}:hits</code> and so on); counters and bans written by hitlimit 1.x are not read by 2.0 and expire on their own.</p>
 
   <h2 id="migration-from-redis">Migration from Redis</h2>
 
@@ -72,21 +79,22 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <h2 id="lua-scripts">Lua Scripts</h2>
 
   <p>
-    The Valkey store uses the same atomic Lua scripts as the Redis store via <code>defineCommand()</code>
-    with native SHA caching. Valkey maintains full Lua scripting compatibility including the
+    The Valkey store uses the same atomic Lua scripts as the Redis store, called by SHA
+    (<code>EVALSHA</code>). Valkey maintains full Lua scripting compatibility including the
     <code>redis.call()</code> global object (also aliased as <code>server.call()</code>).
   </p>
 
   <h2 id="characteristics">Characteristics</h2>
 
   <ul>
-    <li><strong>Speed:</strong> Same as Redis store (network-bound)</li>
+    <li><strong>Speed:</strong> <StoreSpeed store="valkey" /></li>
     <li><strong>License:</strong> BSD-3-Clause (fully open source, no relicensing risk)</li>
     <li><strong>Persistence:</strong> Configurable via Valkey persistence settings (RDB/AOF)</li>
     <li><strong>Scalability:</strong> Shared across all server instances</li>
     <li><strong>Atomic:</strong> Lua scripts ensure race-condition-free increments</li>
     <li><strong>Cloud:</strong> AWS ElastiCache for Valkey, Google Memorystore for Valkey</li>
   </ul>
+  <BenchmarkNote variant="compact" />
 
   <h2 id="when-to-use">When to Use</h2>
 

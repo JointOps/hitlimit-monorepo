@@ -1,0 +1,193 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+---
+
+<DocsLayout
+  title="Rate Limiting Behind a Proxy, CDN or Load Balancer | hitlimit"
+  description="Rate limit by the real client IP behind nginx, a load balancer, Cloudflare, Vercel, Fly.io or AWS with one trustProxy option, without trusting a forged X-Forwarded-For header."
+  keywords="rate limit behind proxy, x-forwarded-for rate limit, trust proxy rate limiter, cloudflare rate limit ip, cf-connecting-ip, vercel client ip, fly-client-ip, aws alb client ip, spoofed x-forwarded-for, real client ip nodejs, real client ip bun"
+>
+  <h1>Behind a Proxy</h1>
+
+  <p>
+    hitlimit counts requests per client IP address by default. Behind a load balancer, reverse proxy or CDN, every
+    connection comes from the proxy, so without help every client would share the proxy's limit. The client's real
+    address is in a header the proxy adds, and <code>trustProxy</code> tells hitlimit which one to believe.
+  </p>
+
+  <h2 id="quick-answer">Which Value Do I Want?</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Your app runs</th><th><code>trustProxy</code></th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Directly on the internet, no proxy</td><td>leave it unset</td></tr>
+      <tr><td>Behind one reverse proxy or load balancer that appends to <code>X-Forwarded-For</code> (nginx with <code>$proxy_add_x_forwarded_for</code>, Caddy, Traefik)</td><td><code>1</code></td></tr>
+      <tr><td>Behind two such proxies (a CDN, then a load balancer)</td><td><code>2</code></td></tr>
+      <tr><td>Behind Cloudflare</td><td><code>'cloudflare'</code></td></tr>
+      <tr><td>On Vercel</td><td><code>'vercel'</code></td></tr>
+      <tr><td>On Fly.io</td><td><code>'fly'</code></td></tr>
+      <tr><td>Behind an AWS Application Load Balancer</td><td><code>'aws'</code> (CloudFront in front of it: <code>2</code>)</td></tr>
+    </tbody>
+  </table>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> express <span class="kw">from</span> <span class="str">&#39;express&#39;</span>\n<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit&#39;</span>\n\n<span class="kw">const</span> app = <span class="fn">express</span>()\n\n<span class="cm">// One load balancer in front of the app</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }))'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun&#39;</span>\n\n<span class="cm">// One load balancer in front of the app</span>\nBun.<span class="fn">serve</span>({\n  port: <span class="num">3000</span>,\n  fetch: <span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }, (req) =&gt; <span class="kw">new</span> <span class="fn">Response</span>(<span class="str">&#39;OK&#39;</span>))\n})'
+  />
+
+  <p>A <code>key</code> function always wins: when you pass one, <code>trustProxy</code> is not used.</p>
+
+  <h2 id="why-not-left-most">Why Not the First X-Forwarded-For Entry?</h2>
+
+  <p>
+    Each proxy <em>appends</em> the address it received the connection from. Anything already in the header when the request
+    reached your first proxy was written by the client, and a client can write anything:
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="cm"># The client sends a forged header</span>
+curl -H <span class="str">'X-Forwarded-For: 1.2.3.4'</span> https://api.example.com/
+
+<span class="cm"># Your load balancer appends the address it saw (203.0.113.7)</span>
+<span class="cm"># X-Forwarded-For: 1.2.3.4, 203.0.113.7</span>
+<span class="cm">#                  ^ forged   ^ written by your proxy</span></code></pre>
+  </div>
+
+  <p>
+    Keying on the first entry would let a client pick a new key on every request and never hit the limit. With
+    <code>trustProxy: 1</code>, hitlimit counts from the right: the last entry was written by your proxy, so it is the real client.
+    With <code>trustProxy: 2</code> it takes the second from the right, and so on. Set the number to how many proxies you run, no more.
+  </p>
+
+  <h2 id="fallback">Missing or Malformed Headers</h2>
+
+  <p>hitlimit never falls back to a value the client could have written:</p>
+
+  <ul>
+    <li>No header, an empty header, or fewer entries than <code>trustProxy</code>: the connection address.</li>
+    <li>An entry that is not an IP address among the ones your proxies wrote: the connection address.</li>
+    <li>No connection address either (the Web adapter, Cloudflare Workers): the key <code>'unknown'</code>, shared by every such request.</li>
+  </ul>
+
+  <p>
+    With <code>trustProxy</code> set, addresses are normalised so the same client always gets the same key: IPv6 is lower-cased, brackets and ports are removed
+    (<code>[2001:db8::1]:443</code>, <code>203.0.113.7:51234</code>), and IPv4-mapped IPv6 (<code>::ffff:203.0.113.7</code>) becomes
+    <code>203.0.113.7</code>.
+  </p>
+
+  <p>
+    An IPv6 client is then counted by its /56 network (<code>2001:db8:abcd:1200::/56</code>), not its single address, because one
+    customer usually controls the whole network. <a href="/docs/configuration/options#ipv6-subnet"><code>ipv6Subnet</code></a> changes
+    the prefix length or turns this off.
+  </p>
+
+  <h2 id="platforms">Platforms</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Value</th><th>Header read</th><th>Note</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>'cloudflare'</code></td><td><code>CF-Connecting-IP</code></td><td>Only safe when your origin accepts traffic from Cloudflare alone; a client that reaches the origin directly can send this header itself</td></tr>
+      <tr><td><code>'vercel'</code></td><td><code>X-Vercel-Forwarded-For</code></td><td>Set by Vercel's edge network</td></tr>
+      <tr><td><code>'fly'</code></td><td><code>Fly-Client-IP</code></td><td>Set by Fly.io's proxy</td></tr>
+      <tr><td><code>'aws'</code></td><td>right-most <code>X-Forwarded-For</code> entry</td><td>The address the Application Load Balancer appended; same as <code>1</code>. With CloudFront in front of the load balancer, use <code>2</code></td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="adapters">What Each Adapter Uses</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Adapter</th><th><code>trustProxy</code> unset</th><th><code>trustProxy</code> set</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Express, NestJS</td><td><code>req.ip</code>, so Express's <code>app.set('trust proxy', n)</code> still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr><td>Fastify</td><td><code>request.ip</code>, so Fastify's own <code>trustProxy</code> option still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr><td>Koa</td><td><code>ctx.ip</code>, so <code>app.proxy</code> still applies</td><td>The header, falling back to the socket address</td></tr>
+      <tr><td>h3</td><td><code>getRequestIP(event)</code> (no <code>X-Forwarded-For</code>)</td><td>The header, falling back to <code>getRequestIP(event)</code></td></tr>
+      <tr><td>Node (<code>@joint-ops/hitlimit/node</code>)</td><td>The socket address</td><td>The header, falling back to the socket address</td></tr>
+      <tr><td>Hono (Node and Bun)</td><td>The connection address (<code>getConnInfo</code>)</td><td>The header, falling back to the connection address</td></tr>
+      <tr><td>Web (<code>@joint-ops/hitlimit/web</code>)</td><td>The first <code>X-Forwarded-For</code> entry, with a warning (see below)</td><td>The header, falling back to <code>'unknown'</code></td></tr>
+      <tr><td>Bun.serve, Elysia</td><td><code>server.requestIP(req)</code></td><td>The header, falling back to <code>server.requestIP(req)</code></td></tr>
+    </tbody>
+  </table>
+
+  <p class="note">
+    <strong>Express, NestJS, Fastify and Koa:</strong> if you already configure your framework's own proxy setting, you do not need
+    <code>trustProxy</code>; hitlimit uses the address the framework resolved. Set <code>trustProxy</code> when you want hitlimit to decide
+    on its own, for example with a platform header.
+  </p>
+
+  <h2 id="hono">Hono: Changed in 2.0</h2>
+
+  <p>
+    In 1.x the Hono adapters keyed on the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>, without checking for a
+    proxy, so a client could choose its own key. In 2.0 they use the connection address from the server Hono runs on
+    (<code>@hono/node-server</code>, <code>Bun.serve</code>, <code>Deno.serve</code>) and only read a forwarding header when you set
+    <code>trustProxy</code>. Behind a proxy, add it:
+  </p>
+
+  <RuntimeCodeTabs
+    node='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit/hono&#39;</span>\n\n<span class="cm">// 1.x read X-Forwarded-For by default. 2.0: say what runs in front of you</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }))\n\n<span class="cm">// On Cloudflare Workers there is no connection address: use the platform header</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="str">&#39;cloudflare&#39;</span> }))'
+    bun='<span class="kw">import</span> { hitlimit } <span class="kw">from</span> <span class="str">&#39;@joint-ops/hitlimit-bun/hono&#39;</span>\n\n<span class="cm">// 1.x read X-Forwarded-For by default. 2.0: say what runs in front of you</span>\napp.<span class="fn">use</span>(<span class="fn">hitlimit</span>({ limit: <span class="num">100</span>, window: <span class="str">&#39;1m&#39;</span>, trustProxy: <span class="num">1</span> }))\n\n<span class="cm">// Pass the server to Hono so it can see the connection address</span>\nBun.<span class="fn">serve</span>({ port: <span class="num">3000</span>, fetch: app.fetch })'
+  />
+
+  <p>
+    When Hono cannot see a connection address (<code>app.request()</code> in tests, Cloudflare Workers without
+    <code>trustProxy</code>), the key is <code>'unknown'</code> and hitlimit logs one warning that says what to set.
+  </p>
+
+  <h2 id="web">Web Adapter</h2>
+
+  <p>
+    A Web <code>Request</code> has no socket, so there is no connection address. Without <code>trustProxy</code> or <code>key</code>, the
+    Web adapter keeps its 1.x default (the first <code>X-Forwarded-For</code> entry, then <code>X-Real-IP</code>) and logs a warning once
+    when the limiter is created, because a client can forge that header. Set <code>trustProxy</code> to your platform, or pass a
+    <code>key</code>. <code>trustProxy: false</code> without a <code>key</code> throws a <code>ConfigError</code>, since every request would share
+    one limit.
+  </p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> {"{"} withHitLimit {"}"} <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit/web'</span>
+
+<span class="cm">// Next.js on Vercel</span>
+<span class="kw">export const</span> GET = <span class="fn">withHitLimit</span>({"{"} limit: <span class="num">10</span>, window: <span class="str">'1m'</span>, trustProxy: <span class="str">'vercel'</span> {"}"}, <span class="kw">async</span> () =&gt; {"{"}
+  <span class="kw">return</span> Response.<span class="fn">json</span>({"{"} ok: <span class="kw">true</span> {"}"})
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="warnings">Warnings and Errors</h2>
+
+  <ul>
+    <li>An invalid <code>trustProxy</code> (a negative or fractional number, an unknown platform) throws a <code>ConfigError</code> when the limiter is created, listing the accepted values.</li>
+    <li>Warnings go to <code>logger.warn</code> when you configure a <a href="/docs/configuration/options#logging">logger</a>, otherwise to <code>console.warn</code>, once per process.</li>
+  </ul>
+
+  <h2 id="check">Check Your Setup</h2>
+
+  <p>Send a forged header through your real proxy. The limit must still apply:</p>
+
+  <div class="code-block">
+    <pre><code><span class="kw">for</span> i <span class="kw">in</span> $(seq <span class="num">1</span> <span class="num">200</span>); <span class="kw">do</span>
+  curl -s -o /dev/null -w <span class="str">'%{"{"}http_code{"}"}\n'</span> -H <span class="str">"X-Forwarded-For: 10.0.0.$i"</span> https://api.example.com/
+<span class="kw">done</span> | sort | uniq -c
+<span class="cm"># With limit: 100 you should see 429s. All 200s mean the key follows the forged header.</span></code></pre>
+  </div>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .note { font-size: 0.875rem; color: var(--color-text-muted); margin: 1rem 0; padding: 0.75rem 1rem; border-left: 3px solid var(--color-border); background: var(--color-bg-surface); border-radius: 0 0.5rem 0.5rem 0; }
+  .note strong { color: var(--color-text-secondary); }
+</style>

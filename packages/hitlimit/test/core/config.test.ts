@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { resolveConfig } from '../../src/core/config.js'
+import { memoryStore } from '../../src/stores/memory.js'
 import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 
 const mockStore: HitLimitStore = {
@@ -49,14 +50,14 @@ describe('resolveConfig', () => {
     expect(config.key).toBe(customKey)
   })
 
-  it('preserves tiers configuration', () => {
+  it('keeps the tiers configuration, with tier windows in ms', () => {
     const tiers = {
       free: { limit: 100, window: '1h' },
       pro: { limit: 5000 }
     }
     const config = resolveConfig({ tiers }, mockStore, defaultKey)
 
-    expect(config.tiers).toBe(tiers)
+    expect(config.tiers).toEqual({ free: { limit: 100, window: 3_600_000 }, pro: { limit: 5000 } })
   })
 
   it('uses custom response', () => {
@@ -100,7 +101,7 @@ describe('resolveConfig', () => {
   })
 
   it('resolves ban config', () => {
-    const config = resolveConfig({ ban: { threshold: 5, duration: '1h' } }, mockStore, defaultKey)
+    const config = resolveConfig({ ban: { threshold: 5, duration: '1h' } }, memoryStore(), defaultKey)
 
     expect(config.ban).toEqual({ threshold: 5, durationMs: 3600000 })
   })

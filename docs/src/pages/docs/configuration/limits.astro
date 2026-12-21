@@ -1,0 +1,91 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Several Limits on One Route | hitlimit"
+  description="Combine a burst limit and a sustained limit on the same route with the limits option: every rule must allow the request, a blocked request counts against none, and the headers describe the rule with the least left."
+  keywords="multiple rate limits, burst and sustained limit, per second and per minute limit, rate limit rules, ratelimit-policy, hitlimit limits option"
+>
+  <h1>Several Limits</h1>
+  <p>Often one limit is not enough: you want to stop bursts <em>and</em> cap the total. <code>limits</code> takes a list of rules, and a request must fit in every one of them.</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>({"{"}
+  limits: [
+    {"{"} limit: <span class="num">5</span>, window: <span class="str">'1s'</span> {"}"},                    <span class="cm">// no more than 5 a second</span>
+    {"{"} limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, name: <span class="str">'minute'</span> {"}"} <span class="cm">// and 100 a minute</span>
+  ]
+{"}"})</code></pre>
+  </div>
+
+  <h2 id="rule">LimitRule</h2>
+
+  <table class="headers-table">
+    <thead>
+      <tr><th>Field</th><th>Type</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>limit</code></td><td>number</td><td>Requests (or cost units) allowed per window. A whole number of at least 1.</td></tr>
+      <tr><td><code>window</code></td><td>string | number</td><td><code>'30s'</code>, <code>'1m'</code>, <code>'1h'</code>, <code>'1d'</code> or milliseconds.</td></tr>
+      <tr><td><code>name</code></td><td>string (optional)</td><td>Names the rule in <code>info.policy</code> and the <code>'draft-8'</code> headers. Default: the window as written (<code>'1s'</code>), or <code>'60000ms'</code> for a number.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="behaviour">How it decides</h2>
+
+  <ul>
+    <li>Every rule is read first. If any rule is full, the request is blocked and <strong>counts against none of them</strong>, so hammering the per-second rule does not use up the per-minute one.</li>
+    <li>Only then is the request counted in every rule. If a concurrent request filled a rule in between, this one is blocked and handed back to the rules that counted it.</li>
+    <li>On an async store (Redis, Postgres, ...) the rules are read and counted concurrently, so two rules cost two round trips in parallel, not one after the other.</li>
+    <li>When several rules block, <code>Retry-After</code> is the longest wait: the request only fits once every rule has room.</li>
+  </ul>
+
+  <h2 id="headers">Headers</h2>
+
+  <p>The headers describe the rule with the least left (on a 429, the rule that blocked). With the example above, the first request of a second gets:</p>
+
+  <div class="code-block">
+    <pre><code><span class="cm">// headers: {"{"} standard: 'draft-8' {"}"}</span>
+<span class="cm">// RateLimit: "1s";r=4;t=1</span>
+<span class="cm">// RateLimit-Policy: "1s";q=5;w=1</span>
+
+<span class="cm">// later in the minute, when the per-minute rule has less left:</span>
+<span class="cm">// RateLimit: "minute";r=3;t=41</span>
+<span class="cm">// RateLimit-Policy: "minute";q=100;w=60</span></code></pre>
+  </div>
+
+  <p><code>info.policy</code> names the same rule, and <code>info.limit</code>, <code>info.remaining</code> and <code>info.resetIn</code> are that rule's numbers.</p>
+
+  <h2 id="checks">Start-up checks</h2>
+
+  <ul>
+    <li><code>limits</code> replaces <code>limit</code>, <code>window</code> and <code>tiers</code>; setting both throws a <code>ConfigError</code> naming the two options.</li>
+    <li>An empty list, a rule whose <code>limit</code> is not a whole number of at least 1, a window that cannot be read, two rules with the same window or two rules with the same name each throw a <code>ConfigError</code>.</li>
+    <li><code>limits</code> needs a store with <code>peek</code> and <code>supportsCost</code>. Every built-in store has both; a custom store written for 1.x throws a <code>ConfigError</code> saying what to add.</li>
+  </ul>
+
+  <h2 id="combining">With other options</h2>
+
+  <ul>
+    <li><strong><a href="/docs/configuration/cost">cost</a></strong>: charged to every rule.</li>
+    <li><strong><a href="/docs/configuration/algorithm">algorithm</a></strong>: each rule uses it. With <code>'token-bucket'</code> each rule is its own bucket (<code>limit</code> tokens, refilled over <code>window</code>); <code>burst</code> cannot be combined with <code>limits</code>.</li>
+    <li><strong>ban</strong>: a request blocked by any rule is a violation.</li>
+    <li><strong>tiers</strong>: not combinable. Use one limiter per plan, or tiers with a single limit.</li>
+    <li><strong>NestJS</strong>: <code>@HitLimit({"{"} limits: [...] {"}"})</code> on a route replaces the module's <code>limit</code> / <code>window</code> / <code>tiers</code> for that route.</li>
+  </ul>
+
+  <p>Each rule is stored under the key plus its window in milliseconds (<code>1.2.3.4:1000</code>, <code>1.2.3.4:60000</code>), so reordering or renaming rules keeps their counts. <code>reset(key)</code> on <code>createHitLimit()</code> clears every rule.</p>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+  .headers-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .headers-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .headers-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .headers-table tr:last-child td { border-bottom: none; }
+  .headers-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+</style>

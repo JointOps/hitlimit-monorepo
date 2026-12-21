@@ -1,399 +1,415 @@
 ---
 import DocsLayout from '../../layouts/DocsLayout.astro';
-import { bench, formatOps, formatLatency, formatLatencyApprox, opsRange, opsRangeDecimal, pctOfFastest, speedup, overheadPct, formatOpsComma } from '../../data/benchmarks';
+import BenchmarkNote from '../../components/BenchmarkNote.astro';
+import {
+  bench,
+  formatOpsMeasured,
+  formatLatency,
+  formatBytes,
+  formatSpread,
+  verdictText,
+  comparisonsFor,
+  comparison,
+  notMeasuredText,
+  topConcurrency,
+  methodText,
+  NOISY_SPREAD_PCT,
+  RUN_ALL_COMMAND,
+  BENCH_SOURCE_URL,
+  type Runtime,
+  type ScenarioKey,
+  type Pairing,
+  type Measure,
+} from '../../data/benchmarks';
 
-const n = bench.node;
-const b = bench.bun;
-const rlf = bench.competitors.rateLimiterFlexible;
-const erl = bench.competitors.expressRateLimit;
-const http = bench.httpOverhead;
 const env = bench.environment;
+const levels = bench.concurrencyLevels;
+const serialScenarios: ScenarioKey[] = ['singleIp', 'multi1k', 'multi10k'];
+const allScenarios: ScenarioKey[] = ['singleIp', 'multi1k', 'multi10k', 'blocked1k'];
+
+const runtimes: { key: Runtime; label: string; pkg: string; suffix: string }[] = [
+  { key: 'node', label: 'Node.js', pkg: '@joint-ops/hitlimit', suffix: '' },
+  { key: 'bun', label: 'Bun', pkg: '@joint-ops/hitlimit-bun', suffix: '-bun' },
+];
+
+const storeLabel = (runtime: Runtime, key: string, label: string) => (runtime === 'bun' && key === 'sqlite' ? 'bun:sqlite' : label);
+
+const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict === 'behind' ? 'warn' : 'muted');
+
+/** Framework rows (excluding store-only) where hitlimit was measured */
+const frameworkRows = (runtime: Runtime) =>
+  bench.frameworks[runtime].filter((f) => f.key !== 'store' && bench.results[runtime]?.[f.key]?.hitlimit);
+
+/** Stores with at least one hitlimit framework result on this runtime */
+const frameworkStores = (runtime: Runtime) =>
+  bench.stores.filter((s) => frameworkRows(runtime).some((f) => bench.results[runtime][f.key].hitlimit?.[s.key]));
+
+const unmeasuredStores = (runtime: Runtime) => bench.stores.filter((s) => !bench[runtime]?.[s.key]?.multi10k);
+
+const memoryComparisons = (runtime: Runtime) => comparisonsFor(runtime, 'memory').filter((c) => c.serial.multi10k);
+
+const fastifyTie = comparison('node', 'fastify', 'memory')?.serial.multi10k?.verdict === 'tie';
+
+const concurrencyLabel = (n: number) => `${n} in flight`;
+const top = topConcurrency;
+
+const bundles = runtimes
+  .map((r) => ({ ...r, size: bench.bundleSize[r.key] }))
+  .filter((r) => r.size);
+
+const cell = (m: Measure | undefined) => (m ? formatOpsMeasured(m) : '—');
+
+/** "10,000 unique IPs" */
+const keysText = (k: ScenarioKey) => `${bench.scenarios[k].keys.toLocaleString('en-US')} unique ${bench.scenarios[k].keys === 1 ? 'IP' : 'IPs'}`;
+
+const partialStores = (runtime: Runtime) => bench.stores.filter((s) => s.status[runtime] === 'partial').map((s) => s.label);
 ---
 
 <DocsLayout
-  title="Benchmarks - hitlimit | Real Performance Numbers"
-  description="Real, reproducible benchmarks for hitlimit rate limiter. Honest comparison with express-rate-limit and rate-limiter-flexible."
+  title="Rate Limiter Benchmarks for Node.js and Bun | hitlimit"
+  description="Reproducible Node.js and Bun rate limiter benchmarks: every framework, store and competitor measured, including where hitlimit ties or trails."
   keywords="hitlimit benchmarks, rate limit performance, express rate limit benchmark, nodejs performance, bun performance"
 >
   <h1>Benchmarks</h1>
 
   <p>
-    Real benchmarks you can reproduce. We believe in transparency — here's exactly how hitlimit performs.
+    Every number on this page comes from the result files in
+    <a href={BENCH_SOURCE_URL} target="_blank" rel="noopener noreferrer"><code>benchmarks/results/v{bench.version}</code></a>
+    ({bench.resultFiles} files). We show all of them, including the ones where hitlimit ties or trails.
   </p>
 
-  <!-- Node.js: Store Recommendation -->
-  <div data-runtime-content="node">
-    <h2 id="tldr">Which Store Should I Use?</h2>
-    <table>
-      <thead><tr><th>Use Case</th><th>Recommended Store</th><th>Performance</th></tr></thead>
-      <tbody>
-        <tr><td>Single server, many unique IPs</td><td><strong>Memory</strong> (default)</td><td class="highlight">{opsRange(n.memory.multi10k.opsPerSec, n.memory.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Need persistence, single server</td><td><strong>SQLite</strong></td><td class="highlight">{opsRange(n.sqlite.multi10k.opsPerSec, n.sqlite.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Multiple servers (distributed, document DB)</td><td><strong>MongoDB</strong></td><td class="highlight">{opsRangeDecimal(n.mongodb.multi10k.opsPerSec, n.mongodb.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Multiple servers (distributed)</td><td><strong>Redis / Postgres / MySQL</strong></td><td>Network-bound (~200-3,500 ops/sec)</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <BenchmarkNote hidePageLink />
 
-  <!-- Bun: Store Recommendation -->
-  <div data-runtime-content="bun">
-    <h2 id="tldr">Which Store Should I Use?</h2>
-    <table>
-      <thead><tr><th>Use Case</th><th>Recommended Store</th><th>Performance</th></tr></thead>
-      <tbody>
-        <tr><td>Single server, many unique IPs</td><td><strong>Memory</strong> (default)</td><td class="highlight">{opsRange(b.memory.multi10k.opsPerSec, b.memory.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Need persistence, single server</td><td><strong>bun:sqlite</strong></td><td class="highlight">{opsRange(b.sqlite.multi10k.opsPerSec, b.sqlite.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Multiple servers (distributed, document DB)</td><td><strong>MongoDB</strong></td><td class="highlight">{opsRangeDecimal(b.mongodb.multi10k.opsPerSec, b.mongodb.singleIp.opsPerSec)} ops/sec</td></tr>
-        <tr><td>Multiple servers (distributed)</td><td><strong>Redis / Postgres</strong></td><td>Network-bound (~200-3,500 ops/sec)</td></tr>
-      </tbody>
-    </table>
-  </div>
+  <h2 id="reading">How to read these numbers</h2>
+  <ul>
+    <li><strong>ops/sec</strong> is the {methodText} ({bench.iterationsPerRun ? `${bench.iterationsPerRun.toLocaleString('en-US')} calls per run` : 'fixed calls per run'}). Higher is better.</li>
+    <li><strong>Spread</strong> (±) is how far apart the fastest and slowest run were. A gap between two libraries smaller than their spread is reported as <em>within noise</em>.</li>
+    <li>Figures marked <strong>~</strong> had a spread of {NOISY_SPREAD_PCT}% or more and are rounded to two significant figures. In-memory figures in the millions are the noisiest: a single call takes tens of nanoseconds, so small scheduler and GC effects move them a lot.</li>
+    <li><strong>Network stores</strong> (Redis, Valkey, Postgres, ...) are measured one call at a time and with {levels.length > 0 ? levels.join(' and ') : 'several'} calls in flight. One at a time, every library waits for a full network round-trip, so they all land close together; in flight is closer to a real server handling many requests.</li>
+    <li>These are microbenchmarks of the limiter (store only) or of the limiter inside the framework (middleware, plugin or guard). They are not end-to-end HTTP throughput.</li>
+  </ul>
+
+  {runtimes.map((rt) => (
+    <div data-runtime-content={rt.key}>
+      <h2 id={`head-to-head${rt.suffix}`}>Head to head: memory store</h2>
+      <p>
+        {rt.label}, {keysText('multi10k')}, ops/sec.
+        Each row is the same benchmark run against hitlimit and the competitor, with the same work around the limiter.
+      </p>
+      {memoryComparisons(rt.key).length > 0 ? (
+        <table class="benchmark-table">
+          <thead><tr><th>Framework</th><th>hitlimit</th><th>Competitor</th><th>Result</th></tr></thead>
+          <tbody>
+            {memoryComparisons(rt.key).map((c) => {
+              const p = c.serial.multi10k!;
+              return (
+                <tr>
+                  <td>{c.frameworkLabel}</td>
+                  <td><strong>{formatOpsMeasured(p.hitlimit)}</strong> <span class="spread">{formatSpread(p.hitlimit)}</span></td>
+                  <td>{c.competitor}: {formatOpsMeasured(p.competitor)} <span class="spread">{formatSpread(p.competitor)}</span></td>
+                  <td class={verdictClass(p)}>{verdictText(p)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : (
+        <p class="benchmark-note">No head-to-head memory results for {rt.label} in this run.</p>
+      )}
+      {rt.key === 'node' && fastifyTie && (
+        <p class="benchmark-note">
+          On Fastify both limiters run inside a real app driven by <code>app.inject()</code>, which costs far more than either limiter, so the two land within noise of each other.
+        </p>
+      )}
+      <p class="benchmark-note">
+        "Store only" calls the limiter's store directly with no framework around it. Framework rows include the framework's own request handling, which is why they are lower.
+      </p>
+    </div>
+  ))}
 
   <h2 id="methodology">Methodology</h2>
 
   <div class="code-block">
-    <div class="code-header"><span class="code-label">Test Environment</span></div>
-    <pre><code>Machine:    {env.cpu} ({env.arch}, {env.ram})
-Node.js:    {env.nodeVersion}
-Bun:        {env.bunVersion}
-MongoDB:    Docker, localhost
-Redis:      {env.redisVersion} (Docker, localhost)
-Postgres:   {env.postgresVersion} (Docker, localhost)
+    <div class="code-header"><span class="code-label">Test environment (from the result files)</span></div>
+    <pre><code>Machine:    {env.machine}
+Node.js:    {env.nodeVersion ?? 'not measured'}
+Bun:        {env.bunVersion ?? 'not measured'}
+hitlimit:   {bench.hitlimitVersion.node ?? '—'} (Node.js), {bench.hitlimitVersion.bun ?? '—'} (Bun)
+Date:       {bench.dateRange.from === bench.dateRange.to ? bench.date : `${bench.dateRange.from} to ${bench.dateRange.to}`}
+Method:     {methodText}{bench.iterationsPerRun ? `, ${bench.iterationsPerRun.toLocaleString('en-US')} calls per run` : ''}
 
-Test Scenarios:
-- single-ip:    Same key every request (worst case)
-- multi-ip-1k:  1,000 unique keys (typical API)
-- multi-ip-10k: 10,000 unique keys (high-traffic API)
-
-Each benchmark: 5 runs × 50,000 iterations</code></pre>
+Scenarios:
+{allScenarios.map((k) => `- ${bench.scenarios[k].id.padEnd(13)} ${bench.scenarios[k].description}`).join('\n')}{levels.length > 0 ? `\n\nNetwork stores: also ${levels.join(' and ')} calls in flight` : ''}</code></pre>
   </div>
 
-  <!-- ===================== NODE.JS BENCHMARKS ===================== -->
-  <div data-runtime-content="node">
-    <h2 id="memory-comparison">Memory Store vs Competitors</h2>
+  <p>
+    Calls are timed in batches sized to last at least 100µs, because a single in-memory check takes about as long as reading the clock.
+    Rate limit headers are switched off on both sides of every comparison, both libraries read the key the same way, and both are driven through the same entry point.
+    Network stores are local servers on the same machine (the CLI starts them from <code>docker-compose.yml</code>).
+    The full method is in the <a href={BENCH_SOURCE_URL} target="_blank" rel="noopener noreferrer">benchmarks README</a>.
+  </p>
 
-    <p>Honest comparison with other Node.js rate limiters using the same benchmark suite.</p>
+  {runtimes.map((rt) => (
+    <div data-runtime-content={rt.key}>
+      <h2 id={`stores${rt.suffix}`}>hitlimit by store ({rt.label})</h2>
+      <p>Store only (<code>store.hit()</code> called directly), ops/sec, one call at a time. Spread shown for {keysText('multi10k')}.</p>
+      <table class="benchmark-table">
+        <thead>
+          <tr>
+            <th>Store</th>
+            {allScenarios.map((k) => <th>{bench.scenarios[k].label}</th>)}
+            <th>Spread</th>
+          </tr>
+        </thead>
+        <tbody>
+          {bench.stores.map((s) => {
+            const set = bench[rt.key]?.[s.key];
+            if (!set?.multi10k) {
+              return (
+                <tr>
+                  <td>{storeLabel(rt.key, s.key, s.label)}</td>
+                  <td colspan={allScenarios.length + 1} class="muted">{notMeasuredText(s.key, rt.key)}</td>
+                </tr>
+              );
+            }
+            return (
+              <tr>
+                <td>{storeLabel(rt.key, s.key, s.label)}</td>
+                {allScenarios.map((k) => <td>{cell(set[k])}</td>)}
+                <td class="spread">{formatSpread(set.multi10k)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p class="benchmark-note">
+        The blocked scenario is measured on the memory store, where it isolates the cost of rejecting a request.
+        {partialStores(rt.key).length > 0 && ` ${partialStores(rt.key).join(', ')} results are partial in this run; missing combinations are left out rather than estimated.`}
+      </p>
 
-    <h3>Single IP (Edge Case)</h3>
-    <p class="scenario-desc">One user hammering your API repeatedly.</p>
+      {bench.stores.some((s) => s.network && bench[rt.key]?.[s.key]?.multi10k) && (
+        <>
+          <h3 id={`network${rt.suffix}`}>Network stores: one at a time vs in flight</h3>
+          <p>
+            Store only, {keysText('multi10k')}, ops/sec. One call at a time is bound by the network round-trip
+            (the p50 column), so it says more about the connection than about the limiter.
+          </p>
+          <table class="benchmark-table">
+            <thead>
+              <tr>
+                <th>Store</th>
+                <th>1 at a time</th>
+                {levels.map((n) => <th>{concurrencyLabel(n)}</th>)}
+                <th>p50 round-trip</th>
+              </tr>
+            </thead>
+            <tbody>
+              {bench.stores.filter((s) => s.network && bench[rt.key]?.[s.key]?.multi10k).map((s) => {
+                const m = bench[rt.key][s.key].multi10k!;
+                return (
+                  <tr>
+                    <td>{s.label}</td>
+                    <td>{formatOpsMeasured(m)}</td>
+                    {levels.map((n) => <td>{cell(m.concurrent?.[String(n)])}</td>)}
+                    <td>{formatLatency(m.latencyP50Ns)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      )}
 
-    <table class="benchmark-table">
-      <thead><tr><th>Library</th><th>ops/sec</th><th>Latency</th><th>vs Fastest</th></tr></thead>
-      <tbody>
-        <tr class="winner hitlimit-win"><td><strong>hitlimit</strong></td><td><strong>{formatOps(n.memory.singleIp.opsPerSec)}</strong></td><td>{formatLatency(n.memory.singleIp.latencyAvgNs)}</td><td><strong>fastest</strong></td></tr>
-        <tr><td>rate-limiter-flexible</td><td>{formatOps(rlf.memory.singleIp.opsPerSec)}</td><td>{formatLatency(rlf.memory.singleIp.latencyAvgNs)}</td><td>{pctOfFastest(rlf.memory.singleIp.opsPerSec, n.memory.singleIp.opsPerSec)}</td></tr>
-        <tr><td>express-rate-limit</td><td>{formatOps(erl.memory.singleIp.opsPerSec)}</td><td>{formatLatency(erl.memory.singleIp.latencyAvgNs)}</td><td>{pctOfFastest(erl.memory.singleIp.opsPerSec, n.memory.singleIp.opsPerSec)}</td></tr>
-      </tbody>
-    </table>
+      {unmeasuredStores(rt.key).length > 0 && (
+        <p class="benchmark-note">
+          Not in this run: {unmeasuredStores(rt.key).map((s) => `${s.label} (${notMeasuredText(s.key, rt.key).toLowerCase()})`).join(', ')}.
+          These stores are fully supported; they will appear here once they have results for v{bench.version}.
+        </p>
+      )}
 
-    <h3>10,000 Unique IPs (High Traffic)</h3>
-    <p class="scenario-desc">High-traffic API with many concurrent users. <strong>hitlimit excels here.</strong></p>
+      {frameworkRows(rt.key).length > 0 && (
+        <>
+          <h2 id={`frameworks${rt.suffix}`}>hitlimit by framework ({rt.label})</h2>
+          <p>
+            The limiter inside each framework, {keysText('multi10k')}, ops/sec.
+            {top && ` Network stores also show ${top} calls in flight.`}
+          </p>
+          <table class="benchmark-table">
+            <thead>
+              <tr>
+                <th>Framework</th>
+                {frameworkStores(rt.key).map((s) => <th>{storeLabel(rt.key, s.key, s.label)}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {frameworkRows(rt.key).map((f) => (
+                <tr>
+                  <td>{f.label}</td>
+                  {frameworkStores(rt.key).map((s) => {
+                    const m = bench.results[rt.key][f.key].hitlimit?.[s.key]?.multi10k;
+                    const c = top ? m?.concurrent?.[String(top)] : undefined;
+                    return (
+                      <td>
+                        {cell(m)}
+                        {c && <span class="cell-sub">{top} in flight: {formatOpsMeasured(c)}</span>}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
 
-    <table class="benchmark-table">
-      <thead><tr><th>Library</th><th>ops/sec</th><th>Latency</th><th>vs Fastest</th></tr></thead>
-      <tbody>
-        <tr class="winner hitlimit-win"><td><strong>hitlimit</strong></td><td><strong>{formatOps(n.memory.multi10k.opsPerSec)}</strong></td><td>{formatLatency(n.memory.multi10k.latencyAvgNs)}</td><td><strong>fastest</strong></td></tr>
-        <tr><td>rate-limiter-flexible</td><td>{formatOps(rlf.memory.multi10k.opsPerSec)}</td><td>{formatLatency(rlf.memory.multi10k.latencyAvgNs)}</td><td>{pctOfFastest(rlf.memory.multi10k.opsPerSec, n.memory.multi10k.opsPerSec)}</td></tr>
-        <tr><td>express-rate-limit</td><td>{formatOps(erl.memory.multi10k.opsPerSec)}</td><td>{formatLatency(erl.memory.multi10k.latencyAvgNs)}</td><td>{pctOfFastest(erl.memory.multi10k.opsPerSec, n.memory.multi10k.opsPerSec)}</td></tr>
-      </tbody>
-    </table>
+      <h2 id={`comparisons${rt.suffix}`}>Every head-to-head ({rt.label})</h2>
+      {comparisonsFor(rt.key).length === 0 && <p class="benchmark-note">No head-to-head results for {rt.label} in this run.</p>}
+      {comparisonsFor(rt.key).map((c) => (
+        <>
+          <h3 id={`vs-${rt.key}-${c.framework}-${c.store}-${c.competitor.replace(/[^a-z0-9]+/gi, '-')}`}>
+            {c.frameworkLabel} · {c.storeLabel} · vs {c.competitor}
+          </h3>
+          <table class="benchmark-table">
+            <thead><tr><th>Scenario</th><th>hitlimit</th><th>{c.competitor}</th><th>Result</th></tr></thead>
+            <tbody>
+              {allScenarios.filter((k) => c.serial[k]).map((k) => {
+                const p = c.serial[k]!;
+                return (
+                  <tr>
+                    <td>{bench.scenarios[k].label}{c.concurrent && Object.keys(c.concurrent).length > 0 ? ', 1 at a time' : ''}</td>
+                    <td><strong>{formatOpsMeasured(p.hitlimit)}</strong> <span class="spread">{formatSpread(p.hitlimit)}</span></td>
+                    <td>{formatOpsMeasured(p.competitor)} <span class="spread">{formatSpread(p.competitor)}</span></td>
+                    <td class={verdictClass(p)}>{verdictText(p)}</td>
+                  </tr>
+                );
+              })}
+              {Object.entries(c.concurrent).flatMap(([level, byScenario]) =>
+                serialScenarios.filter((k) => byScenario[k]).map((k) => {
+                  const p = byScenario[k]!;
+                  return (
+                    <tr>
+                      <td>{bench.scenarios[k].label}, {concurrencyLabel(Number(level))}</td>
+                      <td><strong>{formatOpsMeasured(p.hitlimit)}</strong> <span class="spread">{formatSpread(p.hitlimit)}</span></td>
+                      <td>{formatOpsMeasured(p.competitor)} <span class="spread">{formatSpread(p.competitor)}</span></td>
+                      <td class={verdictClass(p)}>{verdictText(p)}</td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </>
+      ))}
 
-    <div class="callout">
-      <strong>Key Insight:</strong> hitlimit's sync fast path eliminates async/await overhead for in-process stores.
-      For high-traffic APIs, hitlimit is ~{speedup(n.memory.multi10k.opsPerSec, rlf.memory.multi10k.opsPerSec)} faster than rate-limiter-flexible ({formatOps(n.memory.multi10k.opsPerSec)} vs {formatOps(rlf.memory.multi10k.opsPerSec)} at 10K IPs).
+      <h2 id={`blocked${rt.suffix}`}>Blocked requests ({rt.label})</h2>
+      <p>
+        In the blocked scenario ({keysText('blocked1k')}) each limiter is set to a limit of 1 and every key is pushed over it before timing,
+        so this measures the rejection path (the 429 response, its body and <code>Retry-After</code>, or the thrown error). It matters most under abuse, when most requests are being rejected.
+      </p>
+      {comparisonsFor(rt.key).some((c) => c.serial.blocked1k) ? (
+        <table class="benchmark-table">
+          <thead><tr><th>Framework</th><th>hitlimit</th><th>Competitor</th><th>Result</th></tr></thead>
+          <tbody>
+            {comparisonsFor(rt.key).filter((c) => c.serial.blocked1k).map((c) => {
+              const p = c.serial.blocked1k!;
+              return (
+                <tr>
+                  <td>{c.frameworkLabel} ({c.storeLabel})</td>
+                  <td><strong>{formatOpsMeasured(p.hitlimit)}</strong> <span class="spread">{formatSpread(p.hitlimit)}</span></td>
+                  <td>{c.competitor}: {formatOpsMeasured(p.competitor)} <span class="spread">{formatSpread(p.competitor)}</span></td>
+                  <td class={verdictClass(p)}>{verdictText(p)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      ) : (
+        <p class="benchmark-note">No blocked-request results for {rt.label} in this run.</p>
+      )}
     </div>
+  ))}
 
-    <h2 id="sqlite-store">SQLite Store</h2>
+  <h2 id="store-status">Store coverage in this run</h2>
+  <table>
+    <thead><tr><th>Store</th><th>Node.js</th><th>Bun</th></tr></thead>
+    <tbody>
+      {bench.stores.map((s) => (
+        <tr>
+          <td>{s.label}</td>
+          {(['node', 'bun'] as Runtime[]).map((r) => (
+            <td class={s.status[r] === 'measured' ? 'good' : s.status[r] === 'partial' ? 'warn' : 'muted'}>
+              {s.status[r] === 'measured' ? 'Measured' : s.status[r] === 'partial' ? 'Partly measured' : notMeasuredText(s.key, r)}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
 
-    <p>Only hitlimit offers a built-in SQLite store for Node.js (via better-sqlite3).</p>
+  <h2 id="store-support">Store support comparison</h2>
 
-    <div class="benchmark-result">
-      <div class="benchmark-header">SQLite Store (Node.js)</div>
-      <div class="benchmark-stats">
-        <div class="stat"><span class="stat-value">{opsRange(n.sqlite.multi10k.opsPerSec, n.sqlite.singleIp.opsPerSec)}</span><span class="stat-label">ops/sec</span></div>
-        <div class="stat"><span class="stat-value">{formatLatency(n.sqlite.singleIp.latencyAvgNs)}</span><span class="stat-label">avg latency</span></div>
-      </div>
-    </div>
+  <table>
+    <thead><tr><th>Library</th><th>Memory</th><th>SQLite</th><th>Redis</th><th>Postgres</th><th>MongoDB</th></tr></thead>
+    <tbody>
+      <tr><td>hitlimit</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td></tr>
+      <tr><td>express-rate-limit</td><td class="good">Built-in</td><td class="bad">No</td><td class="warn">External</td><td class="bad">No</td><td class="bad">No</td></tr>
+      <tr><td>rate-limiter-flexible</td><td class="good">Built-in</td><td class="bad">No</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td></tr>
+    </tbody>
+  </table>
 
-    <h2 id="mongodb-store">MongoDB Store</h2>
+  {bundles.length > 0 && (
+    <>
+      <h2 id="package-size">Package size</h2>
+      <p>Measured from the built <code>dist/</code> folders when this data was generated. Gzip sizes are per file, level 9.</p>
+      <table>
+        <thead><tr><th>Package</th><th>dist/index.js</th><th>All dist .js files</th></tr></thead>
+        <tbody>
+          {bundles.map((b) => (
+            <tr>
+              <td><code>{b.size!.package}</code> {b.size!.version}</td>
+              <td>{formatBytes(b.size!.indexJs.bytes)} ({formatBytes(b.size!.indexJs.gzipBytes)} gzipped)</td>
+              <td>{formatBytes(b.size!.distJs.bytes)} in {b.size!.distJs.files} files ({formatBytes(b.size!.distJs.gzipBytes)} gzipped)</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p class="benchmark-note">
+        <code>dist/index.js</code> is the main entry; it imports other files from <code>dist/</code>. The total covers every adapter and store, most of which an app never imports.
+      </p>
+    </>
+  )}
 
-    <p>
-      MongoDB operations use atomic <code>$inc</code> + <code>$setOnInsert</code> upserts with TTL indexes for automatic cleanup.
-      Both hitlimit and rate-limiter-flexible use the same optimized approach, resulting in comparable performance.
-    </p>
+  <h2 id="run-yourself">Run the benchmarks yourself</h2>
 
-    <table class="benchmark-table">
-      <thead><tr><th>Library</th><th>Scenario</th><th>ops/sec</th><th>Latency</th><th>vs Fastest</th></tr></thead>
-      <tbody>
-        <tr><td><strong>hitlimit</strong></td><td>single-ip</td><td><strong>{formatOps(n.mongodb.singleIp.opsPerSec)}</strong></td><td>{formatLatency(n.mongodb.singleIp.latencyAvgNs)}</td><td>{pctOfFastest(n.mongodb.singleIp.opsPerSec, Math.max(n.mongodb.singleIp.opsPerSec, rlf.mongodb.singleIp.opsPerSec))}</td></tr>
-        <tr><td>rate-limiter-flexible</td><td>single-ip</td><td>{formatOps(rlf.mongodb.singleIp.opsPerSec)}</td><td>{formatLatency(rlf.mongodb.singleIp.latencyAvgNs)}</td><td>{pctOfFastest(rlf.mongodb.singleIp.opsPerSec, Math.max(n.mongodb.singleIp.opsPerSec, rlf.mongodb.singleIp.opsPerSec))}</td></tr>
-        <tr><td><strong>hitlimit</strong></td><td>multi-1k</td><td><strong>{formatOps(n.mongodb.multi1k.opsPerSec)}</strong></td><td>{formatLatency(n.mongodb.multi1k.latencyAvgNs)}</td><td>{pctOfFastest(n.mongodb.multi1k.opsPerSec, Math.max(n.mongodb.multi1k.opsPerSec, rlf.mongodb.multi1k.opsPerSec))}</td></tr>
-        <tr><td>rate-limiter-flexible</td><td>multi-1k</td><td>{formatOps(rlf.mongodb.multi1k.opsPerSec)}</td><td>{formatLatency(rlf.mongodb.multi1k.latencyAvgNs)}</td><td>{pctOfFastest(rlf.mongodb.multi1k.opsPerSec, Math.max(n.mongodb.multi1k.opsPerSec, rlf.mongodb.multi1k.opsPerSec))}</td></tr>
-        <tr><td><strong>hitlimit</strong></td><td>multi-10k</td><td><strong>{formatOps(n.mongodb.multi10k.opsPerSec)}</strong></td><td>{formatLatency(n.mongodb.multi10k.latencyAvgNs)}</td><td>{pctOfFastest(n.mongodb.multi10k.opsPerSec, Math.max(n.mongodb.multi10k.opsPerSec, rlf.mongodb.multi10k.opsPerSec))}</td></tr>
-        <tr><td>rate-limiter-flexible</td><td>multi-10k</td><td>{formatOps(rlf.mongodb.multi10k.opsPerSec)}</td><td>{formatLatency(rlf.mongodb.multi10k.latencyAvgNs)}</td><td>{pctOfFastest(rlf.mongodb.multi10k.opsPerSec, Math.max(n.mongodb.multi10k.opsPerSec, rlf.mongodb.multi10k.opsPerSec))}</td></tr>
-      </tbody>
-    </table>
-
-    <div class="callout">
-      <strong>Key Insight:</strong> Both hitlimit and rate-limiter-flexible use atomic <code>$inc</code> + <code>$setOnInsert</code> operators for MongoDB, resulting in nearly identical performance.
-      The bottleneck is MongoDB network/query latency (~{formatLatency(n.mongodb.singleIp.latencyAvgNs)}), not library overhead.
-      For remote MongoDB, expect 200-1,000 ops/sec depending on network latency.
-    </div>
-
-    <h2 id="redis-postgres-stores">Redis &amp; Postgres Stores</h2>
-
-    <p class="benchmark-note">
-      Redis and Postgres benchmarks are coming soon. Both stores are fully supported and use atomic operations
-      (Lua scripts for Redis, INSERT...ON CONFLICT upserts for Postgres).
-      Performance is network-bound, typically 200-3,500 ops/sec on localhost Docker.
-    </p>
-
-    <h2 id="store-support">Store Support Comparison</h2>
-
-    <table>
-      <thead><tr><th>Library</th><th>Memory</th><th>SQLite</th><th>Redis</th><th>Postgres</th><th>MongoDB</th></tr></thead>
-      <tbody>
-        <tr><td>hitlimit</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td></tr>
-        <tr><td>express-rate-limit</td><td class="good">Built-in</td><td class="bad">No</td><td class="warn">External</td><td class="bad">No</td><td class="bad">No</td></tr>
-        <tr><td>rate-limiter-flexible</td><td class="good">Built-in</td><td class="bad">No</td><td class="good">Built-in</td><td class="good">Built-in</td><td class="good">Built-in</td></tr>
-      </tbody>
-    </table>
-
-    <h2 id="http-overhead">HTTP Overhead</h2>
-
-    <p>How much throughput does hitlimit cost on real HTTP servers?</p>
-
-    <table class="benchmark-table">
-      <thead><tr><th>Framework</th><th>Without Limiter</th><th>With hitlimit</th><th>Overhead</th></tr></thead>
-      <tbody>
-        <tr><td>Express</td><td>{formatOpsComma(http.express.withoutReqSec)} req/s</td><td>{formatOpsComma(http.express.withReqSec)} req/s</td><td><strong>{overheadPct(http.express.withoutReqSec, http.express.withReqSec)}</strong></td></tr>
-        <tr><td>Fastify</td><td>{formatOpsComma(http.fastify.withoutReqSec)} req/s</td><td>{formatOpsComma(http.fastify.withReqSec)} req/s</td><td><strong>{overheadPct(http.fastify.withoutReqSec, http.fastify.withReqSec)}</strong></td></tr>
-      </tbody>
-    </table>
-
-    <p class="benchmark-note">
-      HTTP benchmarks measured with autocannon (-c 100 -d 10). High limit (1M) to measure overhead, not blocking.
-    </p>
-  </div>
-
-  <!-- ===================== BUN BENCHMARKS ===================== -->
-  <div data-runtime-content="bun">
-    <h2 id="memory-store-bun">Memory Store</h2>
-
-    <p>hitlimit-bun's memory store uses a zero-allocation sync fast path for maximum throughput.</p>
-
-    <table class="benchmark-table">
-      <thead><tr><th>Scenario</th><th>ops/sec</th><th>Latency</th></tr></thead>
-      <tbody>
-        <tr class="winner hitlimit-win"><td>Single IP</td><td><strong>{formatOps(b.memory.singleIp.opsPerSec)}</strong></td><td>{formatLatency(b.memory.singleIp.latencyAvgNs)}</td></tr>
-        <tr class="winner hitlimit-win"><td>1,000 Unique IPs</td><td><strong>{formatOps(b.memory.multi1k.opsPerSec)}</strong></td><td>{formatLatency(b.memory.multi1k.latencyAvgNs)}</td></tr>
-        <tr class="winner hitlimit-win"><td>10,000 Unique IPs</td><td><strong>{formatOps(b.memory.multi10k.opsPerSec)}</strong></td><td>{formatLatency(b.memory.multi10k.latencyAvgNs)}</td></tr>
-      </tbody>
-    </table>
-
-    <div class="callout bun-callout">
-      <strong>Key Insight:</strong> Bun significantly outperforms Node.js on memory store — {formatOps(b.memory.multi10k.opsPerSec)} vs {formatOps(n.memory.multi10k.opsPerSec)} at 10K IPs ({speedup(b.memory.multi10k.opsPerSec, n.memory.multi10k.opsPerSec)} faster).
-      Bun's optimized JavaScript engine shines on synchronous operations like in-memory rate limiting.
-    </div>
-
-    <h2 id="sqlite-store-bun">SQLite Store (bun:sqlite)</h2>
-
-    <p>Native <code>bun:sqlite</code> — zero dependencies, built into the Bun runtime.</p>
-
-    <div class="benchmark-result bun">
-      <div class="benchmark-header">bun:sqlite Store</div>
-      <div class="benchmark-stats">
-        <div class="stat"><span class="stat-value">{formatOps(b.sqlite.multi10k.opsPerSec)}</span><span class="stat-label">ops/sec (10K IPs)</span></div>
-        <div class="stat"><span class="stat-value">{formatLatency(b.sqlite.multi10k.latencyAvgNs)}</span><span class="stat-label">avg latency</span></div>
-        <div class="stat"><span class="stat-value">0</span><span class="stat-label">dependencies</span></div>
-      </div>
-    </div>
-
-    <h2 id="mongodb-store-bun">MongoDB Store</h2>
-
-    <p>
-      Atomic <code>$inc</code> + <code>$setOnInsert</code> upserts with TTL indexes — same approach as Node.js.
-      Performance is network/query-bound.
-    </p>
-
-    <table class="benchmark-table">
-      <thead><tr><th>Scenario</th><th>ops/sec</th><th>Latency</th></tr></thead>
-      <tbody>
-        <tr><td>Single IP</td><td><strong>{formatOps(b.mongodb.singleIp.opsPerSec)}</strong></td><td>{formatLatency(b.mongodb.singleIp.latencyAvgNs)}</td></tr>
-        <tr><td>1,000 Unique IPs</td><td><strong>{formatOps(b.mongodb.multi1k.opsPerSec)}</strong></td><td>{formatLatency(b.mongodb.multi1k.latencyAvgNs)}</td></tr>
-        <tr><td>10,000 Unique IPs</td><td><strong>{formatOps(b.mongodb.multi10k.opsPerSec)}</strong></td><td>{formatLatency(b.mongodb.multi10k.latencyAvgNs)}</td></tr>
-      </tbody>
-    </table>
-
-    <div class="callout bun-callout">
-      <strong>Key Insight:</strong> MongoDB performance is nearly identical on Bun and Node.js (~{formatOps(b.mongodb.singleIp.opsPerSec)} vs {formatOps(n.mongodb.singleIp.opsPerSec)} ops/sec).
-      The bottleneck is MongoDB network/query latency (~{formatLatency(b.mongodb.singleIp.latencyAvgNs)}), not the runtime.
-    </div>
-
-    <h2 id="redis-store-bun">Redis Store</h2>
-
-    <p>
-      Atomic Lua scripts (EVALSHA) — single round-trip per request. Performance is network-bound.
-    </p>
-
-    <div class="benchmark-result bun">
-      <div class="benchmark-header">Redis Store (Bun)</div>
-      <div class="benchmark-stats">
-        <div class="stat"><span class="stat-value">Network-bound</span><span class="stat-label">~200-3,500 ops/sec</span></div>
-        <div class="stat"><span class="stat-value">1</span><span class="stat-label">round-trip per request</span></div>
-      </div>
-    </div>
-
-    <p class="benchmark-note">
-      Redis throughput is limited by network latency (~300-500μs local Docker).
-      For remote Redis, expect 200-1,000 ops/sec. Bun benchmarks for Redis coming soon.
-    </p>
-
-    <h2 id="postgres-store-bun">Postgres Store</h2>
-    <p>Atomic INSERT...ON CONFLICT upserts for distributed Postgres deployments.</p>
-
-    <div class="benchmark-result bun">
-      <div class="benchmark-header">Postgres Store (Bun)</div>
-      <div class="benchmark-stats">
-        <div class="stat"><span class="stat-value">Network-bound</span><span class="stat-label">~200-3,500 ops/sec</span></div>
-      </div>
-    </div>
-
-    <p class="benchmark-note">
-      Postgres throughput is limited by query latency (~280-300μs local Docker).
-      Bun benchmarks for Postgres coming soon.
-    </p>
-
-    <h2 id="store-support-bun">All Four Stores — Built In</h2>
-
-    <table>
-      <thead><tr><th>Store</th><th>Status</th><th>Performance</th><th>Use Case</th></tr></thead>
-      <tbody>
-        <tr><td>Memory</td><td class="good">Built-in</td><td class="highlight">{formatOps(b.memory.multi10k.opsPerSec)} ops/sec</td><td>Single server, ephemeral</td></tr>
-        <tr><td>bun:sqlite</td><td class="good">Built-in (native)</td><td class="highlight">{formatOps(b.sqlite.multi10k.opsPerSec)} ops/sec</td><td>Single server, persistent</td></tr>
-        <tr><td>Redis</td><td class="good">Built-in</td><td>Network-bound</td><td>Multi-server, distributed</td></tr>
-        <tr><td>Postgres</td><td class="good">Built-in</td><td>Network-bound</td><td>Multi-server, distributed (SQL)</td></tr>
-        <tr><td>MongoDB</td><td class="good">Built-in</td><td class="highlight">{formatOps(b.mongodb.multi10k.opsPerSec)} ops/sec</td><td>Multi-server, distributed (document DB)</td></tr>
-      </tbody>
-    </table>
-  </div>
-
-  <!-- ===================== SHARED: Run Yourself ===================== -->
-  <h2 id="run-yourself">Run Benchmarks Yourself</h2>
-
-  <!-- Node.js run instructions -->
-  <div data-runtime-content="node">
-    <div class="code-block">
-      <div class="code-header"><span class="code-label">Terminal</span></div>
-      <pre><code>git clone https://github.com/JointOps/hitlimit-monorepo
+  <div class="code-block">
+    <div class="code-header"><span class="code-label">Terminal</span></div>
+    <pre><code>git clone https://github.com/JointOps/hitlimit-monorepo
 cd hitlimit-monorepo
-pnpm install && pnpm build
+pnpm install
 
-# Start Redis (optional)
-docker compose up -d redis
+# Memory + SQLite, Node.js and Bun (builds the packages first, no Docker)
+pnpm benchmark:cli quick
 
-# Run Node.js benchmarks
-cd benchmarks
-pnpm bench:node</code></pre>
-    </div>
+# Everything, network stores included (starts them with Docker)
+{RUN_ALL_COMMAND}
 
-    <div class="callout note">
-      <strong>Note:</strong> These are our benchmarks and we've done our best to keep them fair and reproducible. Results vary by hardware and environment.
-      hitlimit is the fastest in ALL memory scenarios — ~{speedup(n.memory.singleIp.opsPerSec, rlf.memory.singleIp.opsPerSec)} faster than rate-limiter-flexible on single-IP ({formatOps(n.memory.singleIp.opsPerSec)} vs {formatOps(rlf.memory.singleIp.opsPerSec)}) and ~{speedup(n.memory.multi10k.opsPerSec, rlf.memory.multi10k.opsPerSec)} faster on high-traffic 10K IPs ({formatOps(n.memory.multi10k.opsPerSec)} vs {formatOps(rlf.memory.multi10k.opsPerSec)}).
-      For MongoDB, both libraries perform comparably since both use the same atomic upsert pattern. Redis and Postgres benchmarks are coming soon.
-      They're not set in stone — there's always room for improvement. If you spot issues or have suggestions, please <a href="https://github.com/JointOps/hitlimit-monorepo/issues">open an issue</a>.
-    </div>
+# One store at a time
+pnpm benchmark:cli store redis</code></pre>
   </div>
 
-  <!-- Bun run instructions -->
-  <div data-runtime-content="bun">
-    <div class="code-block">
-      <div class="code-header"><span class="code-label">Terminal</span></div>
-      <pre><code>git clone https://github.com/JointOps/hitlimit-monorepo
-cd hitlimit-monorepo
-bun install
+  <p>
+    You need Node.js, Bun and pnpm; Docker only for the network stores. Results are written to <code>benchmarks/results/v&#123;VERSION&#125;/</code>,
+    one JSON file per runtime, framework, library and store. If your numbers differ from ours, trust yours, and if you think a comparison is unfair,
+    please <a href="https://github.com/JointOps/hitlimit-monorepo/issues">open an issue</a>.
+  </p>
 
-# Start Redis (optional)
-docker compose up -d redis
-
-# Run Bun benchmarks
-cd benchmarks
-pnpm bench:bun</code></pre>
-    </div>
-
-    <div class="callout note">
-      <strong>Note:</strong> These are our benchmarks and we've done our best to keep them fair and reproducible. Results vary by hardware and environment.
-      Bun significantly outperforms Node.js on memory store — {formatOps(b.memory.multi10k.opsPerSec)} vs {formatOps(n.memory.multi10k.opsPerSec)} at 10K IPs. Bun's optimized JS engine shines on synchronous in-memory operations.
-      Clone the repo and run them yourself — they're not set in stone. If you spot issues or have suggestions, please <a href="https://github.com/JointOps/hitlimit-monorepo/issues">open an issue</a>.
-    </div>
-  </div>
-
-  <p>Results saved to <code>benchmarks/results/</code></p>
-
+  <BenchmarkNote hidePageLink />
 </DocsLayout>
 
 <style>
-  .bun-callout {
-    border-left-color: #f59e0b;
-    background: rgba(245, 158, 11, 0.05);
-  }
-
-  .benchmark-result {
-    margin: 1.5rem 0;
-    padding: 1.5rem;
-    border-radius: 1rem;
-    border: 1px solid var(--color-border);
-    background: var(--color-bg-surface);
-  }
-
-  .benchmark-result.bun {
-    border-color: rgba(251, 191, 36, 0.3);
-    background: linear-gradient(135deg, rgba(251, 191, 36, 0.05), transparent);
-  }
-
-  .benchmark-header {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: var(--color-text-muted);
-    margin-bottom: 1rem;
-    text-transform: uppercase;
-  }
-
-  .benchmark-stats {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 1rem;
-  }
-
-  .stat {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .stat-value {
-    font-size: 1.5rem;
-    font-weight: 700;
-    color: var(--color-accent);
-    font-family: var(--font-mono);
-  }
-
-  .stat-label {
-    font-size: 0.75rem;
-    color: var(--color-text-muted);
-    text-transform: uppercase;
-  }
-
   .benchmark-note {
     font-size: 0.875rem;
     color: var(--color-text-muted);
-    font-style: italic;
-  }
-
-  .scenario-desc {
-    font-size: 0.9rem;
-    color: var(--color-text-muted);
-    margin-bottom: 1rem;
   }
 
   table {
@@ -410,6 +426,7 @@ pnpm bench:bun</code></pre>
     padding: 0.75rem 1rem;
     text-align: left;
     border-bottom: 1px solid var(--color-border);
+    vertical-align: top;
   }
 
   th {
@@ -421,31 +438,27 @@ pnpm bench:bun</code></pre>
 
   tr:last-child td { border-bottom: none; }
 
-  .benchmark-table .winner { background: rgba(34, 197, 94, 0.1); }
-  .benchmark-table .hitlimit-win { background: rgba(0, 229, 255, 0.1); }
+  .benchmark-table td {
+    font-variant-numeric: tabular-nums;
+  }
 
-  .highlight {
-    color: var(--color-accent);
-    font-weight: 600;
-    font-family: var(--font-mono);
+  .spread {
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
+  }
+
+  .cell-sub {
+    display: block;
+    font-size: 0.75rem;
+    color: var(--color-text-muted);
+    white-space: nowrap;
   }
 
   .good { color: #22c55e; }
   .warn { color: #f59e0b; }
   .bad { color: #ef4444; }
-
-  .callout {
-    margin: 1.5rem 0;
-    padding: 1rem 1.5rem;
-    border-radius: 0.75rem;
-    border-left: 4px solid var(--color-accent);
-    background: rgba(0, 229, 255, 0.05);
-  }
-
-  .callout.note {
-    border-left-color: #f59e0b;
-    background: rgba(245, 158, 11, 0.05);
-  }
+  .muted { color: var(--color-text-muted); }
 
   .code-block {
     margin: 1.5rem 0;

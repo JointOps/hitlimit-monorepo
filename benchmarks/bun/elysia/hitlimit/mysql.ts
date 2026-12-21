@@ -32,6 +32,9 @@ const app = new Elysia()
     limit: 1_000_000,
     window: '1m',
     store,
+    // Same key source as the elysia-rate-limit benchmark's generator. Without it the
+    // adapter's default key is a constant and every scenario collapses to one key.
+    key: ({ request }) => request.headers.get('x-forwarded-for') ?? 'unknown',
     headers: { standard: false, legacy: false }
   }))
   .get('/test', () => 'ok')
