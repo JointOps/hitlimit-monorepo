@@ -108,9 +108,20 @@ jobs:
       # A 3-master Redis Cluster in one container (docker-compose.yml, profile cluster).
       # Service containers cannot run the cluster-create step, so it is started here.
       - name: Start Redis Cluster
+        if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
 
+      # The test runner (vitest 4) needs Node 20 or newer. Node 18 is still supported
+      # by the package, so it runs a smoke test of the built output with Node's own
+      # test runner instead; the full suite runs on Node 20 and 22.
+      - name: Smoke test the built package (Node 18)
+        if: matrix.node-version == 18
+        run: node --test packages/hitlimit/smoke/built-output.mjs
+        env:
+          REDIS_URL: redis://localhost:6379
+
       - name: Test Node.js packages
+        if: matrix.node-version != 18
         run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
         env:
           REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
@@ -240,6 +251,7 @@ jobs:
         run: bun run build
 
       - name: Start Redis Cluster
+        if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
 
       - name: Test hitlimit-bun
