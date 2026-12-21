@@ -36,9 +36,20 @@ try {
   await import(spec)
   console.log(JSON.stringify({ ok: true }))
 } catch (error) {
-  console.log(JSON.stringify({ ok: false, message: String((error && error.message) || error).split('\\n')[0] }))
+  console.log(JSON.stringify({ ok: false, code: error && error.code, message: String((error && error.message) || error).split('\\n')[0] }))
 }
 `
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// A failure counts as "needs <peer>" only when it is a not-found error whose quoted specifier is the
+// peer itself or a subpath of it (Node: "Cannot find package 'x' imported from ...", Bun: "Cannot find
+// package 'x' from ..."). A missing file of our own (".../dist/hono.js") is never a missing peer, even
+// when its name contains the peer's name.
+const isMissingPeer = ({ code, message }, peer) => {
+  if (code !== undefined && code !== 'ERR_MODULE_NOT_FOUND' && code !== 'MODULE_NOT_FOUND') return false
+  return new RegExp(`Cannot find (?:module|package) '${escapeRegExp(peer)}(?:/[^']*)?'`).test(message)
+}
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hitlimit-pack-check-'))
 let failed = false
@@ -100,7 +111,7 @@ try {
       let line
       if (outcome.ok) line = 'ok'
       else {
-        const peer = peers.find((name) => outcome.message.includes(name))
+        const peer = peers.find((name) => isMissingPeer(outcome, name))
         if (peer) line = `needs ${peer}`
         else {
           line = `FAIL ${outcome.message}`
