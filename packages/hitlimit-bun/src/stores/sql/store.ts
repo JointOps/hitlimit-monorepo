@@ -350,12 +350,9 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 }
 
-/** Thrown inside a transaction to roll it back: the key turned out to be banned. */
-class Banned extends Error {
-  constructor(readonly expiresAt: number) {
-    super('banned')
-  }
-}
+/** A request refused because the key is banned: blocked until the ban ends, so that is the reset. */
+const bannedUntil = (expiresAt: number): HitWithBanResult =>
+  ({ count: 0, resetAt: expiresAt, banned: true, violations: 0, banExpiresAt: expiresAt })
 
 // MySQL: the same statements as the MySQL store. A count is read back with LAST_INSERT_ID(),
 // which belongs to the connection, so each upsert and its read run in one transaction; the
@@ -372,6 +369,17 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
   private readonly banUnlessBanned: string
   /** [key, now]: a refund's result, as a locking read (the refund's UPDATE has locked the row or its gap). */
   private readonly peekLocked: string
+  /**
+   * hitWithBan's hit and violation, per table (`hits`, `violations`), so that either can be
+   * undone exactly without a rollback:
+   * - `count` [key, resetAt, now, now, resetAt]: the upsert of the MySQL store's `hit`, but
+   *   LAST_INSERT_ID() is 0 when it started the window (a new row, or an expired one) and the
+   *   new count otherwise.
+   * - `read` [key]: `restarted` (1 when it started the window), count, reset_at of that row.
+   * - `undo` [restarted, restarted, key]: the window it started becomes an expired row (which
+   *   reads as no row everywhere); otherwise the count goes back down by one.
+   */
+  private readonly counted: Record<'hits' | 'violations', { count: string; read: string; undo: string }>
 
   constructor(ex: SqlExecutor, private readonly s: MySQLStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, ['hits', 'bans', 'violations', 'buckets'].map(n => `${prefix}_${n}`), skip, interval)
@@ -381,6 +389,17 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
       ON DUPLICATE KEY UPDATE expires_at = IF(expires_at > ?, LAST_INSERT_ID(expires_at), ?)
     `
     this.peekLocked = `${s.peek} FOR UPDATE`
+    const counted = (table: string) => ({
+      count: `
+        INSERT INTO ${table} (\`key\`, count, reset_at) VALUES (?, 1 + LAST_INSERT_ID(0), ?)
+        ON DUPLICATE KEY UPDATE
+          count = IF(reset_at <= ?, 1 + LAST_INSERT_ID(0), LAST_INSERT_ID(count + 1)),
+          reset_at = IF(reset_at <= ?, ?, reset_at)
+      `,
+      read: `SELECT LAST_INSERT_ID() = 0 AS restarted, count, reset_at FROM ${table} WHERE \`key\` = ?`,
+      undo: `UPDATE ${table} SET count = IF(?, 0, count - 1), reset_at = IF(?, 0, reset_at) WHERE \`key\` = ?`
+    })
+    this.counted = { hits: counted(`${prefix}_hits`), violations: counted(`${prefix}_violations`) }
   }
 
   // A longer key would be refused by a strict server and cut short (onto another key's row)
@@ -434,46 +453,65 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
 
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
     return this.run(key, async () => {
-      try {
-        return await this.tx(async tx => {
-          const now = Date.now()
-          const resetAt = now + windowMs
-          const banExpiresAt = now + banDurationMs
-          // The hit first: its row lock orders this request after any other on the key, so
-          // the ban read that follows sees a ban one of them set. When there is one, the hit
-          // (and violation) is undone by rolling the transaction back. (The store's
-          // insert-unless-banned statement cannot be used: whether it counted is only in the
-          // affected-row count, which the executor does not return.)
-          //
-          // The ban is read with a locking read, or by the upsert that sets it: either sees
-          // the latest committed ban whenever the snapshot was taken. Locks are taken in the
-          // order hits, violations, bans, and nothing is locked after the bans statement: a
-          // locking read of a missing ban locks the gap where it would go, and a transaction
-          // that then inserted a ban there would deadlock with another one doing the same.
-          await tx.query(this.s.hit, [key, resetAt, now, now, resetAt])
-          // The count and reset of the row this transaction has just written.
-          const hit = stored((await tx.query(this.s.hitRead, [key]))[0])
-          let violations = 0
-          if (hit.count > limit) {
-            await tx.query(this.s.hitWithBan.violation, [key, banExpiresAt, now, now, banExpiresAt])
-            violations = Number((await tx.query(this.s.violationRead, [key]))[0].count)
-            if (violations >= banThreshold) {
-              await tx.query(this.banUnlessBanned, [key, banExpiresAt, now, banExpiresAt])
-              const live = Number((await tx.query('SELECT LAST_INSERT_ID() AS expires_at', []))[0].expires_at)
-              if (live > 0) throw new Banned(live)
-              return { ...hit, banned: true, violations, banExpiresAt }
-            }
+      // A ban already there is found with a plain read, before anything is locked or written:
+      // a banned key's requests then touch no row. The transaction below is the authority,
+      // for a ban set since (or hidden by the executor's snapshot).
+      const known = (await this.q(this.s.banExpiresAt, [key, Date.now()]))[0]
+      if (known !== undefined) return bannedUntil(Number(known.expires_at))
+
+      return this.tx(async tx => {
+        const now = Date.now()
+        const resetAt = now + windowMs
+        const banExpiresAt = now + banDurationMs
+        // The hit first: its row lock orders this request after any other on the key, so the
+        // ban read that follows sees a ban one of them set. (The store's insert-unless-banned
+        // statement cannot be used: whether it counted is only in the affected-row count,
+        // which the executor does not return.) The ban is read with a locking read, or by the
+        // upsert that sets it: either sees the latest committed ban whenever the snapshot was
+        // taken.
+        //
+        // Deadlock-free by construction:
+        // - Locks are taken in the order hits(key), violations(key), bans, and the bans
+        //   statement is the last one that can wait: a locking read of a missing ban locks the
+        //   gap where it would go, so a transaction that then inserted into bans could deadlock
+        //   with another doing the same. After it come only the undo UPDATEs below, on the two
+        //   rows this transaction has already locked.
+        // - Nothing is rolled back on purpose. A banned request's hit and violation are undone
+        //   with an UPDATE and the transaction commits, because rolling back the insert of a
+        //   new row deletes it, and the requests queued on that row inherit gap locks whose
+        //   insert intentions then deadlock with each other.
+        const h = this.counted.hits
+        await tx.query(h.count, [key, resetAt, now, now, resetAt])
+        const hitRow = (await tx.query(h.read, [key]))[0]
+        const hit = stored(hitRow)
+        const banned = async (expiresAt: number, violationRow?: Record<string, unknown>) => {
+          const undo = async (table: 'hits' | 'violations', row: Record<string, unknown>) => {
+            const restarted = flag(row.restarted) ? 1 : 0
+            await tx.query(this.counted[table].undo, [restarted, restarted, key])
           }
-          const ban = (await tx.query(this.banLocked, [key, now]))[0]
-          if (ban !== undefined) throw new Banned(Number(ban.expires_at))
-          return { ...hit, banned: false, violations, banExpiresAt: 0 }
-        })
-      } catch (err) {
-        const ban = chain(err).find(e => e instanceof Banned) as Banned | undefined
-        if (ban === undefined) throw err
-        // Already banned: the request is blocked until the ban ends, so that is the reset.
-        return { count: 0, resetAt: ban.expiresAt, banned: true, violations: 0, banExpiresAt: ban.expiresAt }
-      }
+          await undo('hits', hitRow)
+          if (violationRow !== undefined) await undo('violations', violationRow)
+          return bannedUntil(expiresAt)
+        }
+
+        let violations = 0
+        let violationRow: Record<string, unknown> | undefined
+        if (hit.count > limit) {
+          const v = this.counted.violations
+          await tx.query(v.count, [key, banExpiresAt, now, now, banExpiresAt])
+          violationRow = (await tx.query(v.read, [key]))[0]
+          violations = Number(violationRow.count)
+          if (violations >= banThreshold) {
+            await tx.query(this.banUnlessBanned, [key, banExpiresAt, now, banExpiresAt])
+            const live = Number((await tx.query('SELECT LAST_INSERT_ID() AS expires_at', []))[0].expires_at)
+            if (live > 0) return banned(live, violationRow)
+            return { ...hit, banned: true, violations, banExpiresAt }
+          }
+        }
+        const ban = (await tx.query(this.banLocked, [key, now]))[0]
+        if (ban !== undefined) return banned(Number(ban.expires_at), violationRow)
+        return { ...hit, banned: false, violations, banExpiresAt: 0 }
+      })
     })
   }
 

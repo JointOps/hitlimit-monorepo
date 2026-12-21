@@ -8,8 +8,16 @@ import type { HitLimitStore } from '@joint-ops/hitlimit-types'
 import { StoreError } from '@joint-ops/hitlimit-types'
 import type { TestApi } from './cost-peek.suite.js'
 
+/** A store method that runs an algorithm: hit (fixed window), hitSliding, hitBucket. */
+export type DoneAlgorithm = 'hit' | 'hitSliding' | 'hitBucket'
+
 export interface DoneCase {
   name: string
+  /**
+   * The algorithms the store must support. The concurrency test runs once for each, and
+   * fails when the store lacks the method.
+   */
+  algorithms: readonly DoneAlgorithm[]
   create(): HitLimitStore | Promise<HitLimitStore>
   /** Whether the backend is there. Read when the tests start: each test returns early when it is false. */
   available(): boolean
@@ -68,28 +76,24 @@ function openTimers(store: HitLimitStore): string[] {
 
 interface Algorithm {
   name: string
-  declared(store: HitLimitStore): boolean
   /** One request with cost 1 and limit 50; true when it was allowed, by the rule the limiter applies to that method's result. */
   allowed(store: HitLimitStore, key: string): Promise<boolean>
 }
 
-const ALGORITHMS: Algorithm[] = [
-  {
+const ALGORITHMS: Record<DoneAlgorithm, Algorithm> = {
+  hit: {
     name: 'fixed window (hit)',
-    declared: () => true,
     allowed: async (store, key) => (await store.hit(key, WINDOW, LIMIT)).count <= LIMIT
   },
-  {
+  hitSliding: {
     name: 'sliding window (hitSliding)',
-    declared: store => typeof store.hitSliding === 'function',
     allowed: async (store, key) => (await store.hitSliding!(key, 3_600_000, LIMIT, 1)).allowed
   },
-  {
+  hitBucket: {
     name: 'token bucket (hitBucket)',
-    declared: store => typeof store.hitBucket === 'function',
     allowed: async (store, key) => (await store.hitBucket!(key, LIMIT, 0.000001, 1)).allowed
   }
-]
+}
 
 const label = (key: string) => key.length > 12 ? `${JSON.stringify(key.slice(0, 4))}…${JSON.stringify(key.slice(-4))} (${key.length} chars)` : JSON.stringify(key)
 
@@ -116,9 +120,13 @@ export function describeDone(t: TestApi, c: DoneCase): void {
       }
     }, 30_000)
 
-    for (const algorithm of ALGORITHMS) {
+    for (const method of c.algorithms) {
+      const algorithm = ALGORITHMS[method]
       it(`200 parallel hits with limit 50 allow exactly 50: ${algorithm.name}${c.createPeer ? ', 100 from each of two stores' : ''}`, async () => {
-        if (!available || !algorithm.declared(store)) return
+        if (!available) return
+        for (const s of [store, peer]) {
+          if (s !== undefined && typeof s[method] !== 'function') throw new Error(`the case declares ${method}, but the store has no ${method}`)
+        }
         const key = freshKey()
         // Every request is started before any is awaited.
         const requests = Array.from({ length: N }, (_, i) => algorithm.allowed(peer !== undefined && i % 2 === 1 ? peer : store, key))

@@ -145,6 +145,8 @@ for (const d of dialects) {
     afterAll(async () => { await b.down().catch(() => {}) })
     describeDone(t, {
       name,
+      // MySQL has no hitSliding, as its driver store.
+      algorithms: d.dialect === 'mysql' ? ['hit', 'hitBucket'] : ['hit', 'hitSliding', 'hitBucket'],
       available: () => up,
       create: async () => {
         prefix = unique()
@@ -552,6 +554,25 @@ describe('sqlStore: retrying lock conflicts', () => {
   })
 })
 
+/** The executor, counting the lock conflicts (deadlocks, lock wait timeouts) it reports. */
+function conflictCounting(ex: SqlExecutor): { executor: SqlExecutor; conflicts: number } {
+  const counted = { executor: ex, conflicts: 0 }
+  const count = (err: unknown) => { if (isTransientError(err)) counted.conflicts++; throw err }
+  counted.executor = {
+    query: (text, values) => ex.query(text, values).catch(count),
+    transaction: fn => ex.transaction(fn).catch(count)
+  }
+  return counted
+}
+
+/** The executor, with every plain read of a live ban outside a transaction answered "none". */
+function hidingBanReads(ex: SqlExecutor): SqlExecutor {
+  return {
+    query: async (text, values) => /^SELECT expires_at FROM \w+_bans WHERE `key` = \? AND expires_at > \?$/.test(text) ? [] : ex.query(text, values),
+    transaction: fn => ex.transaction(fn)
+  }
+}
+
 /** mysql2 Pool with `sql_mode = ''` (not strict) on the connection for each statement and transaction. */
 function nonStrict(pool: any): SqlExecutor {
   const rows = (result: any): Rows => Array.isArray(result) ? result : []
@@ -677,14 +698,12 @@ function fakeStore(backend: { down: boolean; counts: Map<string, number> }, faul
 }
 
 describe('describeDone over a fake store', () => {
-  const ALL = [
-    '200 parallel hits with limit 50 allow exactly 50: fixed window (hit), 100 from each of two stores',
-    '200 parallel hits with limit 50 allow exactly 50: sliding window (hitSliding), 100 from each of two stores',
-    '200 parallel hits with limit 50 allow exactly 50: token bucket (hitBucket), 100 from each of two stores',
-    'hostile keys keep separate counts',
-    'shutdown leaves nothing open',
-    'fails with StoreError while the backend is down and recovers after'
-  ]
+  // The fake store has hit only: the case declares that one algorithm.
+  const CONCURRENCY = '200 parallel hits with limit 50 allow exactly 50: fixed window (hit), 100 from each of two stores'
+  const HOSTILE = 'hostile keys keep separate counts'
+  const SHUTDOWN = 'shutdown leaves nothing open'
+  const OUTAGE = 'fails with StoreError while the backend is down and recovers after'
+  const ALL = [CONCURRENCY, HOSTILE, SHUTDOWN, OUTAGE]
   const leaked: any[] = []
 
   /** The case for a fake backend; `alive` answers clientAlive. */
@@ -697,6 +716,7 @@ describe('describeDone over a fake store', () => {
     }
     return {
       name: 'fake',
+      algorithms: ['hit'],
       available: () => true,
       create: make,
       createPeer: make,
@@ -718,7 +738,7 @@ describe('describeDone over a fake store', () => {
 
   it('without outage the outage test is not there; with available() false every test returns early', async () => {
     const { outage: _, ...noOutage } = fakeCase()
-    expect(Object.keys(await runDone(noOutage))).toEqual(ALL.slice(0, 5))
+    expect(Object.keys(await runDone(noOutage))).toEqual(ALL.slice(0, 3))
     let created = 0
     const down = await runDone({ ...fakeCase({ racy: true, truncate: 3 }, false), available: () => false, create: () => { created++; return fakeStore({ down: false, counts: new Map() }) } })
     expect(Object.values(down).every(r => r === null)).toBe(true)
@@ -727,31 +747,41 @@ describe('describeDone over a fake store', () => {
 
   it('fails the outage test when a call during the outage throws anything but a StoreError', async () => {
     const results = await runDone(fakeCase({ downError: () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' }) }))
-    expect(results[ALL[5]]).toMatch(/StoreError/)
+    expect(results[OUTAGE]).toMatch(/StoreError/)
     expect(Object.values(results).filter(r => r !== null).length).toBe(1)
   })
 
   it('fails the concurrency test for a store that loses concurrent updates', async () => {
     const results = await runDone(fakeCase({ racy: true }))
     // Every request read the count before any wrote it back: all 200 were let in.
-    expect(results[ALL[0]]).toMatch(/\b200\b/)
+    expect(results[CONCURRENCY]).toMatch(/\b200\b/)
   })
 
   it('fails the hostile-keys test for a store that cuts keys short', async () => {
     const results = await runDone(fakeCase({ truncate: 255 }))
-    expect(results[ALL[3]]).toMatch(/1000 chars/)
-    expect(results[ALL[0]]).toBeNull()
+    expect(results[HOSTILE]).toMatch(/1000 chars/)
+    expect(results[CONCURRENCY]).toBeNull()
   })
 
   it('a key refused with a StoreError naming the problem passes; refused with any other error, it fails', async () => {
-    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('the key contains a NUL byte') })))[ALL[3]]).toBeNull()
-    expect((await runDone(fakeCase({ refuseNul: () => new Error('the key contains a NUL byte') })))[ALL[3]]).toMatch(/not a StoreError/)
-    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('no') })))[ALL[3]]).toMatch(/does not name the key problem/)
+    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('the key contains a NUL byte') })))[HOSTILE]).toBeNull()
+    expect((await runDone(fakeCase({ refuseNul: () => new Error('the key contains a NUL byte') })))[HOSTILE]).toMatch(/not a StoreError/)
+    expect((await runDone(fakeCase({ refuseNul: () => new StoreError('no') })))[HOSTILE]).toMatch(/does not name the key problem/)
+  })
+
+  it('runs the concurrency test for each declared algorithm, and fails it when the store lacks the method', async () => {
+    const results = await runDone({ ...fakeCase(), algorithms: ['hit', 'hitSliding', 'hitBucket'] })
+    const sliding = '200 parallel hits with limit 50 allow exactly 50: sliding window (hitSliding), 100 from each of two stores'
+    const bucket = '200 parallel hits with limit 50 allow exactly 50: token bucket (hitBucket), 100 from each of two stores'
+    expect(Object.keys(results)).toEqual([CONCURRENCY, sliding, bucket, HOSTILE, SHUTDOWN, OUTAGE])
+    expect(results[CONCURRENCY]).toBeNull()
+    expect(results[sliding]).toMatch(/declares hitSliding, but the store has no hitSliding/)
+    expect(results[bucket]).toMatch(/declares hitBucket, but the store has no hitBucket/)
   })
 
   it('fails the shutdown test for a store that leaves its timer running, or a client that no longer answers', async () => {
-    expect((await runDone(fakeCase({ leakTimer: true })))[ALL[4]]).toMatch(/timer/)
-    expect((await runDone(fakeCase({}, false)))[ALL[4]]).toMatch(/true/)
+    expect((await runDone(fakeCase({ leakTimer: true })))[SHUTDOWN]).toMatch(/timer/)
+    expect((await runDone(fakeCase({}, false)))[SHUTDOWN]).toMatch(/true/)
   })
 })
 
@@ -887,9 +917,101 @@ for (const d of dialects) {
       store.shutdown?.()
     })
 
-    // An executor may take the transaction's snapshot before the store's first statement:
-    // the ban read must still see a ban committed while the request waited for the row lock.
     if (d.dialect === 'mysql') {
+      // A banned key with no hits row (the window ended, the ban did not). Every request is
+      // banned, and none meets a lock conflict, even when each one has to find the ban after
+      // its hit (the store's quick ban read is hidden from it).
+      for (const hide of [false, true]) {
+        it(`200 concurrent hitWithBan from a banned key with no hits row, 60 connections${hide ? ', every ban found after the hit' : ''}: all banned, no lock conflict`, async () => {
+          if (!available) return
+          const mysql = await import('mysql2/promise')
+          const pool = mysql.default.createPool({ ...mysqlOptions(), connectionLimit: 60 })
+          const prefix = unique()
+          created.push([d, prefix])
+          const counted = conflictCounting(hide ? hidingBanReads(mysqlExecutor(pool)) : mysqlExecutor(pool))
+          const store = sqlStore(d.dialect, counted.executor, { tablePrefix: prefix, cleanupInterval: 1e9 })
+          try {
+            await store.ban!('k', 60_000)
+            const expiry = Number((await d.run(`SELECT expires_at FROM ${prefix}_bans WHERE \`key\` = ?`, ['k']))[0].expires_at)
+            const results = await Promise.all(Array.from({ length: 200 }, () => store.hitWithBan!('k', 60_000, 10, 3, 60_000)))
+            expect(results.filter(r => r.banned && r.count === 0 && r.banExpiresAt === expiry).length).toBe(200)
+            expect(counted.conflicts).toBe(0)
+            expect(await store.peek!('k')).toBeNull()
+            expect(await store.recordViolation!('k', 60_000)).toBe(1)
+          } finally {
+            store.shutdown?.()
+            await pool.end()
+          }
+        }, 60_000)
+      }
+
+      // A ban that lands between the store's quick ban read and its hit: the hit (and any
+      // violation) is undone, exactly, and the transaction commits.
+      it('hitWithBan finding a ban after its hit leaves hits and violations exactly as they were', async () => {
+        if (!available) return
+        const prefix = unique()
+        created.push([d, prefix])
+        let afterBegin: (() => Promise<void>) | undefined
+        const ex = mysqlEarlySnapshot(mysqlPool, ['START TRANSACTION'], async () => {
+          const f = afterBegin
+          afterBegin = undefined
+          await f?.()
+        })
+        const store = sqlStore(d.dialect, ex, { tablePrefix: prefix, cleanupInterval: 1e9 })
+        const banLater = (key: string) => {
+          afterBegin = async () => { await d.run(`INSERT INTO ${prefix}_bans (\`key\`, expires_at) VALUES (?, ?)`, [key, Date.now() + 60_000]) }
+        }
+        const unban = (key: string) => d.run(`DELETE FROM ${prefix}_bans WHERE \`key\` = ?`, [key])
+        const row = async (table: string, key: string) => (await d.run(`SELECT count, reset_at FROM ${prefix}_${table} WHERE \`key\` = ?`, [key])).map(r => [Number(r.count), Number(r.reset_at)])
+
+        // No hits row: none is left that counts (an expired one reads as none).
+        banLater('fresh')
+        expect(await store.hitWithBan!('fresh', 60_000, 10, 3, 60_000)).toMatchObject({ count: 0, banned: true, violations: 0 })
+        expect(await store.peek!('fresh')).toBeNull()
+        await unban('fresh')
+        expect((await store.hit('fresh', 60_000, 10)).count).toBe(1)
+
+        // A live window keeps its count and reset.
+        for (let i = 0; i < 3; i++) await store.hit('live', 60_000, 10)
+        const before = await store.peek!('live')
+        banLater('live')
+        expect((await store.hitWithBan!('live', 60_000, 10, 3, 60_000)).banned).toBe(true)
+        expect(await store.peek!('live')).toEqual(before)
+
+        // A live window refunded to 0 stays a live window at 0.
+        await store.hit('zero', 60_000, 10)
+        await store.hit('zero', 60_000, 10, -1)
+        const zero = await row('hits', 'zero')
+        banLater('zero')
+        expect((await store.hitWithBan!('zero', 60_000, 10, 3, 60_000)).banned).toBe(true)
+        expect(await row('hits', 'zero')).toEqual(zero)
+
+        // Over the limit: the violation is undone too, live or new.
+        for (let i = 0; i < 2; i++) await store.hit('over', 60_000, 10)
+        await store.recordViolation!('over', 60_000)
+        const [hitsBefore, violationsBefore] = [await row('hits', 'over'), await row('violations', 'over')]
+        banLater('over')
+        expect((await store.hitWithBan!('over', 60_000, 1, 10, 60_000)).banned).toBe(true)
+        expect([await row('hits', 'over'), await row('violations', 'over')]).toEqual([hitsBefore, violationsBefore])
+        banLater('new-over')
+        expect((await store.hitWithBan!('new-over', 60_000, 0, 10, 60_000)).banned).toBe(true)
+        await unban('new-over')
+        expect(await store.recordViolation!('new-over', 60_000)).toBe(1)
+        expect(await store.peek!('new-over')).toBeNull()
+
+        // At the threshold, with a live ban: the ban is kept, hit and violation undone.
+        for (let i = 0; i < 2; i++) await store.hit('threshold', 60_000, 10)
+        const thresholdHits = await row('hits', 'threshold')
+        banLater('threshold')
+        const banned = await store.hitWithBan!('threshold', 60_000, 1, 1, 60_000)
+        expect(banned).toMatchObject({ count: 0, banned: true, violations: 0 })
+        expect(banned.banExpiresAt).toBe(await store.banExpiresAt!('threshold'))
+        expect(await row('hits', 'threshold')).toEqual(thresholdHits)
+        // The violation the request recorded is undone (an expired row reads as none).
+        expect(await store.recordViolation!('threshold', 60_000)).toBe(1)
+        store.shutdown?.()
+      })
+
       it('refund: the result is read from committed state when the executor takes its snapshot early', async () => {
         if (!available) return
         const prefix = unique()
@@ -938,6 +1060,8 @@ for (const d of dialects) {
         store.shutdown?.()
       })
 
+      // An executor may take the transaction's snapshot before the store's first statement:
+      // the ban read must still see a ban committed while the request waited for the row lock.
       for (const [label, begin] of [
         ['begins WITH CONSISTENT SNAPSHOT', () => ['START TRANSACTION WITH CONSISTENT SNAPSHOT']],
         ['reads the bans table first', (p: string) => ['START TRANSACTION', `SELECT 1 FROM ${p}_bans LIMIT 1`]]
