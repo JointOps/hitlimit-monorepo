@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
+import { describe, it, expect, beforeAll, afterAll, spyOn } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,8 +13,14 @@ import { describeSliding, describeBanExpiry } from '../sliding.suite.js'
 import { describeCostAndPeek } from '../cost-peek.suite.js'
 import { describeSetupRetry, type SetupState } from '../setup-retry.suite.js'
 import { describeDone, HOSTILE_KEYS, KEY_PROBLEM, type DoneCase } from '../done.suite.js'
+import { describeKeyColumns, transcodedWarning, type Tap, type WarnSpy } from '../mysql-keys.suite.js'
+import { mysqlStatements } from '../../../src/stores/sql/mysql.js'
 
 const t = { describe, it, expect, beforeAll, afterAll }
+const warnSpy = (): WarnSpy => {
+  const spy = spyOn(console, 'warn').mockImplementation(() => {})
+  return { messages: () => spy.mock.calls.map(call => String(call[0])), restore: () => spy.mockRestore() }
+}
 const openSqlite = (path = ':memory:') => new Database(path)
 
 // ---------------------------------------------------------------------------------------
@@ -303,6 +309,118 @@ describe('sqlStore: options and capabilities', () => {
       skipped.shutdown?.()
     })
   }
+})
+
+describe('sqlStore(mysql): the key columns of tables created by 2.0.0', () => {
+  // No database. Each case has its own table prefix: a set-up warning is printed once per
+  // process per message text.
+  const started = async (prefix: string, rows: Rows) => {
+    const ex = recording(rows)
+    const spy = warnSpy()
+    try {
+      const store = sqlStore('mysql', ex, { tablePrefix: prefix, cleanupInterval: 1e9 })
+      await store.isBanned!('k')
+      store.shutdown?.()
+      return { k: mysqlStatements(prefix).keyColumns, ddl: mysqlStatements(prefix).ddl, isBanned: mysqlStatements(prefix).isBanned, texts: ex.texts, warned: spy.messages() }
+    } finally {
+      spy.restore()
+    }
+  }
+
+  it('table creation ends with the check, and sends no ALTER when it returns nothing', async () => {
+    const r = await started('sk_none', [])
+    expect(r.texts).toEqual([...r.ddl, r.k.check, r.isBanned])
+    expect(r.warned).toEqual([])
+  })
+
+  it('a 2.0.0 table gets the one ALTER; a row for another table is ignored; names match in any case', async () => {
+    const r = await started('sk_one', [{ t: 'SK_ONE_HITS', cs: 'utf8mb4', dt: 'varchar', len: 255 }, { t: 'other_hits', cs: 'utf8mb4', dt: 'varchar', len: 255 }])
+    expect(r.texts.filter(s => s.startsWith('ALTER'))).toEqual([r.k.alter[0]])
+    expect(r.warned).toEqual([])
+  })
+
+  it('a column in another character set is transcoded first; a column that is not text is left alone and named', async () => {
+    // The recording executor answers every check alike, so after its first step a latin1
+    // column still reads latin1 and is not made binary: that table ends in the warning too.
+    const r = await started('sk_mix', [
+      { t: 'sk_mix_hits', cs: 'UTF8MB4', dt: 'varchar', len: 255 },
+      { t: 'sk_mix_bans', cs: 'utf8mb4', dt: 'char', len: 64 },
+      { t: 'sk_mix_violations', cs: 'utf8mb3', dt: 'char', len: 64 },
+      { t: 'sk_mix_buckets', cs: null, dt: 'binary', len: 16 }
+    ])
+    expect(r.texts.filter(s => s.startsWith('ALTER'))).toEqual([r.k.alter[0], r.k.alter[1], r.k.transcode[2]])
+    expect(r.warned.length).toBe(1)
+    expect(r.warned[0]).toContain('sk_mix_buckets: key column is binary(16)')
+    expect(r.warned[0]).toContain('could not make the MySQL key column binary on sk_mix_hits, sk_mix_bans, sk_mix_violations (the key column of sk_mix_violations is still utf8mb3 after the conversion to utf8mb4).')
+    expect(r.warned[0]).not.toContain(r.k.transcode[3])
+    expect(r.warned[0]).not.toContain(r.k.alter[3])
+  })
+
+  it('a column wider than 255 characters gets no ALTER and one warning; the store is ready', async () => {
+    const r = await started('sk_wide', [{ t: 'sk_wide_hits', cs: 'utf8mb4', dt: 'varchar', len: 400 }])
+    expect(r.texts).toEqual([...r.ddl, r.k.check, r.isBanned])
+    expect(r.warned.length).toBe(1)
+    expect(r.warned[0]).toContain('sk_wide_hits: key column is varchar(400)')
+  })
+
+  it('transcodedWarning is the text a store prints, and skipTableCreation sends no check', async () => {
+    let columns: Rows = [{ t: 'sk_latin_bans', cs: 'latin1', dt: 'varchar', len: 255 }]
+    const texts: string[] = []
+    const query = async (text: string): Promise<Rows> => {
+      texts.push(text)
+      if (text.includes('information_schema')) return columns
+      if (text.includes('CONVERT TO')) columns = [{ t: 'sk_latin_bans', cs: 'utf8mb4', dt: 'varchar', len: 255 }]
+      if (text.includes('MODIFY')) columns = []
+      return []
+    }
+    const k = mysqlStatements('sk_latin').keyColumns
+    const spy = warnSpy()
+    try {
+      const store = sqlStore('mysql', { query, transaction: fn => fn({ query }) }, { tablePrefix: 'sk_latin', cleanupInterval: 1e9 })
+      await store.isBanned!('k')
+      store.shutdown?.()
+      expect(texts.filter(s => /information_schema|^ALTER/.test(s))).toEqual([k.check, k.transcode[1], k.check, k.alter[1]])
+      expect(spy.messages()).toEqual([transcodedWarning(['sk_latin_bans'])])
+      const skip = recording([{ t: 'sk_skip_hits', cs: 'utf8mb4', dt: 'varchar', len: 255 }])
+      const skipped = sqlStore('mysql', skip, { tablePrefix: 'sk_skip', skipTableCreation: true, cleanupInterval: 1e9 })
+      await skipped.isBanned!('k')
+      skipped.shutdown?.()
+      expect(skip.texts).toEqual([mysqlStatements('sk_skip').isBanned])
+      expect(spy.messages().length).toBe(1)
+    } finally {
+      spy.restore()
+    }
+  })
+
+  for (const dialect of ['postgres', 'sqlite'] as const) {
+    it(`${dialect}: nothing is checked or altered`, async () => {
+      const ex = recording([{ t: 'sk_pg_hits', cs: 'utf8mb4', dt: 'varchar', len: 255 }])
+      const store = sqlStore(dialect, ex, { tablePrefix: 'sk_pg', cleanupInterval: 1e9 })
+      await store.isBanned!('k')
+      store.shutdown?.()
+      expect(ex.texts.filter(s => /information_schema|ALTER/.test(s))).toEqual([])
+    })
+  }
+})
+
+/** The executor with its single statements going through the tap; transactions are passed on as they are. */
+function tappedExecutor(ex: SqlExecutor, tap: Tap): SqlExecutor {
+  return {
+    query: async (text, values) => {
+      tap.texts.push(text)
+      const err = tap.refuse?.(text)
+      if (err !== undefined) throw err
+      return ex.query(text, values)
+    },
+    transaction: fn => ex.transaction(fn)
+  }
+}
+
+describeKeyColumns(t, {
+  name: "sqlStore('mysql')",
+  create: (pool, options, tap) => sqlStore('mysql', tap ? tappedExecutor(mysqlExecutor(pool), tap) : mysqlExecutor(pool), { ...options, cleanupInterval: 1e9 }),
+  refusesLongKeys: true,
+  warnSpy
 })
 
 describe('sqlStore: error classification', () => {
@@ -1040,12 +1158,13 @@ for (const d of dialects) {
         const prefix = unique()
         created.push([d, prefix])
         const store = sqlStore(d.dialect, nonStrict(mysqlPool), { tablePrefix: prefix, cleanupInterval: 1e9 })
-        const short = 'a'.repeat(255)
+        // 255 characters of 4 bytes fill the VARBINARY(1020) key column exactly.
+        const short = '\u{1F600}'.repeat(255)
         expect((await store.hit(short, 60_000, 10)).count).toBe(1)
-        // The hole: a non-strict server cuts a longer key to 255 characters, onto `short`'s row.
+        // The hole: a non-strict server cuts a longer key to 1020 bytes, onto `short`'s row.
         await nonStrict(mysqlPool).query(
           `INSERT INTO ${prefix}_hits (\`key\`, count, reset_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE count = count + 1`,
-          ['a'.repeat(300), Date.now() + 60_000])
+          ['\u{1F600}'.repeat(300), Date.now() + 60_000])
         expect((await store.peek!(short))!.count).toBe(2)
         for (const long of ['a'.repeat(1000), 'a'.repeat(999) + 'b', 'a'.repeat(256)]) {
           for (const call of [() => store.hit(long, 60_000, 10), () => store.hitBucket!(long, 10, 0.01, 1), () => store.hitWithBan!(long, 60_000, 10, 3, 60_000), () => store.recordViolation!(long, 60_000), () => store.ban!(long, 60_000)]) {
@@ -1118,11 +1237,11 @@ for (const d of dialects) {
               : m === 'reset' ? read('ok')
                 : error]))
       }
-      const tooLong = 'error: Key is 1000 characters long; the MySQL key column holds at most 255 (VARCHAR(255))'
+      const tooLong = 'error: Key is 1000 characters long; the MySQL key column holds at most 255 (VARBINARY(1020): 255 characters of up to 4 bytes)'
       const pinned: Record<SqlDialect, Record<string, object>> = {
         // Postgres refuses a NUL byte in any text parameter, on reads too.
         postgres: { 'a\u0000b': refused('error: The database call failed: invalid byte sequence for encoding "UTF8": 0x00', 'refused') },
-        // The key column is VARCHAR(255): the store refuses a longer key, for every method,
+        // The store takes at most 255 characters: it refuses a longer key, for every method,
         // before anything is sent.
         mysql: { ['a'.repeat(1000)]: refused(tooLong, 'refused'), ['a'.repeat(999) + 'b']: refused(tooLong, 'refused') },
         sqlite: {}

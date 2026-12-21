@@ -1,7 +1,7 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { VALID_PREFIX } from './sql/postgres.js'
-import { mysqlStatements } from './sql/mysql.js'
+import { mysqlStatements, convertMySQLKeyColumns } from './sql/mysql.js'
 import type { MySQLStatements } from './sql/mysql.js'
 
 export interface MySQLStoreOptions {
@@ -67,6 +67,8 @@ class MySQLStore implements HitLimitStore {
 
   private async createTables(): Promise<void> {
     for (const ddl of this.s.ddl) await this.pool.execute(ddl)
+    // Tables created before 2.1 have a VARCHAR key column: made binary here (never rejects).
+    await convertMySQLKeyColumns(this.s, async text => (await this.pool.execute(text))[0])
   }
 
   async hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {

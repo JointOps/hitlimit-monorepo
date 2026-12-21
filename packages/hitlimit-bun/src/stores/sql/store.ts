@@ -2,7 +2,7 @@ import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, Stor
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 import { postgresStatements, slidingState, decodeHitWithBan } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
-import { mysqlStatements, bucketValues, MYSQL_KEY_LENGTH } from './mysql.js'
+import { mysqlStatements, bucketValues, convertMySQLKeyColumns, MYSQL_KEY_LENGTH, MYSQL_KEY_BYTES } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
 import { sqliteStatements, slideStep, bucketStep } from './sqlite.js'
 import type { SqliteStatements } from './sqlite.js'
@@ -200,7 +200,11 @@ abstract class BaseSqlStore {
 
   private async createTables(): Promise<void> {
     for (const ddl of this.common.ddl) await this.q(ddl, [])
+    await this.afterCreate()
   }
+
+  /** Runs once the tables are there, before the store is ready. */
+  protected async afterCreate(): Promise<void> {}
 
   /**
    * Runs a store operation on `key` once the tables are there. Every error leaves as a
@@ -402,12 +406,17 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
     this.counted = { hits: counted(`${prefix}_hits`), violations: counted(`${prefix}_violations`) }
   }
 
+  // Tables created before 2.1 have a VARCHAR key column: made binary here (never rejects).
+  protected afterCreate(): Promise<void> {
+    return convertMySQLKeyColumns(this.s, text => this.q(text, []))
+  }
+
   // A longer key would be refused by a strict server and cut short (onto another key's row)
   // by a non-strict one: refused here, before anything is sent.
   protected checkKey(key: string): void {
     const length = [...key].length
     if (length > MYSQL_KEY_LENGTH) {
-      throw new StoreError(`Key is ${length} characters long; the MySQL key column holds at most ${MYSQL_KEY_LENGTH} (VARCHAR(${MYSQL_KEY_LENGTH}))`)
+      throw new StoreError(`Key is ${length} characters long; the MySQL key column holds at most ${MYSQL_KEY_LENGTH} (VARBINARY(${MYSQL_KEY_BYTES}): ${MYSQL_KEY_LENGTH} characters of up to 4 bytes)`)
     }
   }
 

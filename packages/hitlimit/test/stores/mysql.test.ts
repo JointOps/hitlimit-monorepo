@@ -1,6 +1,12 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, vi } from 'vitest'
 import { mysqlStore } from '../../src/stores/mysql.js'
+import { describeKeyColumns, describeKeyColumnDecisions, type Tap, type WarnSpy } from './mysql-keys.suite.js'
 import { ConfigError, type HitLimitStore } from '@joint-ops/hitlimit-types'
+
+const warnSpy = (): WarnSpy => {
+  const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  return { messages: () => spy.mock.calls.map(call => String(call[0])), restore: () => spy.mockRestore() }
+}
 
 const MYSQL_HOST = process.env.MYSQL_HOST || 'localhost'
 const MYSQL_PORT = parseInt(process.env.MYSQL_PORT || '3306')
@@ -485,3 +491,26 @@ describe('mysqlStore tablePrefix validation', () => {
     }
   })
 })
+
+/** The pool with its `execute` going through the tap; connections are handed out as they are. */
+function tapped(pool: any, tap: Tap) {
+  return {
+    execute: async (sql: any, values?: any) => {
+      const text: string = typeof sql === 'string' ? sql : sql.sql
+      tap.texts.push(text)
+      const err = tap.refuse?.(text)
+      if (err !== undefined) throw err
+      return pool.execute(sql, values)
+    },
+    getConnection: () => pool.getConnection()
+  }
+}
+
+describeKeyColumns({ describe, it, expect, beforeAll, afterAll }, {
+  name: 'mysqlStore',
+  create: (pool, options, tap) => mysqlStore({ pool: tap ? tapped(pool, tap) : pool, ...options }),
+  refusesLongKeys: false,
+  warnSpy
+})
+
+describeKeyColumnDecisions({ describe, it, expect }, warnSpy)
