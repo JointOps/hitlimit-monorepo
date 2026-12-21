@@ -6,41 +6,43 @@
     "setup:quick": "./scripts/setup.sh",
     "setup:node": "pnpm install",
     "setup:bun": "cd packages/hitlimit-bun && bun install",
-
     "build": "turbo run build",
     "build:node": "turbo run build --filter=@joint-ops/hitlimit --filter=@joint-ops/hitlimit-types",
     "build:bun": "cd packages/hitlimit-bun && bun run build",
-
     "test": "./scripts/test-all.sh",
     "test:node": "turbo run test --filter=@joint-ops/hitlimit --filter=@joint-ops/hitlimit-types",
     "test:bun": "cd packages/hitlimit-bun && bun test",
-
     "benchmark": "pnpm --filter hitlimit-benchmarks bench:all",
     "benchmark:all": "npx tsx benchmarks/cli.ts all",
     "benchmark:cli": "npx tsx benchmarks/cli.ts",
     "benchmark:memory": "pnpm --filter hitlimit-benchmarks bench:all:memory",
     "benchmark:sqlite": "pnpm --filter hitlimit-benchmarks bench:all:sqlite",
     "benchmark:redis": "pnpm --filter hitlimit-benchmarks bench:all:redis",
-
     "clean": "turbo run clean && rm -rf node_modules && cd packages/hitlimit-bun && rm -rf node_modules",
     "typecheck": "turbo run typecheck",
-
     "release": "./scripts/release.sh",
     "release:verify": "./scripts/verify-release.sh",
     "version:bump": "./scripts/bump-version.sh",
-
     "docs:dev": "turbo run dev --filter=docs",
     "docs:build": "turbo run build --filter=docs",
     "docs:preview": "turbo run preview --filter=docs",
-
     "docker:up": "docker compose --profile test up -d --wait",
     "docker:down": "docker compose down --remove-orphans"
   },
   "devDependencies": {
-    "@sinclair/typebox": "^0.34.48",
-    "tsx": "^4.7.0",
-    "turbo": "^2.0.0",
-    "typescript": "^5.3.0"
+    "@sinclair/typebox": "^0.34.52",
+    "tsx": "^4.23.16",
+    "turbo": "^2.11.17",
+    "typescript": "^5.9.3"
   },
-  "packageManager": "pnpm@9.0.0"
+  "packageManager": "pnpm@9.0.0",
+  "pnpm": {
+    "overrides": {
+      "undici@>=7 <7.30.1": "^7.30.1",
+      "ws@>=8 <8.23.0": "^8.23.0",
+      "sharp@<0.35.5": "^0.35.5",
+      "css-what@<8.1.0": "^8.1.0",
+      "terser": "^5.51.3"
+    }
+  }
 }

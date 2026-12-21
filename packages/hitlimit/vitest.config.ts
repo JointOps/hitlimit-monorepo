@@ -1,14 +1,10 @@
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
-  esbuild: {
+  // NestJS needs legacy decorators with emitted metadata.
+  oxc: {
     target: 'node20',
-    tsconfigRaw: {
-      compilerOptions: {
-        experimentalDecorators: true,
-        emitDecoratorMetadata: true
-      }
-    }
+    decorator: { legacy: true, emitDecoratorMetadata: true }
   },
   test: {
     globals: true,
