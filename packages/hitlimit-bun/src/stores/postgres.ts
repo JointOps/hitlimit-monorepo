@@ -1,7 +1,7 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { SQL } from 'bun'
-import { VALID_PREFIX, postgresStatements, slidingState, decodeHitWithBan } from './sql/postgres.js'
+import { VALID_PREFIX, postgresStatements, slidingState, sendHitWithBan } from './sql/postgres.js'
 import type { PostgresStatements } from './sql/postgres.js'
 
 type PgPoolLike = {
@@ -149,7 +149,7 @@ class PostgresStore implements HitLimitStore {
     this.peekQ = { name: `hl_peek_${t}`, text: this.peekQText }
     this.violationQ = { name: `hl_viol_${t}`, text: this.violationQText }
     this.banSetQ = { name: `hl_banset_${t}`, text: this.banSetQText }
-    this.hitWithBanQ = { name: `hl_hitban_${t}`, text: s.hitWithBan }
+    this.hitWithBanQ = { name: `hl_hitban2_${t}`, text: s.hitWithBan }
     this.isBannedQ = { name: `hl_isbanned_${t}`, text: this.isBannedQText }
     this.banExpiresQ = { name: `hl_banexp_${t}`, text: s.banExpiresAt }
     this.slidingQ = { names: slidingNames(t), ...s.sliding, reset: s.reset[4], cleanup: s.cleanup[4] }
@@ -300,14 +300,9 @@ class PostgresStore implements HitLimitStore {
     const resetAt = now + windowMs
     const banExpiresAt = now + banDurationMs
     const values = [key, resetAt, now, banExpiresAt, limit, banThreshold]
-
-    if (this.mode === 'bun') {
-      const rows = await this.client!.unsafe(this.hitWithBanQ.text, values)
-      return decodeHitWithBan(rows[0], banExpiresAt)
-    }
-
-    const result = await this.pool!.query({ name: this.hitWithBanQ.name, text: this.hitWithBanQ.text, values })
-    return decodeHitWithBan(result.rows[0], banExpiresAt)
+    return sendHitWithBan(async () => this.mode === 'bun'
+      ? await this.client!.unsafe(this.hitWithBanQ.text, values)
+      : (await this.pool!.query({ name: this.hitWithBanQ.name, text: this.hitWithBanQ.text, values })).rows, banExpiresAt)
   }
 
   async isBanned(key: string): Promise<boolean> {

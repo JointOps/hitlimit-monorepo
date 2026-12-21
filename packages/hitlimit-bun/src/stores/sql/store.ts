@@ -1,6 +1,6 @@
 import type { BucketResult, HitLimitStore, HitWithBanResult, SlidingResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
-import { postgresStatements, slidingState, decodeHitWithBan } from './postgres.js'
+import { postgresStatements, slidingState, sendHitWithBan } from './postgres.js'
 import type { PostgresStatements } from './postgres.js'
 import { mysqlStatements, bucketValues, MYSQL_KEY_LENGTH } from './mysql.js'
 import type { MySQLStatements } from './mysql.js'
@@ -279,7 +279,8 @@ abstract class BaseSqlStore {
 }
 
 // Postgres: every operation is one statement, the same ones the Postgres store sends (its
-// sliding window, token bucket and cleanup use the server's clock).
+// sliding window, token bucket and cleanup use the server's clock). hitWithBan's is sent
+// again when the key had a hits row but no bans row to read: usually the second call for a key.
 class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
   constructor(ex: SqlExecutor, private readonly s: PostgresStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, ['hits', 'bans', 'violations', 'buckets', 'sliding'].map(n => `${prefix}_${n}`), skip, interval)
@@ -328,8 +329,8 @@ class PostgresSqlStore extends BaseSqlStore implements HitLimitStore {
     return this.run(key, async () => {
       const now = Date.now()
       const banExpiresAt = now + banDurationMs
-      const rows = await this.q(this.s.hitWithBan, [key, now + windowMs, now, banExpiresAt, limit, banThreshold])
-      return decodeHitWithBan(rows[0], banExpiresAt)
+      const values = [key, now + windowMs, now, banExpiresAt, limit, banThreshold]
+      return sendHitWithBan(() => this.q(this.s.hitWithBan, values), banExpiresAt)
     })
   }
 

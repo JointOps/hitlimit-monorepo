@@ -471,6 +471,28 @@ for (const d of dialects) {
           })).rejects.toThrow('rollback')
           expect(await drizzleStore({ db, tablePrefix: prefix }).peek!('k')).toBeNull()
         })
+
+        it('200 concurrent hitWithBan on one key: a ban set mid-burst stops the counting', async () => {
+          if (!available) return
+          const { store } = fresh()
+          const burst = await Promise.all(Array.from({ length: 200 }, () => store.hitWithBan!('x', 60_000, 100, 50, 60_000)))
+          expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
+          store.shutdown?.()
+        }, 30_000)
+
+        it('inside the caller\'s transaction: hitWithBan on one key counts every call once', async () => {
+          if (!available) return
+          const prefix = await ready()
+          await d.db().transaction(async (tx: any) => {
+            const store = inTx(prefix, tx)
+            // The second call is the one whose statement is sent twice (the key has no bans row yet).
+            const counts = []
+            for (let i = 0; i < 3; i++) counts.push((await store.hitWithBan!('k', 60_000, 10, 3, 60_000)).count)
+            expect(counts).toEqual([1, 2, 3])
+            expect(await store.isBanned!('k')).toBe(false)
+          })
+          expect(await peekOutside(prefix, 'k')).toMatchObject({ count: 3 })
+        })
       }
 
       it('inside the caller\'s transaction: nothing is visible before the caller commits, all of it after', async () => {
