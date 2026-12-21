@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
+### Added
+
+- **`consume(key, options?)` on every limiter** (Node.js and Bun: Express, Node.js HTTP, Web, Fastify, Hono, Koa, h3, NestJS `HitLimitService` and `HitLimitGuard`, Bun.serve, `createHitLimit()`, Elysia) — counts a key where there is no request (a server action, a background job, a queue worker) and returns `{ allowed, info }`. It counts exactly as a request whose `key` resolves to the same key, in the same count: `algorithm`, `limits`, `ban`, `fallback` and `queue` apply, with the key rules of a string passed to `get` (a static `group` prefix, the IPv6 network with the default key, the top-level `limit` and `window`, not `tiers`). `key`, `skip`, `tier` and a `cost` function are not called; no headers or response. `options.cost` is a whole number of at least 1 (default: the limiter's numeric `cost`, else 1), otherwise `ConfigError`. When the store fails, `info` is `null` and the call is allowed unless `options.onStoreError(error, key)` returns `'deny'`; on a limiter that has its own `onStoreError`, which is written for a request, `consume` throws a `ConfigError` until one is passed to it. NestJS: `consume(key, options?, route?)`; a route without a limiter is a `ConfigError`. `ConsumeOptions` and `ConsumeResult` are exported as types.
+- **Web adapter: `get`, `reset` and `consume` with a string take no context** — `limiter.get('user:42')` type-checks on a limiter whose context is required; with a request the context is still required.
+
 ## [2.0.0] - 2026-12-20
 
 Upgrading from 1.x? The [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) lists every breaking change and what to do about it.
