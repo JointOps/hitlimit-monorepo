@@ -320,6 +320,56 @@ jobs:
         run: node scripts/api-snapshot.mjs --check
 
   # ============================================================
+  # Packaging: install the packed packages into an empty project, import every entry
+  # ============================================================
+  pack-check:
+    name: Pack check (${{ matrix.runtime }} ${{ matrix.version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - runtime: node
+            version: 18
+          - runtime: node
+            version: 20
+          - runtime: node
+            version: 22
+          - runtime: bun
+            version: latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      # The Bun job still builds with Node 22; only the import check runs under Bun.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.runtime == 'node' && matrix.version || 22 }}
+          cache: 'pnpm'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Node.js dependencies
+        run: pnpm install
+
+      - name: Build Node.js packages
+        run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+
+      - name: Install Bun dependencies
+        working-directory: packages/hitlimit-bun
+        run: bun install
+
+      - name: Build hitlimit-bun
+        working-directory: packages/hitlimit-bun
+        run: bun run build
+
+      - name: Import every entry of the packed packages
+        run: node scripts/pack-check.mjs --runtime ${{ matrix.runtime }}
+
+  # ============================================================
   # Build docs (verify no build errors)
   # ============================================================
   build-docs:
