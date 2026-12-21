@@ -92,7 +92,7 @@ Without `trustProxy`, Express, NestJS and Fastify key on `req.ip`, so their own 
 
 ## New in 2.0
 
-Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()` (and `.consume(key)` since 2.1), IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
 **Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
@@ -241,6 +241,17 @@ await limiter.reset('203.0.113.7')  // clears the count, ban and violations
 ```
 
 Fastify: `fastify.hitlimit.get(request)`; NestJS: inject `HitLimitService`.
+
+### Limit without a request
+
+A server action, a background job or a queue worker has a key but no request. `consume(key)` counts it as a request resolving to that key would be counted, in the same count:
+
+```javascript
+const { allowed, info } = await limiter.consume(email)          // { allowed, info } (info: null if the store failed)
+await limiter.consume(`tenant:${id}`, { cost: recipients.length })
+```
+
+The top-level `limit` and `window` apply (not `tiers`); `key`, `skip` and a `cost` function are not called; no headers. The limiter's own `onStoreError` takes a request, so pass `consume(key, { onStoreError })` on a limiter that has one ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#consume)).
 
 Default 429 body (or pass `response` as an object or a function of `info`):
 

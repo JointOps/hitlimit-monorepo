@@ -96,7 +96,7 @@ Bun.serve({
 
 ## New in 2.0
 
-Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `get()` / `reset()` on every limiter, IETF header drafts, and the Redis Cluster, Upstash and KiviDB stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `get()` / `reset()` (and `consume(key)` since 2.1) on every limiter, IETF header drafts, and the Redis Cluster, Upstash and KiviDB stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
 **Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
@@ -208,6 +208,16 @@ Bun.serve({ fetch })
 await fetch.get(req, server)      // { limit, remaining, resetIn, ... } or null, without counting
 await fetch.reset('203.0.113.7')  // clears the count, ban and violations
 ```
+
+### Limit without a request
+
+A background job or a queue worker has a key but no request. `consume(key)` counts it as a request resolving to that key would be counted, in the same count:
+
+```typescript
+const { allowed, info } = await fetch.consume(`tenant:${id}`, { cost: recipients.length })  // info: null if the store failed
+```
+
+The top-level `limit` and `window` apply (not `tiers`); `key`, `skip` and a `cost` function are not called; no headers. The limiter's own `onStoreError` takes a request, so pass `consume(key, { onStoreError })` on a limiter that has one ([docs](https://hitlimit.jointops.dev/docs/bun/api/hitlimit#consume)).
 
 Elysia: `ctx.hitlimit.get(ctx)`. `queue` works on `hitlimit(options, handler)` and the Elysia and Hono adapters, not on `createHitLimit().check()`.
 

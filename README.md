@@ -189,6 +189,7 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]` | Several limits at once; all must pass ([docs](https://hitlimit.jointops.dev/docs/configuration/limits)) |
 | `queue: true` | A request over the limit waits for a slot instead of getting a 429 ([docs](https://hitlimit.jointops.dev/docs/configuration/queue)) |
 | `limiter.get(req)`, `limiter.reset(key)` | Read a client's state without counting, or clear it, from an admin route or a test ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#get-reset)) |
+| `limiter.consume(key)` | Count a key where there is no request (a server action, a background job, a queue worker), in the same count as requests ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#consume)) |
 
 ```javascript
 app.use('/api', hitlimit({

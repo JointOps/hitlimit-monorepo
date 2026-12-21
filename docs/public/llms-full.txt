@@ -118,7 +118,7 @@ createServer(async (req, res) => {
   res.end('Hello')
 }).listen(3000)
 ```
-`createHitLimit(options)` returns `{ check(req), get(keyOrReq), reset(keyOrReq), refund(req, status?) }`. `check` may return the result directly or a promise (always `await` it). Default key: `req.socket.remoteAddress`.
+`createHitLimit(options)` returns `{ check(req), get(keyOrReq), reset(keyOrReq), consume(key, options?), refund(req, status?) }`. `check` may return the result directly or a promise (always `await` it). Default key: `req.socket.remoteAddress`.
 
 ### Koa (Node.js)
 ```typescript
@@ -331,6 +331,19 @@ await loginLimit.reset('203.0.113.7')   // clears counter, ban and violations
 - get: null when nothing is stored (token bucket: full bucket); banned: true, remaining 0 when banned (banExpiresAt an upper bound); with limits the rule with the least left. Needs store peek (except token bucket), else ConfigError at call time
 - reset: every window, rule and bucket, plus ban and violations on built-in stores; synchronous with a sync store and a string key
 - Where: Express, Koa, Hono, h3 -> properties of the returned middleware; Bun.serve -> properties of the returned fetch (get(req, server)); Fastify -> fastify.hitlimit (first plugin in a scope); NestJS -> inject HitLimitService (get(keyOrReq, route?), reset(keyOrReq, route?), route = 'Controller.method'); Elysia -> `hitlimit` context decorator and plugin.hitlimit; Node http / Web / Bun createHitLimit() -> next to check()
+
+## consume(key): limit without a request
+
+```typescript
+const { allowed, info } = await limiter.consume('user:42')                  // { allowed: boolean, info: HitLimitInfo | null }
+await limiter.consume(`tenant:${id}`, { cost: 5, onStoreError: (error, key) => 'deny' })
+```
+
+- For a server action, a background job or a queue worker: counts the key as a request resolving to it is counted; requests and consume share one count; get sees it, reset clears it
+- Same key rules as a string passed to get (static group prefix, top-level limit/window, no tiers); algorithm, limits, ban, fallback and queue (waits its turn) apply; key, skip, tier and a cost function are not called; no headers or response; skipSuccessfulRequests/skipFailedRequests refund nothing
+- cost: whole number >= 1 (default: the limiter's numeric cost, else 1), else ConfigError; a cost above what is left is refused and counts nothing
+- Store error: info null, allowed unless consume's own onStoreError returns 'deny' (it gets (error, key)). A limiter with its own onStoreError (written for a request): consume throws ConfigError unless onStoreError is passed to consume
+- Where: every limiter with get/reset; NestJS HitLimitService.consume(key, options?, route?) (unknown route: ConfigError); Web: get/reset/consume with a string need no context argument
 
 ## Storage Backends
 

@@ -71,7 +71,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="kw">type</span> HitLimitMiddleware = ((req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;) &amp; LimiterControls&lt;Request&gt;</code></pre>
   </div>
 
-  <p>The middleware also carries <code>get</code> and <code>reset</code> (below).</p>
+  <p>The middleware also carries <code>get</code>, <code>reset</code> and <code>consume</code> (below).</p>
 
   <h2 id="get-reset">get() and reset()</h2>
 
@@ -114,9 +114,59 @@ await loginLimit.reset('203.0.113.7')`}</code></pre>
       <tr><td>Express, Koa, Hono, h3</td><td>Properties of the middleware <code>hitlimit()</code> returns: <code>limiter.get(req)</code>, <code>limiter.reset(req)</code> (Koa: the <code>ctx</code>; Hono: the <code>Context</code>; h3: the event)</td></tr>
       <tr><td>Fastify</td><td><code>fastify.hitlimit.get(request)</code> / <code>.reset(request)</code>, decorated by the first hitlimit plugin registered in a scope (a child scope gets its own); a limiter registered with <code>name</code> is also <code>fastify.hitlimits[name]</code></td></tr>
       <tr><td>NestJS</td><td>Inject <code>HitLimitService</code>: <code>get(keyOrReq, route?)</code>, <code>reset(keyOrReq, route?)</code>; <code>route</code> names a <code>@HitLimit()</code> route as <code>'Controller.method'</code>; without <code>route</code>, <code>reset</code> clears the module counter and every route's</td></tr>
-      <tr><td>Node.js HTTP, Web</td><td>On the object <code>createHitLimit()</code> returns, next to <code>check()</code> and <code>refund()</code> (Web: pass the context as a second argument if your <code>key</code> reads it)</td></tr>
+      <tr><td>Node.js HTTP, Web</td><td>On the object <code>createHitLimit()</code> returns, next to <code>check()</code> and <code>refund()</code> (Web: with a request, pass the context as a second argument if your <code>key</code> reads it; a string needs none)</td></tr>
     </tbody>
   </table>
+
+  <h2 id="consume">Limit without a request</h2>
+
+  <p>A server action, a background job or a queue worker has a key (an email, a user id, an order id) but no request. <code>consume(key)</code> counts that key as a request resolving to it would be counted, and says whether it is within the limit:</p>
+
+  <div class="code-block">
+    <pre><code>{`interface LimiterControls<TRequest> {
+  // get and reset, above
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+}
+
+interface ConsumeOptions {
+  cost?: number                              // default: the limiter's cost when it is a number, else 1
+  onStoreError?: (error: Error, key: string) => 'allow' | 'deny' | Promise<'allow' | 'deny'>
+}
+
+interface ConsumeResult {
+  allowed: boolean
+  info: HitLimitInfo | null                  // null when the store failed
+}`}</code></pre>
+  </div>
+
+  <div class="code-block">
+    <pre><code>{`// lib/limits.ts
+import { createHitLimit } from '@joint-ops/hitlimit/web'
+import { postgresStore } from '@joint-ops/hitlimit/stores/postgres'
+
+export const resetEmails = createHitLimit({ limit: 3, window: '1h', store: postgresStore({ pool }) })
+
+// app/actions.ts, a Next.js server action
+'use server'
+export async function requestPasswordReset(email: string) {
+  const { allowed, info } = await resetEmails.consume(email.toLowerCase())
+  if (!allowed) return { error: \`Try again in \${info?.resetIn ?? 60} seconds\` }
+  // ...send the email
+}
+
+// A queue worker: a job counts what it sends
+const { allowed } = await sends.consume(\`tenant:\${job.tenantId}\`, { cost: job.recipients.length })`}</code></pre>
+  </div>
+
+  <ul>
+    <li><strong>One count.</strong> A request whose <code>key</code> (and <code>group</code>) resolves to the same key and <code>consume</code> count against the same limit, in any order. <code>get</code> sees what <code>consume</code> counted and <code>reset</code> clears it.</li>
+    <li><strong>The same rules as a request:</strong> <code>algorithm</code>, <code>limits</code>, <code>ban</code> (violations by <code>consume</code> ban the key, and a banned key is refused with <code>info.banned: true</code>), <code>fallback</code> (<code>info.fallback: true</code>) and <code>queue</code> (<code>consume</code> waits its turn, as a request would).</li>
+    <li><strong>The same key rules as a string passed to <code>get</code>:</strong> a static <code>group</code> adds its prefix; with a <code>group</code> function, pass the full stored key. The top-level <code>limit</code> and <code>window</code> apply, not <code>tiers</code>.</li>
+    <li><strong>No request, so</strong> <code>key</code>, <code>skip</code>, <code>tier</code> and a <code>cost</code> function are never called. No headers and no response are produced. <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code> give nothing back: there is no status. The <code>logger</code> hears about a refusal and a store error as it does for a request.</li>
+    <li><code>cost</code> must be a whole number of at least 1, or <code>consume</code> throws a <code>ConfigError</code>. A cost above what is left is refused and counts nothing. A cost above 1 needs a store with <code>supportsCost</code> (every built-in store).</li>
+    <li><strong>When the store fails,</strong> <code>info</code> is <code>null</code> and <code>allowed</code> is <code>true</code>, unless the <code>onStoreError</code> passed to <code>consume</code> returns <code>'deny'</code>. It receives the error and the key. The limiter's own <code>onStoreError</code> is written for a request, so on a limiter that has one, <code>consume</code> throws a <code>ConfigError</code> until you pass <code>onStoreError</code> to <code>consume</code>; it would otherwise be called without its request, and only during an outage.</li>
+    <li><strong>Where:</strong> on every limiter that has <code>get</code> and <code>reset</code>. NestJS: <code>HitLimitService.consume(key, options?, route?)</code>; a <code>route</code> that has no limiter yet is a <code>ConfigError</code>.</li>
+  </ul>
 
   <h2 id="basic-example">Basic Example</h2>
 
