@@ -12,7 +12,19 @@ export type SqlDialect = 'postgres' | 'mysql' | 'sqlite'
 type Rows = Record<string, unknown>[]
 
 export interface SqlQuery {
-  /** Run one statement. Rows for SELECT / RETURNING, [] otherwise. */
+  /**
+   * Run one statement and resolve with its rows.
+   *
+   * - `text` is sent verbatim, with `values` bound to its positional placeholders: `$1`,
+   *   `$2`, ... for Postgres, `?` for MySQL and SQLite. Do not re-parameterise it, rewrite
+   *   the placeholders or interpolate the values into the text.
+   * - Each row is an object keyed by the column aliases exactly as the statement writes them
+   *   (`count`, `reset_at`, `ban_expires_at`, ...). Values may come back as numbers, bigints,
+   *   numeric strings or driver booleans: the store converts them.
+   * - SELECT and `RETURNING` statements resolve with their rows (`[]` when none match);
+   *   every other statement resolves with `[]`.
+   * - Outside `transaction`, each call commits on its own (autocommit).
+   */
   query(text: string, values: readonly unknown[]): Promise<Record<string, unknown>[]>
 }
 
@@ -21,24 +33,34 @@ export interface SqlExecutor extends SqlQuery {
    * Run fn on one pinned connection, in a transaction that commits when fn resolves.
    *
    * What the store relies on:
+   * - Begin a plain read-write transaction (`BEGIN` / `START TRANSACTION`) at the default or
+   *   READ COMMITTED isolation. SQLite: a write transaction (`BEGIN IMMEDIATE`): the store
+   *   reads a row, computes in JavaScript and writes it back, and a deferred transaction
+   *   would let two connections read the same row before either writes. MySQL: a count is
+   *   read back from the row this transaction has just written, and hitWithBan reads the ban
+   *   with a locking read, so a snapshot taken early (WITH CONSISTENT SNAPSHOT, or a read of
+   *   your own before fn) does not change a count or miss a ban.
    * - Every `tx.query` inside fn runs on that one connection, inside that transaction, and
    *   nothing else runs on the connection meanwhile. (A single-connection driver such as
    *   SQLite must queue other calls, `query` included, until the transaction ends.)
-   * - When fn rejects, or the commit fails, the transaction is rolled back before the
-   *   returned promise rejects with that error (as it is, or as the `cause` of a wrapper).
-   *   The store runs the whole transaction again after a deadlock, a lock wait timeout or
-   *   SQLITE_BUSY / SQLITE_LOCKED, so a rejected transaction must have left nothing behind.
-   * - SQLite: begin it as a write transaction (`BEGIN IMMEDIATE`). The store reads a row,
-   *   computes in JavaScript and writes it back; a deferred transaction would let two
-   *   connections read the same row before either writes.
-   * - MySQL: REPEATABLE READ (the default) and READ COMMITTED both work: the statements
-   *   lock the rows they change, and each count is read back while the lock is held. Begin
-   *   with a plain START TRANSACTION / BEGIN, not WITH CONSISTENT SNAPSHOT: hitWithBan reads
-   *   the ban after it holds the row lock and needs a snapshot taken then.
+   * - When fn resolves, commit, then resolve with fn's value. When fn rejects, roll back,
+   *   then reject with that same error (as it is, or as the `cause` of a wrapper); when the
+   *   commit fails, reject with the commit's error. A rejected transaction must have left
+   *   nothing behind: the store runs the whole transaction again after a deadlock, a lock
+   *   wait timeout or SQLITE_BUSY / SQLITE_LOCKED (unless `nested` is set).
    *
    * The store never nests transactions and never calls `query` from inside fn.
    */
   transaction<T>(fn: (tx: SqlQuery) => Promise<T>): Promise<T>
+  /**
+   * Set to true when this executor runs inside a transaction its caller already opened
+   * (its `transaction` is a savepoint, or reuses the caller's transaction). The store then
+   * never retries: a deadlock may have rolled back the caller's whole transaction, and a
+   * retry would run outside it and report success. A lock conflict is thrown at once as a
+   * StoreError (its `cause` is the driver's error), for the caller to retry its own
+   * transaction. Default: false.
+   */
+  readonly nested?: boolean
 }
 
 export interface SqlStoreOptions {
@@ -89,13 +111,20 @@ export function isMissingTableError(err: unknown): boolean {
 const RETRIES = 5
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-/** Runs `attempt` again, after a short random delay, while it fails with a lock conflict: up to RETRIES times. */
-async function retrying<T>(attempt: () => Promise<T>): Promise<T> {
+/**
+ * Runs `attempt` again, after a short random delay, while it fails with a lock conflict: up
+ * to RETRIES times. Never inside a caller's transaction (`nested`): the first lock conflict
+ * is thrown as a StoreError.
+ */
+async function retrying<T>(attempt: () => Promise<T>, nested: boolean): Promise<T> {
   for (let retry = 0; ; retry++) {
     try {
       return await attempt()
     } catch (err) {
       if (!isTransientError(err)) throw err
+      if (nested) {
+        throw new StoreError(`The database reported a lock conflict inside the caller's transaction, which may have been rolled back; not retried: ${message(err)}`, err as Error)
+      }
       if (retry >= RETRIES) {
         throw new StoreError(`The database kept reporting a lock conflict (tried ${RETRIES + 1} times): ${message(err)}`, err as Error)
       }
@@ -185,12 +214,12 @@ abstract class BaseSqlStore {
 
   /** One statement on its own, retried on a lock conflict. */
   protected q(text: string, values: readonly unknown[]): Promise<Rows> {
-    return retrying(() => this.ex.query(text, values))
+    return retrying(() => this.ex.query(text, values), this.ex.nested === true)
   }
 
   /** One transaction, retried as a whole on a lock conflict. */
   protected tx<T>(fn: (tx: SqlQuery) => Promise<T>): Promise<T> {
-    return retrying(() => this.ex.transaction(fn))
+    return retrying(() => this.ex.transaction(fn), this.ex.nested === true)
   }
 
   private translate(err: unknown): unknown {
@@ -322,8 +351,23 @@ class Banned extends Error {
 // which belongs to the connection, so each upsert and its read run in one transaction; the
 // upsert keeps the row locked until the read is done. No hitSliding, as the MySQL store.
 class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
+  // hitWithBan's two bans statements, sent only by this store (not by the MySQL store); each
+  // reads the latest committed ban, whenever the transaction's snapshot was taken.
+  /** [key, now]: a live ban, as a locking read (FOR UPDATE runs on every MySQL and MariaDB version). */
+  private readonly banLocked: string
+  /**
+   * [key, banExpiresAt, now, banExpiresAt]: sets the ban unless a live one is there. Then
+   * LAST_INSERT_ID() is that live ban's expiry, or 0 when this statement set the ban.
+   */
+  private readonly banUnlessBanned: string
+
   constructor(ex: SqlExecutor, private readonly s: MySQLStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, ['hits', 'bans', 'violations', 'buckets'].map(n => `${prefix}_${n}`), skip, interval)
+    this.banLocked = `SELECT expires_at FROM ${prefix}_bans WHERE \`key\` = ? AND expires_at > ? FOR UPDATE`
+    this.banUnlessBanned = `
+      INSERT INTO ${prefix}_bans (\`key\`, expires_at) VALUES (?, ? + LAST_INSERT_ID(0))
+      ON DUPLICATE KEY UPDATE expires_at = IF(expires_at > ?, LAST_INSERT_ID(expires_at), ?)
+    `
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
@@ -373,22 +417,33 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
           const resetAt = now + windowMs
           const banExpiresAt = now + banDurationMs
           // The hit first: its row lock orders this request after any other on the key, so
-          // the ban read next (the transaction's first plain read, so its snapshot starts
-          // here) sees a ban that one of them set. When there is one, the hit is undone by
-          // rolling the transaction back. (The store's insert-unless-banned statement cannot
-          // be used: whether it counted is only in the affected-row count, which the
-          // executor does not return.)
+          // the ban read that follows sees a ban one of them set. When there is one, the hit
+          // (and violation) is undone by rolling the transaction back. (The store's
+          // insert-unless-banned statement cannot be used: whether it counted is only in the
+          // affected-row count, which the executor does not return.)
+          //
+          // The ban is read with a locking read, or by the upsert that sets it: either sees
+          // the latest committed ban whenever the snapshot was taken. Locks are taken in the
+          // order hits, violations, bans, and nothing is locked after the bans statement: a
+          // locking read of a missing ban locks the gap where it would go, and a transaction
+          // that then inserted a ban there would deadlock with another one doing the same.
           await tx.query(this.s.hit, [key, resetAt, now, now, resetAt])
-          const row = (await tx.query(this.s.hitWithBan.read, [key, key, now]))[0]
-          if (row.ban_expires_at != null) throw new Banned(Number(row.ban_expires_at))
-          const hit = stored(row)
-          if (hit.count <= limit) return { ...hit, banned: false, violations: 0, banExpiresAt: 0 }
-
-          await tx.query(this.s.hitWithBan.violation, [key, banExpiresAt, now, now, banExpiresAt])
-          const violations = Number((await tx.query(this.s.violationRead, [key]))[0].count)
-          const banned = violations >= banThreshold
-          if (banned) await tx.query(this.s.hitWithBan.ban, [key, banExpiresAt, banExpiresAt])
-          return { ...hit, banned, violations, banExpiresAt: banned ? banExpiresAt : 0 }
+          // The count and reset of the row this transaction has just written.
+          const hit = stored((await tx.query(this.s.hitRead, [key]))[0])
+          let violations = 0
+          if (hit.count > limit) {
+            await tx.query(this.s.hitWithBan.violation, [key, banExpiresAt, now, now, banExpiresAt])
+            violations = Number((await tx.query(this.s.violationRead, [key]))[0].count)
+            if (violations >= banThreshold) {
+              await tx.query(this.banUnlessBanned, [key, banExpiresAt, now, banExpiresAt])
+              const live = Number((await tx.query('SELECT LAST_INSERT_ID() AS expires_at', []))[0].expires_at)
+              if (live > 0) throw new Banned(live)
+              return { ...hit, banned: true, violations, banExpiresAt }
+            }
+          }
+          const ban = (await tx.query(this.banLocked, [key, now]))[0]
+          if (ban !== undefined) throw new Banned(Number(ban.expires_at))
+          return { ...hit, banned: false, violations, banExpiresAt: 0 }
         })
       } catch (err) {
         const ban = chain(err).find(e => e instanceof Banned) as Banned | undefined

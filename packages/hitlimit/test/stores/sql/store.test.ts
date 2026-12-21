@@ -48,7 +48,7 @@ const dialects: Dialect[] = [
     setup: async () => {
       if (pgPool) return
       const pg = await import('pg')
-      const pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 60 })
+      const pool = new pg.default.Pool({ connectionString: POSTGRES_URL, max: 20 })
       try { await pool.query('SELECT 1') } catch (err) { await pool.end().catch(() => {}); throw err }
       pgPool = pool
     },
@@ -338,6 +338,44 @@ describe('sqlStore: retrying lock conflicts', () => {
     store.shutdown?.()
   })
 
+  it('inside a caller\'s transaction (nested), never retries: the first lock conflict is a StoreError', async () => {
+    const deadlock = () => ({ message: 'Deadlock found when trying to get lock', errno: 1213, code: 'ER_LOCK_DEADLOCK' })
+    const { executor, state } = flaky(Infinity, deadlock)
+    const nested: SqlExecutor = { query: executor.query, transaction: fn => executor.transaction(fn), nested: true }
+    const store = sqlStore('mysql', nested, { skipTableCreation: true, cleanupInterval: 1e9 })
+    const err = await Promise.resolve(store.recordViolation!('k', 60_000)).catch(e => e)
+    expect(err).toBeInstanceOf(StoreError)
+    expect(err.cause).toMatchObject({ errno: 1213 })
+    expect(state.attempts).toBe(1)
+    store.shutdown?.()
+
+    // A single statement too.
+    let calls = 0
+    const single = sqlStore('sqlite', {
+      nested: true,
+      query: async () => { calls++; throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }) },
+      transaction: () => { throw new Error('not used') }
+    }, { skipTableCreation: true, cleanupInterval: 1e9 })
+    await expect(single.isBanned!('k')).rejects.toBeInstanceOf(StoreError)
+    expect(calls).toBe(1)
+    single.shutdown?.()
+
+    // Any other error is thrown as it is.
+    const boom = new Error('boom')
+    const other = flaky(Infinity, () => boom)
+    const plain = sqlStore('sqlite', { query: other.executor.query, transaction: other.executor.transaction, nested: true }, { skipTableCreation: true, cleanupInterval: 1e9 })
+    await expect(plain.recordViolation!('k', 60_000)).rejects.toBe(boom)
+    plain.shutdown?.()
+  })
+
+  it('nested: false retries as before', async () => {
+    const { executor, state } = flaky(3, busy)
+    const store = sqlStore('sqlite', { query: executor.query, transaction: executor.transaction, nested: false }, { skipTableCreation: true, cleanupInterval: 1e9 })
+    expect(await store.recordViolation!('k', 60_000)).toBe(1)
+    expect(state.attempts).toBe(4)
+    store.shutdown?.()
+  })
+
   it('retries a single statement that hit a lock conflict', async () => {
     let calls = 0
     const executor: SqlExecutor = {
@@ -376,6 +414,28 @@ describe('sqlStore: retrying lock conflicts', () => {
     }
   })
 })
+
+/** mysql2 Pool: transactions that run `begin` (which may take the snapshot early) before the store's statements. */
+function mysqlEarlySnapshot(pool: any, begin: readonly string[]): SqlExecutor {
+  const rows = (result: any): Rows => Array.isArray(result) ? result : []
+  return {
+    query: async (text, values) => rows((await pool.query(text, values))[0]),
+    async transaction(fn) {
+      const conn = await pool.getConnection()
+      try {
+        for (const text of begin) await conn.query(text)
+        const result = await fn({ query: async (text, values) => rows((await conn.query(text, values))[0]) })
+        await conn.query('COMMIT')
+        return result
+      } catch (err) {
+        await conn.query('ROLLBACK').catch(() => {})
+        throw err
+      } finally {
+        conn.release()
+      }
+    }
+  }
+}
 
 /** Every number in every row becomes a bigint, as Prisma returns BIGINT and COUNT columns. */
 const asBigint = (ex: SqlExecutor): SqlExecutor => {
@@ -476,6 +536,58 @@ for (const d of dialects) {
       }
       store.shutdown?.()
     }, 30_000)
+
+    it('200 concurrent hitWithBan on 200 keys, each setting its own ban: none fails, none is lost', async () => {
+      if (!available) return
+      const prefix = unique()
+      created.push([d, prefix])
+      const store = sqlStore(d.dialect, d.executor(), { tablePrefix: prefix, cleanupInterval: 1e9 })
+      const N = 200
+      const results = await Promise.all(Array.from({ length: N }, (_, i) => store.hitWithBan!(`k${i}`, 60_000, 0, 1, 60_000)))
+      expect(results.filter(r => r.count === 1 && r.banned && r.violations === 1).length).toBe(N)
+      expect((await Promise.all(Array.from({ length: N }, (_, i) => store.isBanned!(`k${i}`)))).every(Boolean)).toBe(true)
+      store.shutdown?.()
+    }, 30_000)
+
+    it('hitWithBan at its ban threshold: a live ban is kept and nothing is counted; an expired one is replaced', async () => {
+      if (!available) return
+      const prefix = unique()
+      created.push([d, prefix])
+      const store = sqlStore(d.dialect, d.executor(), { tablePrefix: prefix, cleanupInterval: 1e9 })
+      await store.ban!('live', 30_000)
+      const expiry = (await store.banExpiresAt!('live'))!
+      expect(await store.hitWithBan!('live', 60_000, 0, 1, 60_000)).toEqual({ count: 0, resetAt: expiry, banned: true, violations: 0, banExpiresAt: expiry })
+      expect(await store.peek!('live')).toBeNull()
+      expect(await store.recordViolation!('live', 60_000)).toBe(1)
+      await store.ban!('expired', 1)
+      await sleep(20)
+      const before = Date.now()
+      const r = await store.hitWithBan!('expired', 60_000, 0, 1, 60_000)
+      expect(r).toMatchObject({ count: 1, banned: true, violations: 1 })
+      expect(r.banExpiresAt).toBeGreaterThanOrEqual(before + 60_000)
+      expect(await store.banExpiresAt!('expired')).toBe(r.banExpiresAt)
+      store.shutdown?.()
+    })
+
+    // An executor may take the transaction's snapshot before the store's first statement:
+    // the ban read must still see a ban committed while the request waited for the row lock.
+    if (d.dialect === 'mysql') {
+      for (const [label, begin] of [
+        ['begins WITH CONSISTENT SNAPSHOT', () => ['START TRANSACTION WITH CONSISTENT SNAPSHOT']],
+        ['reads the bans table first', (p: string) => ['START TRANSACTION', `SELECT 1 FROM ${p}_bans LIMIT 1`]]
+      ] as const) {
+        it(`hitWithBan burst: a ban set mid-burst stops the counting when the executor ${label}`, async () => {
+          if (!available) return
+          const prefix = unique()
+          created.push([d, prefix])
+          const store = sqlStore(d.dialect, mysqlEarlySnapshot(mysqlPool, begin(prefix)), { tablePrefix: prefix, cleanupInterval: 1e9 })
+          const N = 200
+          const burst = await Promise.all(Array.from({ length: N }, () => store.hitWithBan!('x', 60_000, 100, 50, 60_000)))
+          expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
+          store.shutdown?.()
+        }, 30_000)
+      }
+    }
 
     it('skipTableCreation with no tables fails with a StoreError naming the table and the option', async () => {
       if (!available) return
