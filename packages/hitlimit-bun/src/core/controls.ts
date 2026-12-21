@@ -1,8 +1,12 @@
-import type { HitLimitInfo, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
+import type { HitLimitInfo, ResolvedConfig, StoreErrorHandler, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { parseWindow } from './utils.js'
 import { requireCapabilities } from './capabilities.js'
 import { banEnd, resetKey, ruleKey } from './strategy.js'
 import { ipv6Subnet } from './client-ip.js'
+import { checkKey } from './limiter.js'
+import { allowOnStoreError, isCount } from './config.js'
+import { logBlocked, logStoreError } from './log.js'
 
 // limiter.get(keyOrRequest) and limiter.reset(keyOrRequest): read a client's state without
 // counting, and clear it.
@@ -14,8 +18,32 @@ import { ipv6Subnet } from './client-ip.js'
 // the way the middleware groups it (`ipv6Subnet`), so `get('2001:db8::1')` finds the client.
 // With a `group` function the group cannot be known from a string,
 // so the string is used as the full stored key (`group:<id>:<key>`), or pass the request.
+//
+// limiter.consume(key) counts a string key the way a request resolving to it is counted, for
+// code that has no request (a server action, a job, a queue worker). It uses the same key
+// rules as a string passed to `get`.
 
-/** `get` and `reset` on every limiter the adapters return. */
+/** Options for {@link LimiterControls.consume}. */
+export interface ConsumeOptions {
+  /** How much this call counts: a whole number of at least 1. Default: the limiter's `cost` when it is a number, else 1. */
+  cost?: number
+  /**
+   * Decides when the store fails: `'allow'` or `'deny'`. Receives the error and the key as passed
+   * to `consume`. Without it, a store error allows, unless the limiter has its own
+   * `onStoreError`: that handler takes a request, so `consume` throws a `ConfigError` instead.
+   */
+  onStoreError?: StoreErrorHandler<string>
+}
+
+/** What {@link LimiterControls.consume} answers. */
+export interface ConsumeResult {
+  /** True when the key was counted and is within the limit (or the store failed and the outcome was `'allow'`). */
+  allowed: boolean
+  /** The limit details, as a request gets them; `null` when the store failed. */
+  info: HitLimitInfo | null
+}
+
+/** `get`, `reset` and `consume` on every limiter the adapters return. */
 export interface LimiterControls<TRequest> {
   /**
    * The client's current state, without counting anything: `limit`, `remaining`, `resetIn`,
@@ -38,6 +66,18 @@ export interface LimiterControls<TRequest> {
    * string key, the reset has happened when the call returns, as in 1.x.
    */
   reset(keyOrRequest: string | TRequest): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, and says whether it is
+   * within the limit: for code without a request (a server action, a background job).
+   * Requests and `consume` with the same key share one count.
+   *
+   * Same key rules as a string passed to `get`: the top-level `limit` and `window` (or `limits`)
+   * apply, not `tiers`. `algorithm`, `ban`, `queue` (it waits its turn) and `fallback` apply;
+   * `key`, `skip`, `tier` and a `cost` function are not called. No headers, no response, and
+   * nothing is given back by `skipSuccessfulRequests` / `skipFailedRequests` (there is no status).
+   * Throws a `ConfigError` for a `cost` that is not a whole number of at least 1.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
 }
 
 interface Target {
@@ -49,10 +89,15 @@ interface Target {
 }
 
 /**
- * `get`/`reset` for one resolved config. `keyPrefix` is prepended to the key before the
- * group prefix (NestJS per-route counters).
+ * `get`/`reset`/`consume` for one resolved config. `keyPrefix` is prepended to the key before
+ * the group prefix (NestJS per-route counters). `requestOnStoreError`: the limiter has an
+ * `onStoreError` that takes a request (the Web adapter keeps its own outside the config).
  */
-export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyPrefix = ''): LimiterControls<TRequest> {
+export function limiterControls<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  keyPrefix = '',
+  requestOnStoreError = config.onStoreError !== allowOnStoreError
+): LimiterControls<TRequest> {
   // With the default key an IPv6 address is counted under its network: group a raw address
   // the same way. An already grouped key, IPv4 and anything else come back unchanged.
   const own = (text: string): string => config.ipv6Prefix !== undefined && text.indexOf(':') !== -1
@@ -106,6 +151,31 @@ export function limiterControls<TRequest>(config: ResolvedConfig<TRequest>, keyP
         return resetKey(config, key)
       }
       return target(keyOrRequest).then(t => resetKey(config, t.key))
+    },
+    async consume(key, options = {}) {
+      if (typeof key !== 'string') throw new ConfigError(`consume() takes the key as a string (got ${typeof key})`)
+      const cost = options.cost ?? (typeof config.cost === 'number' ? config.cost : 1)
+      if (!isCount(cost)) throw new ConfigError(`consume(): cost must be a whole number of at least 1 (got ${String(cost)})`)
+      if (cost !== 1) requireCapabilities(config.store, { cost: true }, 'consume() with a cost')
+      const onStoreError = options.onStoreError ?? (requestOnStoreError ? null : allowOnStoreError)
+      if (onStoreError === null) {
+        // Called without the request it was written for, a handler that reads it would throw
+        // (or decide on undefined) only during an outage: refuse now instead
+        throw new ConfigError(
+          "consume() cannot call the onStoreError option: it takes a request, and consume() has none. " +
+          "Pass one to consume(): limiter.consume(key, { onStoreError: (error, key) => 'deny' })."
+        )
+      }
+      const t = await target(key)
+      try {
+        const { allowed, info } = await checkKey(config, t.key, t.groupId, cost)
+        if (!allowed) logBlocked(config.logger, info.key, info.limit, info.resetIn)
+        return { allowed, info }
+      } catch (error) {
+        const action = await onStoreError(error as Error, key)
+        logStoreError(config.logger, error, action)
+        return { allowed: action !== 'deny', info: null }
+      }
     }
   }
 }

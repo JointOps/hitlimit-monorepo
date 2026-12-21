@@ -3,7 +3,7 @@ import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, refundControl, settle, statusOfError } from './core/refund.js'
-import { limiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
@@ -16,6 +16,7 @@ export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE, HitL
 export { memoryStore } from './stores/memory.js'
 export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
+export type { ConsumeOptions, ConsumeResult }
 
 export interface BunHitLimitOptions extends HitLimitOptions<Request> {
   /**
@@ -52,6 +53,12 @@ type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Resp
 export interface BunLimiterControls {
   get(keyOrRequest: string | Request, server?: BunServer): Promise<HitLimitInfo | null>
   reset(keyOrRequest: string | Request, server?: BunServer): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, for code without a request
+   * (a job, a queue worker), and says whether it is within the limit. Requests and `consume`
+   * share one count. Same key rules as a string passed to `get`.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
 }
 
 /** The fetch handler returned by {@link hitlimit}, with `get` and `reset`. */
@@ -65,7 +72,8 @@ function bunControls(config: ResolvedConfig<Request>, servers: WeakMap<Request, 
   }
   return {
     get: (keyOrRequest, server) => controls.get(withServer(keyOrRequest, server)),
-    reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server))
+    reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server)),
+    consume: controls.consume
   }
 }
 
@@ -361,7 +369,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const hasBan = !!config.ban
   const hasGroup = !!config.group
   const logger = config.logger
-  const { get, reset } = bunControls(config, servers)
+  const { get, reset, consume } = bunControls(config, servers)
   // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
   const refunds = refundControl<Request>(config)
   const refund = refunds.refund
@@ -431,7 +439,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       )
     }
 
-    if (!skipFn) return { check: afterSkip, get, reset, refund }
+    if (!skipFn) return { check: afterSkip, get, reset, consume, refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -443,6 +451,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       },
       get,
       reset,
+      consume,
       refund
     }
   }
@@ -484,6 +493,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
     get,
     reset,
+    consume,
     refund
   }
 }
