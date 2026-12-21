@@ -1,5 +1,5 @@
 import type { HitWithBanResult, SlidingResult } from '@joint-ops/hitlimit-types'
-import { ConfigError } from '@joint-ops/hitlimit-types'
+import { ConfigError, StoreError } from '@joint-ops/hitlimit-types'
 
 // tablePrefix is interpolated into SQL as an identifier, so it must be a plain one.
 export const VALID_PREFIX = /^[A-Za-z_][A-Za-z0-9_]*$/
@@ -112,11 +112,18 @@ export function postgresStatements(tablePrefix: string): PostgresStatements {
       // cost < 0: refund the window the request was counted in ($4, default the current one)
       refund: `WITH c AS (SELECT ${now} AS now) UPDATE ${t}_sliding AS s SET curr = CASE WHEN s.win = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.curr + $3::int) ELSE s.curr END, prev = CASE WHEN s.win - 1 = COALESCE($4::bigint, c.now / $2::bigint) THEN GREATEST(0, s.prev + $3::int) ELSE s.prev END FROM c WHERE s.key = $1::text AND s.ms = $2::bigint RETURNING s.win, s.curr, s.prev, c.now`
     },
-    // Ban check, hit, violation count and ban in one statement and one round
-    // trip. Each step is a CTE that only runs when the one before it says so:
-    // no hit while banned, no violation unless over the limit, no ban unless
-    // the threshold is reached.
-    hitWithBan: `WITH b AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND expires_at > $3::bigint), h AS (INSERT INTO ${t}_hits (key, count, reset_at) SELECT $1::text, 1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM b) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN $2::bigint ELSE ${t}_hits.reset_at END RETURNING count, reset_at), v AS (INSERT INTO ${t}_violations (key, count, reset_at) SELECT $1::text, 1, $4::bigint FROM h WHERE h.count > $5::int ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN $4::bigint ELSE ${t}_violations.reset_at END RETURNING count), nb AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, $4::bigint FROM v WHERE v.count >= $6::int ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING expires_at) SELECT (SELECT expires_at FROM b) AS ban_expires_at, (SELECT count FROM h) AS count, (SELECT reset_at FROM h) AS reset_at, (SELECT count FROM v) AS violations, (SELECT 1 FROM nb) AS newly_banned`,
+    // Ban check, hit, violation count and ban in one statement. A request that waited for
+    // another one must see the ban that one set, and a statement's snapshot is taken before
+    // it waits. So when the key already has a hits row, the upsert locks it and only then
+    // decides (its WHERE): `l` locks the key's row in the bans table and reads it as it is
+    // now, after `lv` has locked the key's violations row, so that rows are always locked
+    // in the order hits, violations, bans. A live ban there: nothing is counted. No row there
+    // (a locking read cannot return a row the snapshot does not have): nothing is counted,
+    // `p` puts one there (expires_at 0: no ban) and the statement says `retry`; the store
+    // sends it again. A first hit, which inserts the hits row, waited for nobody and needs
+    // none of this. After that each step runs only when the one before it says so: no
+    // violation unless over the limit, no ban unless the threshold is reached.
+    hitWithBan: `WITH b AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND expires_at > $3::bigint), lv AS (SELECT 1 FROM ${t}_violations WHERE key = $1::text FOR UPDATE), l AS (SELECT expires_at FROM ${t}_bans WHERE key = $1::text AND (SELECT count(*) FROM lv) >= 0 FOR UPDATE), h AS (INSERT INTO ${t}_hits (key, count, reset_at) SELECT $1::text, 1, $2::bigint WHERE NOT EXISTS (SELECT 1 FROM b) ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN 1 ELSE ${t}_hits.count + 1 END, reset_at = CASE WHEN ${t}_hits.reset_at <= $3::bigint THEN $2::bigint ELSE ${t}_hits.reset_at END WHERE (SELECT expires_at FROM l) <= $3::bigint RETURNING count, reset_at), v AS (INSERT INTO ${t}_violations (key, count, reset_at) SELECT $1::text, 1, $4::bigint FROM h WHERE h.count > $5::int ON CONFLICT (key) DO UPDATE SET count = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN 1 ELSE ${t}_violations.count + 1 END, reset_at = CASE WHEN ${t}_violations.reset_at <= $3::bigint THEN $4::bigint ELSE ${t}_violations.reset_at END RETURNING count), nb AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, $4::bigint FROM v WHERE v.count >= $6::int ON CONFLICT (key) DO UPDATE SET expires_at = EXCLUDED.expires_at RETURNING expires_at), p AS (INSERT INTO ${t}_bans (key, expires_at) SELECT $1::text, 0 WHERE CASE WHEN EXISTS (SELECT 1 FROM b) OR EXISTS (SELECT 1 FROM h) THEN false ELSE NOT EXISTS (SELECT 1 FROM l) END ON CONFLICT (key) DO NOTHING) SELECT COALESCE((SELECT expires_at FROM b), CASE WHEN EXISTS (SELECT 1 FROM h) THEN NULL ELSE (SELECT expires_at FROM l WHERE expires_at > $3::bigint) END) AS ban_expires_at, (SELECT count FROM h) AS count, (SELECT reset_at FROM h) AS reset_at, (SELECT count FROM v) AS violations, (SELECT 1 FROM nb) AS newly_banned, CASE WHEN EXISTS (SELECT 1 FROM b) OR EXISTS (SELECT 1 FROM h) THEN NULL WHEN EXISTS (SELECT 1 FROM l) THEN NULL ELSE 1 END AS retry`,
     isBanned: `SELECT 1 FROM ${t}_bans WHERE key = $1 AND expires_at > $2`,
     banExpiresAt: `SELECT expires_at FROM ${t}_bans WHERE key = $1 AND expires_at > $2`,
     ban: `INSERT INTO ${t}_bans (key, expires_at) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET expires_at = $2`,
@@ -170,5 +177,22 @@ export function decodeHitWithBan(row: any, banExpiresAt: number): HitWithBanResu
     banned,
     violations: row.violations == null ? 0 : Number(row.violations),
     banExpiresAt: banned ? banExpiresAt : 0
+  }
+}
+
+/** How many times hitWithBan's statement is sent before the call fails. */
+export const HIT_WITH_BAN_ATTEMPTS = 20
+
+/**
+ * Sends hitWithBan's statement (`send` resolves with its rows) until it gives an answer:
+ * a row with `retry` set counted nothing (the key had no bans row to read) and is sent again.
+ */
+export async function sendHitWithBan(send: () => Promise<any[]>, banExpiresAt: number): Promise<HitWithBanResult> {
+  for (let attempt = 1; ; attempt++) {
+    const row = (await send())[0]
+    if (row == null || row.retry == null) return decodeHitWithBan(row, banExpiresAt)
+    if (attempt >= HIT_WITH_BAN_ATTEMPTS) {
+      throw new StoreError(`hitWithBan could not read the ban row of the key in ${HIT_WITH_BAN_ATTEMPTS} attempts`)
+    }
   }
 }

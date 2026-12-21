@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { rmSync } from 'node:fs'
 import { ConfigError, StoreError, type HitLimitStore } from '@joint-ops/hitlimit-types'
 import { sqlStore, isTransientError, isMissingTableError, type SqlDialect, type SqlExecutor, type SqlStoreOptions } from '../../../src/stores/sql/store.js'
+import { postgresStatements, HIT_WITH_BAN_ATTEMPTS } from '../../../src/stores/sql/postgres.js'
 import { pgExecutor, mysqlExecutor, sqliteExecutor } from './executors.js'
 import { describeStore } from '../store.suite.js'
 import { describeAlgorithms } from '../algorithms.suite.js'
@@ -255,6 +256,47 @@ function recording(rows: Rows = []): SqlExecutor & { texts: string[]; closed: bo
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 describe('sqlStore: options and capabilities', () => {
+  // Postgres hitWithBan: a row with `retry` set counted nothing and the statement is sent again.
+  const answering = (answer: (n: number) => Rows) => {
+    const sent: [string, unknown[]][] = []
+    const text = postgresStatements('hitlimit').hitWithBan
+    const ex: SqlExecutor = {
+      query: async (q, values) => {
+        if (q !== text) return []
+        sent.push([q, [...values]])
+        return answer(sent.length)
+      },
+      transaction: async fn => fn({ query: async () => [] })
+    }
+    return { sent, store: sqlStore('postgres', ex, { skipTableCreation: true, cleanupInterval: 1e9 }) }
+  }
+
+  it('postgres: hitWithBan sends its statement again, with the same values, when the answer says retry', async () => {
+    const final = { ban_expires_at: null, count: 1, reset_at: 5, violations: null, newly_banned: null, retry: null }
+    const { sent, store } = answering(n => n === 1 ? [{ retry: 1 }] : [final])
+    expect(await store.hitWithBan!('k', 60_000, 10, 3, 60_000)).toEqual({ count: 1, resetAt: 5, banned: false, violations: 0, banExpiresAt: 0 })
+    expect(sent.length).toBe(2)
+    expect(sent[1][1]).toEqual(sent[0][1])
+    store.shutdown?.()
+  })
+
+  it('postgres: hitWithBan gives up with a StoreError when every answer says retry', async () => {
+    const { sent, store } = answering(() => [{ retry: '1' }])
+    const err = await store.hitWithBan!('k', 60_000, 10, 3, 60_000).then(() => null, e => e)
+    expect(err).toBeInstanceOf(StoreError)
+    expect(err.message).toMatch(/could not read the ban row/)
+    expect(sent.length).toBe(HIT_WITH_BAN_ATTEMPTS)
+    expect(HIT_WITH_BAN_ATTEMPTS).toBe(20)
+    store.shutdown?.()
+  })
+
+  it('postgres: a hitWithBan answer without a retry field is final after one send', async () => {
+    const { sent, store } = answering(() => [{ ban_expires_at: null, count: 2, reset_at: 7, violations: 1, newly_banned: null }])
+    expect(await store.hitWithBan!('k', 60_000, 1, 3, 60_000)).toEqual({ count: 2, resetAt: 7, banned: false, violations: 1, banExpiresAt: 0 })
+    expect(sent.length).toBe(1)
+    store.shutdown?.()
+  })
+
   for (const dialect of ['postgres', 'mysql', 'sqlite'] as const) {
     it(`${dialect}: a tablePrefix that is not a plain identifier is a ConfigError before any query`, async () => {
       for (const bad of ['', 'a b', 'a;drop table x', '1a', 'a-b', 'a"b', 'a`b']) {
@@ -871,13 +913,8 @@ for (const d of dialects) {
       expect(banned.map(r => r.count).sort((a, b) => a - b)).toEqual(Array.from({ length: N }, (_, i) => i + 1))
       expect(banned.map(r => r.violations).filter(v => v > 0).sort((a, b) => a - b)).toEqual(Array.from({ length: N - 100 }, (_, i) => i + 1))
       // A ban set in the middle of the burst stops the counting for every request after it.
-      // Not on Postgres: its single hitWithBan statement (the Postgres store's) reads the ban
-      // before it waits for the row lock, so requests already waiting are still counted
-      // (and reported banned).
-      if (d.dialect !== 'postgres') {
-        const burst = await Promise.all(Array.from({ length: N }, () => store.hitWithBan!('x', 60_000, 100, 50, 60_000)))
-        expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
-      }
+      const burst = await Promise.all(Array.from({ length: N }, () => store.hitWithBan!('x', 60_000, 100, 50, 60_000)))
+      expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
       if (store.hitSliding) {
         const sliding = await Promise.all(Array.from({ length: N }, () => store.hitSliding!('s', 3_600_000, 70, 1)))
         expect(sliding.filter(r => r.allowed).length).toBe(70)
