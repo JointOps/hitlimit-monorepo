@@ -195,6 +195,7 @@ Every store's options: [Bun stores docs](https://hitlimit.jointops.dev/docs/bun/
 // Algorithms, cost, several limits
 hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' }, handler)
 hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 }, handler)
+hitlimit({ limit: 10, window: '1s', algorithm: 'leaky-bucket', queue: true }, handler)  // new in 2.1: one request every 100 ms
 hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }] }, handler)
 
 // Tiers, groups, custom keys, skips

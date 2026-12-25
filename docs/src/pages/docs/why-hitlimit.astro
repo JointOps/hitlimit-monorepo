@@ -96,7 +96,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   },
   {
     q: 'Does hitlimit support sliding window or token bucket rate limiting?',
-    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' or algorithm: 'token-bucket' (with an optional burst). Both work on every built-in store. There is no leaky bucket.",
+    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' algorithm: 'token-bucket' (with an optional burst) or algorithm: 'leaky-bucket'. All of them work on every built-in store.",
   },
   {
     q: 'Does hitlimit work with Redis Cluster?',
@@ -166,7 +166,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
       </tr>
       <tr>
         <td>Algorithm</td>
-        <td>Fixed window (default), sliding window, token bucket</td>
+        <td>Fixed window (default), sliding window, token bucket, leaky bucket</td>
         <td><a href="/docs/configuration/algorithm">Algorithms</a></td>
       </tr>
     </tbody>
@@ -321,8 +321,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
 
   <ul>
     <li>
-      <strong>No leaky bucket.</strong> The fixed window (the default), sliding window and token bucket are built in. With the
-      fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
+      <strong>The default algorithm allows double bursts at window edges.</strong> With the fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
       <code>algorithm: 'sliding-window'</code> if that matters. (<a href="/docs/configuration/algorithm">Algorithms</a>)
     </li>
     <li><strong>Redis Cluster is tested on Redis 7 only.</strong> Valkey, DragonflyDB and KiviDB cluster modes and Redis Sentinel setups have not been tested. (<a href="/docs/stores/redis#cluster">Redis Cluster</a>)</li>
@@ -347,7 +346,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   <h2 id="when-not">When not to choose hitlimit</h2>
 
   <ul>
-    <li>You need a leaky bucket, or to set or block a key by hand (rate-limiter-flexible's <code>set</code> and <code>block</code>); see the <a href="/docs/comparison">comparison</a>.</li>
+    <li>You need to set or block a key by hand (rate-limiter-flexible's <code>set</code> and <code>block</code>); see the <a href="/docs/comparison">comparison</a>.</li>
     <li>You run a Valkey, DragonflyDB or KiviDB cluster, or Redis behind Sentinel, and cannot test it yourself first.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>

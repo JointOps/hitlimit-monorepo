@@ -17,7 +17,7 @@ import { fallbackStore, resolveFallbackOption } from './fallback.js'
 import { resolveLists } from './lists.js'
 import { resolveBlockCache } from './block-cache.js'
 
-const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
+const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket', 'leaky-bucket']
 
 const show = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value)
 export const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
@@ -122,10 +122,13 @@ export function resolveConfig<TRequest>(
     if (fallback !== null) requireCapabilities(fallback.store, needs, `${feature} (on the fallback store)`)
   }
   const queue = resolveQueue(options.queue)
-  const algorithm = options.algorithm ?? 'fixed-window'
-  if (!ALGORITHMS.includes(algorithm)) {
-    throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket' (got ${show(algorithm)})`)
+  const chosen = options.algorithm ?? 'fixed-window'
+  if (!ALGORITHMS.includes(chosen)) {
+    throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket', or 'leaky-bucket' (got ${show(chosen)})`)
   }
+  // A leaky bucket decides like a token bucket. It differs with `queue` only: see `leaky` in core/strategy.ts
+  const leaky = chosen === 'leaky-bucket'
+  const algorithm = leaky ? 'token-bucket' : chosen
   const limits = resolveLimits(options)
 
   const lists = resolveLists(options, clientAddress)
@@ -134,10 +137,10 @@ export function resolveConfig<TRequest>(
   const limitFn = typeof options.limit === 'function' ? options.limit : null
   let limit = typeof options.limit === 'function' ? Infinity : options.limit ?? 100
   let windowMs = windowOf(options.window ?? '1m', 'window')
-  const tiers = resolveTiers(options.tiers, algorithm)
+  const tiers = resolveTiers(options.tiers, chosen)
 
   if (algorithm === 'token-bucket' && !limits && limitFn === null && !isCount(limit) && !(tiers && limit === Infinity)) {
-    throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
+    throw new ConfigError(`algorithm: '${chosen}' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
   }
   if (algorithm !== 'token-bucket' && !isLimit(limit)) {
     throw new ConfigError(`limit must be a whole number (0 blocks every request), or Infinity for no limit (got ${show(limit)})`)
@@ -158,7 +161,7 @@ export function resolveConfig<TRequest>(
 
   if (options.burst !== undefined) {
     if (algorithm !== 'token-bucket') {
-      throw new ConfigError("burst only applies to algorithm: 'token-bucket'. Add algorithm: 'token-bucket', or remove burst.")
+      throw new ConfigError("burst only applies to algorithm: 'token-bucket' or 'leaky-bucket'. Add algorithm: 'token-bucket', or remove burst.")
     }
     if (!isCount(options.burst)) {
       throw new ConfigError(`burst must be a whole number of at least 1 (got ${show(options.burst)})`)
@@ -194,9 +197,15 @@ export function resolveConfig<TRequest>(
       )
     }
   }
-  if (algorithm === 'token-bucket') need({ bucket: true }, "algorithm: 'token-bucket'")
+  if (algorithm === 'token-bucket') need({ bucket: true }, `algorithm: '${chosen}'`)
 
   const refundWhen = resolveRefundWhen(options)
+  if (refundWhen !== null && leaky && queue !== null) {
+    throw new ConfigError(
+      `${options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests'} cannot be used with algorithm: 'leaky-bucket' and queue: ` +
+      "giving a request back would let the next ones leave early. Use algorithm: 'token-bucket', or remove one of them."
+    )
+  }
   if (refundWhen !== null && algorithm !== 'token-bucket') {
     // Token buckets give tokens back through hitBucket, already required above
     need({ cost: true }, options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests')
@@ -209,7 +218,7 @@ export function resolveConfig<TRequest>(
   const hasBanMethods = typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function'
   const plainWindow = !(usesCost || limits || algorithm !== 'fixed-window' || queue !== null)
   if (options.ban && !hasBanMethods && !(plainWindow && typeof store.hitWithBan === 'function')) {
-    const feature = plainWindow ? '' : ` with ${usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${algorithm}'`}`
+    const feature = plainWindow ? '' : ` with ${usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${chosen}'`}`
     throw new ConfigError(`ban${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
   }
 
@@ -261,6 +270,7 @@ export function resolveConfig<TRequest>(
     group: options.group ?? null,
     cost: options.cost ?? 1,
     algorithm,
+    leaky,
     limits,
     refundWhen,
     queue,
@@ -291,9 +301,9 @@ function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm
     }
     if (typeof tier.limit === 'function') {
       // Called per request (core/limits.ts)
-    } else if (algorithm === 'token-bucket') {
+    } else if (algorithm === 'token-bucket' || algorithm === 'leaky-bucket') {
       if (!isCount(tier.limit) && tier.limit !== Infinity) {
-        throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: 'token-bucket' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
+        throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: '${algorithm}' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
       }
     } else if (!isLimit(tier.limit)) {
       throw new ConfigError(`tiers.${name}.limit must be a whole number (0 blocks every request of the tier), or Infinity for no limit (got ${show(tier.limit)})`)

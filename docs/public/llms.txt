@@ -1,6 +1,6 @@
 # hitlimit
 
-> Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
+> Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket, leaky bucket), by JointOps. MIT licensed.
 > Adapters for Express, Fastify, Hono, NestJS, Koa, h3 (v1 and v2, so Nuxt), the Node.js http module,
 > Web Request/Response handlers, Bun.serve and Elysia, and WebSocket messages; 18 stores
 > (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash
@@ -25,7 +25,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - npm: `@joint-ops/hitlimit` (Node.js), `@joint-ops/hitlimit-bun` (Bun), version 2.0.0
 - Install: `npm install @joint-ops/hitlimit` or `bun add @joint-ops/hitlimit-bun`
 - Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws'). IPv6 clients are counted by their /56 network in the default key (ipv6Subnet: a prefix length, or false for full addresses)
-- Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
+- Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), `algorithm: 'leaky-bucket'` (new in 2.1; decides like the token bucket, and with `queue: true` lets waiting requests go at an even pace), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
 - Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`; count a key without a request (server action, job, worker) with `limiter.consume(key, { cost?, onStoreError? })`
 - New in 2.1: `limit` as a function of the request; `allowList` / `blockList` (IPs, CIDR ranges, keys or a function); `ban` with `backoff` and `onBan`; `blockCache`; `limiter.penalty(keyOrReq, points)` / `limiter.reward(keyOrReq, points)`; `limitMessages` for WebSocket messages
 - Resilience: `fallback: true` keeps limiting in memory while the store is down (circuit breaker, `fallbackRetry`); `queue: true` makes requests over the limit wait for a slot instead of getting a 429
@@ -68,7 +68,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [All Options](https://hitlimit.jointops.dev/docs/configuration/options.md): Every option with its default
 - [Time Windows](https://hitlimit.jointops.dev/docs/configuration/window.md): '30s', '15m', '1h', '1d' or milliseconds; fixed-window behaviour
 - [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans; limit as a function of the request (new in 2.1)
-- [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst); which one to pick
+- [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst), leaky bucket (even pace with queue; new in 2.1); which one to pick
 - [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
 - [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
 - [Count Only Failed or Successful Requests](https://hitlimit.jointops.dev/docs/configuration/skip-responses.md): skipSuccessfulRequests / skipFailedRequests / isFailure; counted on the way in, refunded by response status; refund(req, status) for check()

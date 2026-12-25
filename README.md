@@ -184,7 +184,7 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | `tiers` + `tier: (req) => req.user.plan` | Free, Pro and Enterprise limits in one config |
 | `skipSuccessfulRequests: true` | Login protection: only failed attempts count; successful ones are refunded once the response is sent |
 | a wrong option value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration in production |
-| `algorithm: 'sliding-window'` | No double bursts at window edges; or `'token-bucket'` with `burst`. On every built-in store ([docs](https://hitlimit.jointops.dev/docs/configuration/algorithm)) |
+| `algorithm: 'sliding-window'` | No double bursts at window edges; or `'token-bucket'` with `burst`, or `'leaky-bucket'` (2.1) with `queue` for an even pace. On every built-in store ([docs](https://hitlimit.jointops.dev/docs/configuration/algorithm)) |
 | `cost: (req) => 50` | Expensive routes use more of the limit ([docs](https://hitlimit.jointops.dev/docs/configuration/cost)) |
 | `limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }]` | Several limits at once; all must pass ([docs](https://hitlimit.jointops.dev/docs/configuration/limits)) |
 | `queue: true` | A request over the limit waits for a slot instead of getting a 429 ([docs](https://hitlimit.jointops.dev/docs/configuration/queue)) |

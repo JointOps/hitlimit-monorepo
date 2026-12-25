@@ -20,6 +20,9 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 // Blocked checks count nothing (the counters give back what a blocked request counted), so
 // a request is counted once: by the check that lets it through. Configs without `queue`
 // never reach this file.
+//
+// `algorithm: 'leaky-bucket'` also holds back requests that do fit (`pause`): each one leaves
+// when the requests before it have drained, so they go on evenly spaced.
 
 /**
  * Lets the adapter tell the queue that the client went away: called with `cancel` when a
@@ -107,14 +110,53 @@ const noop = () => {}
 const waitUntil = (d: QueueDecision) => d.retryAt ?? d.resetAt
 const allowed = (d: QueueDecision) => d.count <= d.limit
 
-/** Number of requests waiting for `key` (or for every key) on this config's queue. */
+/** Leaky bucket: how many requests are counted and paused, per key */
+const paused = new WeakMap<object, Map<string, number>>()
+
+/** Requests that do not fit yet and wait in line for `key`; a new one must not overtake them. */
+export function inLine(config: ResolvedConfig<any>, key: string): number {
+  return lines.get(config)?.get(key)?.length ?? 0
+}
+
+/** Number of requests held back for `key` (or for every key) on this config's queue. */
 export function waiting(config: ResolvedConfig<any>, key?: string): number {
-  const byKey = lines.get(config)
-  if (byKey === undefined) return 0
-  if (key !== undefined) return byKey.get(key)?.length ?? 0
+  if (key !== undefined) return inLine(config, key) + (paused.get(config)?.get(key) ?? 0)
   let n = 0
-  for (const line of byKey.values()) n += line.length
+  for (const line of lines.get(config)?.values() ?? []) n += line.length
+  for (const count of paused.get(config)?.values() ?? []) n += count
   return n
+}
+
+/**
+ * Leaky bucket: holds a request that was counted until `until` (ms timestamp). Resolves with
+ * true when the client went away first.
+ */
+export function pause(config: ResolvedConfig<any>, key: string, until: number, abort?: AbortHook): Promise<boolean> {
+  let byKey = paused.get(config)
+  if (byKey === undefined) paused.set(config, byKey = new Map())
+  const counts = byKey
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+  return new Promise(resolve => {
+    let timer: Timer | undefined
+    let stop: (() => void) | undefined
+    let done = false
+    const finish = (left: boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      stop?.()
+      const rest = counts.get(key)! - 1
+      if (rest === 0) counts.delete(key)
+      else counts.set(key, rest)
+      resolve(left)
+    }
+    const sleep = () => {
+      timer = later(() => { if (Date.now() < until) sleep(); else finish(false) }, until - Date.now())
+    }
+    stop = abort?.(() => finish(true))
+    if (done) stop?.() // the client had left already
+    else sleep()
+  })
 }
 
 /**
@@ -130,9 +172,10 @@ export function waitForSlot<D extends QueueDecision>(
   key: string,
   first: D | null,
   how: QueueCheck<D>,
-  abort?: AbortHook
+  abort?: AbortHook,
+  /** Leaky bucket: less than the option, for the pause that follows and the requests paused already */
+  { maxWaitMs, maxQueue } = config.queue!
 ): Promise<QueueOutcome<D>> {
-  const { maxWaitMs, maxQueue } = config.queue!
   let byKey = lines.get(config)
   if (byKey === undefined) lines.set(config, byKey = new Map())
   const queue = byKey
@@ -154,7 +197,7 @@ export function waitForSlot<D extends QueueDecision>(
         return Promise.resolve({ decision, waited: false, dropped: false })
       }
     }
-  } else if (first === null || waitUntil(first) > deadline) {
+  } else if (first === null || waitUntil(first) > deadline || maxQueue < 1) {
     return Promise.resolve({ decision: first as D, waited: false, dropped: false })
   }
 

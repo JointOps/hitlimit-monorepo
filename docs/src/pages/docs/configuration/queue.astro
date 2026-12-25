@@ -40,7 +40,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <h2 id="algorithm">Which algorithm?</h2>
 
-  <p>Every algorithm works. <code>'token-bucket'</code> and <code>'sliding-window'</code> give short, even waits (a token bucket lets one request through every <code>window / limit</code>). With the default <code>'fixed-window'</code>, waiters are let through together when the window resets, which can mean a wait of up to a whole <code>window</code>: keep <code>maxWait</code> in mind.</p>
+  <p>Every algorithm works. <code>'token-bucket'</code> and <code>'sliding-window'</code> give short, even waits (a token bucket that is empty lets one request through every <code>window / limit</code>). <a href="/docs/configuration/algorithm#leaky-bucket"><code>'leaky-bucket'</code></a> also spaces the requests that arrive while there is room, for an even flow to whatever is behind the limiter. With the default <code>'fixed-window'</code>, waiters are let through together when the window resets, which can mean a wait of up to a whole <code>window</code>: keep <code>maxWait</code> in mind.</p>
 
   <h2 id="adapters">Where it is available</h2>
 
@@ -64,7 +64,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><th>Option</th><th>With <code>queue</code></th></tr>
     </thead>
     <tbody>
-      <tr><td><a href="/docs/configuration/algorithm">algorithm</a></td><td>All three</td></tr>
+      <tr><td><a href="/docs/configuration/algorithm">algorithm</a></td><td>All of them</td></tr>
       <tr><td><a href="/docs/configuration/cost">cost</a></td><td>Yes: waits until there is room for the request's cost</td></tr>
       <tr><td><a href="/docs/configuration/limits">limits</a></td><td>Yes: waits until every rule has room</td></tr>
       <tr><td><a href="/docs/configuration/skip-responses">skipSuccessfulRequests / skipFailedRequests</a></td><td>Yes: a queued request is refunded like any other once its response is known</td></tr>

@@ -36,7 +36,7 @@ async function statuses(url, n) {
   return out
 }
 
-for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket']) {
+for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket', 'leaky-bucket']) {
   test(`express, memory store, ${algorithm}: allows the limit, then answers 429`, async () => {
     const s = await expressApp({ limit: 3, window: '1m', algorithm })
     try {

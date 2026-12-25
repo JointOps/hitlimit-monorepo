@@ -135,10 +135,13 @@ export interface HitLimitOptions<TRequest = any> {
    *   previous and current window), so a burst at a window boundary cannot double the limit.
    * - `'token-bucket'`: a bucket of `limit` tokens (or `burst`) that refills continuously,
    *   `limit` tokens per `window`. Allows short bursts while holding the average rate.
+   * - `'leaky-bucket'`: a bucket with room for `limit` requests (or `burst`) that drains evenly,
+   *   `limit` per `window`. On its own it decides exactly like `'token-bucket'`. With `queue`,
+   *   requests that arrive together go on one per drain interval instead of all at once.
    */
   algorithm?: Algorithm
   /**
-   * `algorithm: 'token-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
+   * `algorithm: 'token-bucket'` and `'leaky-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
    * Default: `limit`. The refill rate stays `limit` per `window`. Cannot be combined with
    * `tiers` or `limits` (each tier's or rule's `limit` is its bucket size).
    */
@@ -284,7 +287,7 @@ export interface QueueOptions {
 }
 
 /** See {@link HitLimitOptions.algorithm}. */
-export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket'
+export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket' | 'leaky-bucket'
 
 /** See {@link HitLimitOptions.cost}. */
 export type CostFunction<TRequest = any> = (req: TRequest) => number | Promise<number>
@@ -578,6 +581,8 @@ export interface ResolvedConfig<TRequest = any> {
    * when neither option is set.
    */
   refundWhen?: ((status: number) => boolean) | null
+  /** `algorithm: 'leaky-bucket'`, which counts as `'token-bucket'` and spaces queued requests evenly */
+  leaky?: boolean
   /** From `queue`: how long a request may wait and how many may wait per key. Missing or null: no queue. */
   queue?: { maxWaitMs: number; maxQueue: number } | null
   /** With `fallback`: the store wrapper's state (`store` is then that wrapper). Missing or null: no fallback. */

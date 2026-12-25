@@ -28,7 +28,7 @@ Limitations" below and in full at https://hitlimit.jointops.dev/docs/why-hitlimi
 | License | MIT |
 | Runtime dependencies | 1: @joint-ops/hitlimit-types (the project's own types, no dependencies of its own) |
 | Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, ws, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2, @aws-sdk/client-dynamodb, etcd3, memcache-client), pm2, ORM clients (drizzle-orm, @prisma/client), loggers (pino, winston) |
-| Algorithm | Fixed window (default), sliding window, token bucket |
+| Algorithm | Fixed window (default), sliding window, token bucket, leaky bucket (new in 2.1) |
 | Changelog | https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md |
 | GitHub | https://github.com/JointOps/hitlimit-monorepo |
 | Documentation | https://hitlimit.jointops.dev |
@@ -248,8 +248,8 @@ hitlimit({
 | headers | { standard, legacy, retryAfter } | all true | Which rate limit headers to send. standard: true (RateLimit-Limit/-Remaining/-Reset, Unix reset), 'draft-6' (same, reset in seconds), 'draft-7' (RateLimit: limit=L, remaining=R, reset=S + RateLimit-Policy: L;w=W), 'draft-8' (RateLimit: "default";r=R;t=S + RateLimit-Policy: "default";q=L;w=W, policy named after the tier), false |
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; with fallback, warn on switching to the fallback store and info on recovery, once each; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
-| algorithm | 'fixed-window' \| 'sliding-window' \| 'token-bucket' | 'fixed-window' | How requests are counted; every built-in store; unknown value throws ConfigError listing the three |
-| burst | number | limit | token-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket, with tiers or with limits |
+| algorithm | 'fixed-window' \| 'sliding-window' \| 'token-bucket' \| 'leaky-bucket' | 'fixed-window' | How requests are counted; every built-in store; unknown value throws ConfigError listing them |
+| burst | number | limit | token-bucket and leaky-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket, with tiers or with limits |
 | limits | Array<{ limit, window, name? }> | undefined | Several limits on one route, all must allow; instead of limit/window/tiers (ConfigError naming both if combined) |
 | cost | number \| (req) => number \| Promise<number> | 1 | How much one request counts; static must be a whole number >= 1 and <= limit (ConfigError); function results floored, negative/NaN/non-number = 0 |
 | skipSuccessfulRequests | boolean | false | Count only failed responses (refund the rest once the response is sent) |
@@ -304,6 +304,7 @@ hitlimit({ limit: 100, window: '1m', queue: { maxWait: '2s', maxQueue: 20 } })
 - Decided up front from the blocked check's wait (to the ms for token bucket and sliding window; the window end for fixed window): longer than maxWait, or maxQueue requests already waiting for the key -> the normal 429 with Retry-After at once
 - Per key, first come first served; a newcomer joins behind existing waiters. After waking, the first waiter checks again and waits again within what is left of maxWait; a waiter whose maxWait runs out gets a 429 with a fresh Retry-After
 - A client that disconnects while waiting leaves the queue (timer and listener removed), never reaches the handler, is not logged as blocked and is not a ban violation. Banned requests are never queued. Requests that wait and go through are not logged as blocked
+- algorithm: 'leaky-bucket' (new in 2.1) decides exactly like 'token-bucket' without queue. With queue, requests that arrive together go on one per window / limit (10/s: one now, then one every 100 ms) instead of all that fit at once; one that would be held longer than maxWait, or when maxQueue are held already, gets the 429 at once. Processes sharing a store share the pace. Not with skipSuccessfulRequests / skipFailedRequests plus queue (ConfigError)
 - Works with every algorithm, cost, limits, tiers, group, ban (violations only for requests finally rejected), skipSuccessfulRequests / skipFailedRequests (refund as usual) and fallback. Fixed and sliding window need store supportsCost (ConfigError at start-up)
 - Adapters: Express, Fastify, Hono, Koa, h3 (v1 and v2), NestJS, Web withHitLimit, Bun.serve hitlimit(options, handler), Elysia, Bun Hono. createHitLimit().check() / .limit() (Node http, Web, Bun) throw ConfigError with queue, naming withHitLimit / hitlimit(options, handler)
 - Per process; waiting requests hold their connection open, so keep maxWait and maxQueue small. queue unset: no change to the request path
@@ -767,7 +768,7 @@ https://hitlimit.jointops.dev/docs/comparison
 ### vs rate-limiter-flexible (tested 11.8.0, ISC, 0 dependencies, framework-agnostic)
 - rate-limiter-flexible has, hitlimit does not: set and block methods (both have penalty and reward, and weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), BurstyRateLimiter, RateLimiterUnion, a timeout wrapper (both have allow and deny lists: its wrapper / allowList and blockList; both answer blocked keys from memory: in-memory blocking / blockCache; both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
 - hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle, Prisma, DynamoDB, etcd, Memcached, Node cluster and PM2)
-- rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
+- rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window', 'token-bucket' and 'leaky-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
 ### vs @nestjs/throttler (tested 6.8.0, MIT, 0 dependencies, NestJS only)
@@ -794,7 +795,7 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ## Known Limitations
 
-- No leaky bucket (fixed window, sliding window and token bucket are built in); with the default fixed window a client can use its full limit at the end of one window and again at the start of the next
+- With the default fixed window a client can use its full limit at the end of one window and again at the start of the next
 - Redis Sentinel untested; Redis Cluster tested with Redis 7 (no Valkey cluster setup in the repository), not with DragonflyDB or KiviDB cluster modes
 - h3 adapter tested against h3 v1 and v2, not inside Nuxt/Nitro
 - Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
@@ -806,7 +807,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need a leaky bucket
+- You need to set or block a key by hand (rate-limiter-flexible's set and block)
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
 

@@ -36,8 +36,8 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window (e.g., '1m', '1h', '1d')</td></tr>
       <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>The client address, per adapter (see <a href="#trust-proxy"><code>trustProxy</code></a>)</td><td>Function to extract rate limit key. When set, <code>trustProxy</code> is ignored</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
-      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
-      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> only: the bucket size; the refill rate stays <code>limit</code> per <code>window</code></td></tr>
+      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket' | 'leaky-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
+      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> and <code>'leaky-bucket'</code> only: the bucket size; the refill rate stays <code>limit</code> per <code>window</code></td></tr>
       <tr><td><code>limits</code></td><td>Array&lt;&#123; limit, window, name? &#125;&gt;</td><td>undefined</td><td>Several limits on one route, all of which must allow the request. Use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
       <tr><td><code>cost</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. A request that does not fit is blocked without being counted. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
     </tbody>

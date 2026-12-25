@@ -224,6 +224,7 @@ Cloudflare Durable Objects need a binding and a re-exported class: see the [Clou
 // Algorithms, cost, several limits
 hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' })
 hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 })
+hitlimit({ limit: 10, window: '1s', algorithm: 'leaky-bucket', queue: true })  // new in 2.1: one request every 100 ms
 hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }] })
 hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50 : 1 })
 

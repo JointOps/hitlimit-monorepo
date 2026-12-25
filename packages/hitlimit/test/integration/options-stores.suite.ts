@@ -46,6 +46,18 @@ export function describeOptionsOnStore(
       })
     }
 
+    test('leaky bucket with queue: two limiters keep one even pace', async (key) => {
+      const options = { limit: 10, window: '1s', algorithm: 'leaky-bucket', queue: true } as const
+      const limiters = [limiter(key, options), limiter(key, options)]
+      const times = await Promise.all(Array.from({ length: 6 }, (_, i) => limiters[i % 2].check().then(result => {
+        expect(result.allowed).toBe(true)
+        return Date.now()
+      })))
+      times.sort((a, b) => a - b)
+      // One per 100 ms from the first; less only by how long the first store call took to answer
+      times.forEach((at, i) => expect(at - times[0]).toBeGreaterThanOrEqual(i * 100 - 75))
+    })
+
     test('200 requests through two limiters: one onBan, one ban, of the right length', async (key) => {
       const bans: number[] = []
       const options = { limit: 1, window: '1h', ban: { threshold: 5, duration: '10m', backoff: 2, maxDuration: '1h' }, onBan: (info: { duration: number }) => { bans.push(info.duration) } }

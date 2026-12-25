@@ -14,7 +14,7 @@ import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { banKeys, recordRejection } from './ban.js'
 import { noteBlockEnd } from './block-cache.js'
-import { markDropped, waitForSlot, waiting, type AbortHook, type QueueEstimate } from './queue.js'
+import { inLine, markDropped, pause, waitForSlot, waiting, type AbortHook, type QueueEstimate } from './queue.js'
 import type { FallbackStore } from './fallback.js'
 import type { RequestLimits } from './limits.js'
 
@@ -35,6 +35,8 @@ export interface CountResult extends StoreResult {
   window?: number
   /** Blocked: when the request would fit, to the ms (`resetAt` is that rounded up to whole seconds, for the headers). Used by the queue. */
   retryAt?: number
+  /** Token bucket, allowed: when everything counted before this request has drained (ms). Used by the leaky bucket. */
+  drainedAt?: number
 }
 
 /** What the adapters' simple path calls instead of `store.hit` when a feature needs it. */
@@ -287,7 +289,11 @@ export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?
     }
     const tokens = bucket.tokens
     // resetAt: when the bucket is full again
-    return { count: limit - Math.floor(tokens), resetAt: now + Math.max(0, Math.ceil((limit - tokens) / refillPerMs)) }
+    return {
+      count: limit - Math.floor(tokens),
+      resetAt: now + Math.max(0, Math.ceil((limit - tokens) / refillPerMs)),
+      drainedAt: now + Math.max(0, Math.ceil((limit - tokens - cost) / refillPerMs - 1e-6))
+    }
   }
 
   return {
@@ -430,6 +436,8 @@ interface Decision {
   window?: number
   /** The key turned out banned when a queued request was checked again: when the ban ends */
   banEnds?: number
+  /** Token bucket, allowed: when everything counted before it has drained (with limits: on every rule) */
+  drainedAt?: number
   /** With fallback and refunds: the wrapper's stamps before and after counting */
   via?: [number, number]
 }
@@ -501,10 +509,10 @@ async function checkRules(counter: Counter, key: string, rules: ResolvedLimitRul
 
   const counted = await Promise.all(rules.map(rule => {
     // Copy: sync stores may reuse one result object across calls
-    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)).then((r): CountResult => ({ count: r.count, resetAt: r.resetAt, window: r.window, retryAt: r.retryAt }))
+    return Promise.resolve(counter.hit(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at)).then((r): CountResult => ({ count: r.count, resetAt: r.resetAt, window: r.window, retryAt: r.retryAt, drainedAt: r.drainedAt }))
   }))
   const over = counted.map((result, i) => result.count > rules[i].limit)
-  if (!over.some(Boolean)) return { ...decision(counted, false), counted }
+  if (!over.some(Boolean)) return { ...decision(counted, false), counted, drainedAt: Math.max(...counted.map(r => r.drainedAt ?? 0)) }
   await Promise.all(rules.map((rule, i) => over[i] ? undefined : counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at, counted[i].window)))
   return decision(counted, true)
 }
@@ -571,7 +579,7 @@ export async function checkWithStrategy<TRequest>(
     }
     const from = fallback !== null ? fallback.stamp() : 0
     const r = await counter.hit(key, windowMs, limit, cost, at)
-    const d: Decision = { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName, window: r.window }
+    const d: Decision = { count: r.count, resetAt: r.resetAt, retryAt: r.retryAt, limit, windowMs, policy: tierName, window: r.window, drainedAt: r.drainedAt }
     if (fallback !== null) d.via = [from, fallback.stamp()]
     return d
   }
@@ -581,7 +589,8 @@ export async function checkWithStrategy<TRequest>(
   if (config.queue && cost > 0 && fits) {
     // queue: a request that would be blocked waits for a slot (core/queue.ts). When others
     // already wait for this key it joins them without checking, so it cannot overtake them.
-    const first = waiting(config, key) > 0 ? null : await count(at)
+    const arrived = at
+    const first = inLine(config, key) > 0 ? null : await count(at)
     if (first !== null && first.count <= first.limit) {
       d = first
     } else {
@@ -601,7 +610,7 @@ export async function checkWithStrategy<TRequest>(
         // The client left while its check counted it: give the cost back
         release: (counted) => giveBack(counter, rules, key, cost, at, counted, windowMs, limit),
         estimate: queueEstimate(config, limits)
-      }, abort)
+      }, abort, config.leaky ? leakyRoom(config, key, cost, limits) : undefined)
       d = outcome.decision
       dropped = outcome.dropped
       if (d.banEnds !== undefined) return banned(d.banEnds)
@@ -609,6 +618,21 @@ export async function checkWithStrategy<TRequest>(
         // Rejected on an older decision: say when to come back from now
         const now = Date.now()
         d = { ...d, resetAt: Math.max(d.resetAt, blockedUntil(now, (d.retryAt ?? d.resetAt) - now)) }
+      }
+    }
+    if (config.leaky && d.count <= d.limit && d.drainedAt! > Date.now()) {
+      // It fits, but others are ahead of it in the bucket: it leaves when they have drained
+      const { maxWaitMs, maxQueue } = config.queue
+      const tooLong = d.drainedAt! - maxWaitMs - arrived
+      // (from the line, its place was kept and, without `limits`, its pause was planned for)
+      if ((tooLong > 0 && (d === first || rules !== null)) || (d === first && waiting(config, key) >= maxQueue)) {
+        await giveBack(counter, rules, key, cost, at, d, windowMs, limit)
+        const now = Date.now()
+        const wait = Math.max(tooLong, cost * d.windowMs / d.limit)
+        d = { count: d.limit + 1, resetAt: blockedUntil(now, wait), retryAt: now + wait, limit: d.limit, windowMs: d.windowMs, policy: d.policy }
+      } else if (await pause(config, key, d.drainedAt!, abort)) {
+        dropped = true
+        d = { ...d, count: d.limit + 1 }
       }
     }
   } else {
@@ -663,6 +687,19 @@ function giveBack(
       counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at, d.counted?.[i].window)))
   }
   return counter.refund(key, windowMs, limit, cost, at, d.window)
+}
+
+/**
+ * Leaky bucket: what is left of `queue` for a request that waits for room. Once it fits, the
+ * bucket is full in front of it, and it pauses until that has drained. With `limits` the pause
+ * depends on every rule, so it is only checked afterwards.
+ */
+function leakyRoom(config: ResolvedConfig<any>, key: string, cost: number, { limit, windowMs, rules }: RequestLimits): { maxWaitMs: number; maxQueue: number } {
+  const { maxWaitMs, maxQueue } = config.queue!
+  return {
+    maxWaitMs: rules !== null ? maxWaitMs : maxWaitMs - (limit - cost) * windowMs / limit,
+    maxQueue: maxQueue - (waiting(config, key) - inLine(config, key))
+  }
 }
 
 /**
