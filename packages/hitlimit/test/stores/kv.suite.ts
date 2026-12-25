@@ -132,17 +132,23 @@ export function describeKvStore(t: TestApi, c: KvCase): void {
 
     it('expired state still on the server counts as absent, for every kind', async () => {
       if (!up) return
-      const keyPrefix = unique()
-      const store = main.store({ keyPrefix })
       const W = 300
-      await store.hit('k', W, 10, 7)
-      await store.recordViolation!('k', W)
-      await store.ban!('k', W)
-      await store.hitSliding!('k', W, 10, 7)
-      await store.hitBucket!('k', 10, 10 / W, 10)
-      await sleep(W * 2 + 50)
-      for (const kind of ['h', 'v', 'b', 's', 't']) {
-        const state = await main.raw(keyPrefix, kind, 'k')
+      // DynamoDB Local deletes expired items every 10 seconds: when that falls between the
+      // writes and the reads there is nothing left to test, so start again with new keys.
+      let store!: ReturnType<typeof main.store>
+      let states: Awaited<ReturnType<typeof main.raw>>[] = []
+      for (let attempt = 0; attempt < 3 && (attempt === 0 || states.includes(null)); attempt++) {
+        const keyPrefix = unique()
+        store = main.store({ keyPrefix })
+        await store.hit('k', W, 10, 7)
+        await store.recordViolation!('k', W)
+        await store.ban!('k', W)
+        await store.hitSliding!('k', W, 10, 7)
+        await store.hitBucket!('k', 10, 10 / W, 10)
+        await sleep(W * 2 + 50)
+        states = await Promise.all((['h', 'v', 'b', 's', 't'] as const).map(kind => main.raw(keyPrefix, kind, 'k')))
+      }
+      for (const state of states) {
         expect(state).not.toBeNull()
         expect(state!.at(-1)! < Date.now()).toBe(true)
       }
