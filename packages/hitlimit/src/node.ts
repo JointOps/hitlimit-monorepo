@@ -1,11 +1,12 @@
 import type { IncomingMessage } from 'http'
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { refundControl } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -44,7 +45,7 @@ export interface HitLimiter extends LimiterControls<IncomingMessage> {
 export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): HitLimiter {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
-  const config = resolveConfig(options, store, defaultKey)
+  const config = resolveConfig(options, store, defaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   rejectQueue(config, 'createHitLimit().check()', "Use a middleware that handles the request (for example hitlimit() from '@joint-ops/hitlimit' with Express or Connect), or have the client retry after Retry-After.")
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
@@ -121,7 +122,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       const headers = buildHeaders(info, allowed)
       const body = allowed ? {} : blockedBody(info)
 
-      return { allowed, info, headers, body }
+      return allowed ? { allowed, info, headers, body } : { allowed, status: 429, info, headers, body }
     }
 
     const withKey = (req: IncomingMessage, key: string): HitLimitResult | Promise<HitLimitResult> => {
@@ -182,7 +183,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
 
       try {
         const result = await checkLimit(config, req)
-        if (!result.allowed) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!result.allowed) logDenied(logger, result)
         else refunds.keep(req, result)
         return result
       } catch (error) {

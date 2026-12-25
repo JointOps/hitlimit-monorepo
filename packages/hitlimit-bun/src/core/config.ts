@@ -14,6 +14,7 @@ import { checkStandardHeaders } from './headers.js'
 import { parseIpv6Subnet, parseTrustProxy } from './client-ip.js'
 import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
 import { fallbackStore, resolveFallbackOption } from './fallback.js'
+import { resolveLists } from './lists.js'
 
 const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
 
@@ -59,8 +60,8 @@ function resolveLimits(options: HitLimitOptions<any>): ResolvedLimitRule[] | nul
     if (rule === null || typeof rule !== 'object') {
       throw new ConfigError(`limits[${i}] must be an object like { limit: 100, window: '1m' }`)
     }
-    if (!isCount(rule.limit)) {
-      throw new ConfigError(`limits[${i}].limit must be a whole number of at least 1 (got ${show(rule.limit)})`)
+    if (typeof rule.limit !== 'function' && !isCount(rule.limit)) {
+      throw new ConfigError(`limits[${i}].limit must be a whole number of at least 1, or a function (req) => number (got ${show(rule.limit)})`)
     }
     const windowMs = windowOf(rule.window, `limits[${i}].window`)
     if (windows.has(windowMs)) {
@@ -75,7 +76,9 @@ function resolveLimits(options: HitLimitOptions<any>): ResolvedLimitRule[] | nul
       throw new ConfigError(`limits has two rules named '${name}'. Give each rule its own name.`)
     }
     names.add(name)
-    rules.push({ limit: rule.limit, windowMs, name })
+    rules.push(typeof rule.limit === 'function'
+      ? { limit: Infinity, limitFn: rule.limit, windowMs, name }
+      : { limit: rule.limit, windowMs, name })
   })
   return rules
 }
@@ -98,7 +101,9 @@ function checkCost(cost: unknown, limits: Array<[number, string]>): void {
 export function resolveConfig<TRequest>(
   options: HitLimitOptions<TRequest>,
   defaultStore: HitLimitStore,
-  defaultKey: KeyGenerator<TRequest>
+  defaultKey: KeyGenerator<TRequest>,
+  /** The client's own address (not grouped into its IPv6 network), for address entries of the lists */
+  clientAddress: (req: TRequest) => string | undefined = () => undefined
 ): ResolvedConfig<TRequest> {
   // Wrong values fail here, at start-up, with a message that says what to write
   checkStandardHeaders(options.headers?.standard)
@@ -122,11 +127,15 @@ export function resolveConfig<TRequest>(
   }
   const limits = resolveLimits(options)
 
-  let limit = options.limit ?? 100
+  const lists = resolveLists(options, clientAddress)
+
+  // A limit function is called per request (core/limits.ts); until then there is no number
+  const limitFn = typeof options.limit === 'function' ? options.limit : null
+  let limit = typeof options.limit === 'function' ? Infinity : options.limit ?? 100
   let windowMs = windowOf(options.window ?? '1m', 'window')
   const tiers = resolveTiers(options.tiers, algorithm)
 
-  if (algorithm === 'token-bucket' && !limits && !isCount(limit) && !(tiers && limit === Infinity)) {
+  if (algorithm === 'token-bucket' && !limits && limitFn === null && !isCount(limit) && !(tiers && limit === Infinity)) {
     throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
   }
   if (algorithm !== 'token-bucket' && !isLimit(limit)) {
@@ -139,7 +148,10 @@ export function resolveConfig<TRequest>(
     ? limits.map(rule => [rule.limit, ` (rule '${rule.name}')`])
     : [[limit, '']]
   if (!limits && tiers) {
-    for (const name in tiers) if (tiers[name].limit > 0) applicable.push([tiers[name].limit, ` (tier '${name}')`])
+    for (const name in tiers) {
+      const own = tiers[name].limit
+      if (typeof own === 'number' && own > 0) applicable.push([own, ` (tier '${name}')`])
+    }
   }
   if (applicable[0][0] === 0) applicable.shift()
 
@@ -158,9 +170,11 @@ export function resolveConfig<TRequest>(
     }
     // The bucket holds `burst` tokens and still refills at limit per window, so it takes
     // burst * window / limit to refill completely. Headers report that bucket.
-    windowMs = options.burst * windowMs / limit
-    limit = options.burst
-    applicable[0] = [limit, ' (burst)']
+    if (limitFn === null) {
+      windowMs = options.burst * windowMs / limit
+      limit = options.burst
+    }
+    applicable[0] = [options.burst, ' (burst)']
   }
 
   checkCost(options.cost, applicable)
@@ -236,7 +250,9 @@ export function resolveConfig<TRequest>(
     limits,
     refundWhen,
     queue,
-    fallback: fallbackState
+    fallback: fallbackState,
+    limitFn: limitFn === null ? null : options.burst === undefined ? { fn: limitFn } : { fn: limitFn, burst: options.burst },
+    lists
   }
 }
 
@@ -259,7 +275,9 @@ function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm
     if (tier === null || typeof tier !== 'object') {
       throw new ConfigError(`tiers.${name} must be an object like { limit: 100, window: '1m' } (got ${show(tier)})`)
     }
-    if (algorithm === 'token-bucket') {
+    if (typeof tier.limit === 'function') {
+      // Called per request (core/limits.ts)
+    } else if (algorithm === 'token-bucket') {
       if (!isCount(tier.limit) && tier.limit !== Infinity) {
         throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: 'token-bucket' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
       }

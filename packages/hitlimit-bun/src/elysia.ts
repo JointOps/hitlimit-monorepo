@@ -3,11 +3,12 @@ import { Elysia } from 'elysia'
 import * as elysiaModule from 'elysia'
 import type { HitLimitInfo, HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -136,7 +137,10 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const defaultKey = options.trustProxy === undefined
     ? withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
     : (ctx: ElysiaHitLimitContext) => addressKey(ctx.request, ctx.server)
-  const config = resolveConfig(options, store, defaultKey)
+  // The client's own address for allowList / blockList entries that are addresses
+  const address = listsNeedAddress(options) ? addressKeyFor({ ...options, ipv6Subnet: false }) : undefined
+  const listAddress = address && ((ctx: ElysiaHitLimitContext) => address(ctx.request, ctx.server))
+  const config = resolveConfig(options, store, defaultKey, listAddress)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
   const core = limiterControls(config)
@@ -321,13 +325,14 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         })
 
         if (!result.allowed) {
-          if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
-          set.status = 429
+          if (!queued || !wasDropped(result)) logDenied(logger, result)
+          const status = result.status ?? 429
+          set.status = status
           const headers: Record<string, string> = { 'Content-Type': 'application/json' }
           for (const [k, v] of Object.entries(result.headers)) {
             if (v != null) headers[k] = String(v)
           }
-          return new Response(JSON.stringify(result.body), { status: 429, headers })
+          return new Response(JSON.stringify(result.body), { status, headers })
         }
         if (receipts !== null) receipts.keep(request, result)
       } catch (error) {

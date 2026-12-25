@@ -15,6 +15,7 @@ import { buildBody } from './response.js'
 import { logBan } from './log.js'
 import { markDropped, waitForSlot, waiting, type AbortHook, type QueueEstimate } from './queue.js'
 import type { FallbackStore } from './fallback.js'
+import type { RequestLimits } from './limits.js'
 
 // How a request is counted: fixed window with a cost, sliding window, token bucket.
 //
@@ -359,6 +360,8 @@ export function simpleCounter(config: ResolvedConfig<any>): Pick<Counter, 'hit' 
   if (config.refundWhen) return null
   // queue: a blocked request waits, which only the full path does
   if (config.queue) return null
+  // allowList / blockList and a limit function run on the full path
+  if (config.lists || config.limitFn) return null
   if (isDefault(config)) return config.store
   if (config.limits || typeof config.cost === 'function') return null
   return counterFor(config)
@@ -440,6 +443,8 @@ export interface Receipt {
   cost: number
   /** When it was counted: picks the sliding window's slot */
   at: number
+  /** With limits: the rules that applied to the request, with their numbers */
+  rules?: ResolvedLimitRule[] | null
   /** Fixed window: when each counted window ends (one per rule with limits). A later refund is dropped. */
   resetAt: number[]
   /**
@@ -513,11 +518,11 @@ export async function checkWithStrategy<TRequest>(
   key: string,
   groupId: string | undefined,
   tierName: string | undefined,
-  limit: number,
-  windowMs: number,
+  limits: RequestLimits,
   abort?: AbortHook,
   costOverride?: number
 ): Promise<HitLimitResult> {
+  const { limit, windowMs, rules } = limits
   // consume(key) passes its cost and no request, so the cost function is never called without one
   const cost = costOverride ?? (typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : (config.cost ?? 1))
   // info.cost is reported when the cost option (or a cost passed to consume) is used
@@ -526,7 +531,7 @@ export async function checkWithStrategy<TRequest>(
 
   // A ban: the numbers describe the first rule with limits
   const banned = (banEnds: number): HitLimitResult => {
-    const rule = config.limits ? config.limits[0] : undefined
+    const rule = rules !== null ? rules[0] : undefined
     const info: HitLimitInfo = {
       limit: rule ? rule.limit : limit, remaining: 0, resetIn: Math.max(0, Math.ceil((banEnds - Date.now()) / 1000)), resetAt: banEnds,
       key, tier: tierName, banned: true, banExpiresAt: banEnds, group: groupId
@@ -534,7 +539,7 @@ export async function checkWithStrategy<TRequest>(
     if (reportedCost !== undefined) info.cost = reportedCost
     if (rule) info.policy = rule.name
     const headers = buildHeaders(info, config.headers, false, rule ? rule.windowMs : windowMs, rule ? rule.name : tierName)
-    return { allowed: false, info, headers, body: buildBody(config.response, info) }
+    return { allowed: false, status: 429, info, headers, body: buildBody(config.response, info) }
   }
 
   const banEnds = config.ban ? await banEnd(store, key, config.ban.durationMs) : null
@@ -542,11 +547,16 @@ export async function checkWithStrategy<TRequest>(
 
   const counter = counterFor(config)
   // A cost above the limit (of any rule) can never fit: it is blocked without counting and never queued
-  const fits = config.limits ? config.limits.every(rule => cost <= rule.limit) : cost <= limit
+  const fits = rules !== null ? rules.every(rule => cost <= rule.limit) : cost <= limit
   // fallback + refunds: which store counts the request (see core/fallback.ts)
   const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
   const count = async (at: number): Promise<Decision> => {
-    if (config.limits) return checkRules(counter, key, config.limits, cost, at)
+    if (rules !== null) return checkRules(counter, key, rules, cost, at)
+    // A bucket of size 0 (a limit function returned 0) blocks without asking the store
+    if (limit === 0 && cost > 0 && config.algorithm === 'token-bucket') {
+      const now = Date.now()
+      return { count: 1, resetAt: blockedUntil(now, windowMs), retryAt: now + windowMs, limit, windowMs, policy: tierName }
+    }
     if (!fits) {
       // Read without counting, for the headers (a fixed window on a store without peek: a full window)
       if (typeof store.peek !== 'function' && (config.algorithm ?? 'fixed-window') === 'fixed-window') {
@@ -586,8 +596,8 @@ export async function checkWithStrategy<TRequest>(
           return next
         },
         // The client left while its check counted it: give the cost back
-        release: (counted) => giveBack(counter, config, key, cost, at, counted, windowMs, limit),
-        estimate: queueEstimate(config, limit, windowMs)
+        release: (counted) => giveBack(counter, rules, key, cost, at, counted, windowMs, limit),
+        estimate: queueEstimate(config, limits)
       }, abort)
       d = outcome.decision
       dropped = outcome.dropped
@@ -612,7 +622,7 @@ export async function checkWithStrategy<TRequest>(
     key, tier: tierName, group: groupId
   }
   if (reportedCost !== undefined) info.cost = reportedCost
-  if (config.limits) info.policy = d.policy
+  if (rules !== null) info.policy = d.policy
 
   // A client that left the queue is not a violation
   if (!allowed && !dropped && config.ban && store.recordViolation) {
@@ -634,9 +644,11 @@ export async function checkWithStrategy<TRequest>(
     headers: buildHeaders(info, config.headers, allowed, d.windowMs, d.policy),
     body: allowed ? {} : buildBody(config.response, info)
   }
+  if (!allowed) result.status = 429
   if (allowed && cost > 0 && config.refundWhen) {
     attachReceipt(result, {
       key, windowMs, limit, cost, at,
+      rules,
       resetAt: d.counted ? d.counted.map(r => r.resetAt) : [d.resetAt],
       windows: d.counted ? d.counted.map(r => r.window) : [d.window],
       via: d.via
@@ -648,11 +660,11 @@ export async function checkWithStrategy<TRequest>(
 
 /** Gives back what an allowed decision counted (a queued request whose client left during its check). */
 function giveBack(
-  counter: Counter, config: ResolvedConfig<any>, key: string, cost: number, at: number,
+  counter: Counter, rules: ResolvedLimitRule[] | null, key: string, cost: number, at: number,
   d: Decision, windowMs: number, limit: number
 ): unknown {
-  if (config.limits) {
-    return Promise.all(config.limits.map((rule, i) =>
+  if (rules !== null) {
+    return Promise.all(rules.map((rule, i) =>
       counter.refund(ruleKey(key, rule), rule.windowMs, rule.limit, cost, at, d.counted?.[i].window)))
   }
   return counter.refund(key, windowMs, limit, cost, at, d.window)
@@ -666,8 +678,8 @@ function giveBack(
  * - fixed window: each window after the head's holds at most `limit`.
  * Sliding window and `limits`: null (only the head's wait is known).
  */
-function queueEstimate(config: ResolvedConfig<any>, limit: number, windowMs: number): QueueEstimate | undefined {
-  if (config.limits) return undefined
+function queueEstimate(config: ResolvedConfig<any>, { limit, windowMs, rules }: RequestLimits): QueueEstimate | undefined {
+  if (rules !== null) return undefined
   const algorithm = config.algorithm ?? 'fixed-window'
   if (algorithm === 'token-bucket') {
     const msPerUnit = windowMs / limit

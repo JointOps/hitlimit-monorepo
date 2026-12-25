@@ -3,11 +3,12 @@
 import type { H3Event } from 'h3'
 import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settle, settleOnFinish, statusOfError, type FinishableResponse, type Receipt } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, signalHook, wasDropped, type AbortHook } from './core/queue.js'
@@ -161,7 +162,7 @@ const NO_NEXT =
 export function hitlimit(options: HitLimitOptions<H3Event> = {}): H3HitLimitHandler {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
-  const config = resolveConfig(options, store, defaultKey)
+  const config = resolveConfig(options, store, defaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   // `__is_handler__` is what h3 v1's defineEventHandler sets: it keeps v1 from warning about
   // an implicit handler conversion when the limiter is passed to app.use() directly
   return Object.assign(handlerFor(options, config, defaultKey), limiterControls(config), { __is_handler__: true })
@@ -331,8 +332,8 @@ function handlerFor(
       }
 
       if (!result.allowed) {
-        setStatus(event, 429)
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        setStatus(event, result.status ?? 429)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return result.body
       }
       if (refunds) receipt = receiptOf(result)

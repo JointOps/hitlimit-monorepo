@@ -1,9 +1,9 @@
 import type { HitLimitInfo, HitLimitResult, ResolvedConfig } from '@joint-ops/hitlimit-types'
-import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
 import { attachReceipt, banEnd, checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import { hasLimitFunction, limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import type { AbortHook } from './queue.js'
 import type { FallbackStore } from './fallback.js'
 
@@ -23,8 +23,10 @@ export interface FastResult {
 async function resolveKey<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest
-): Promise<{ key: string; groupId: string | undefined }> {
-  let key = await config.key(req)
+): Promise<{ key: string; ownKey: string; groupId: string | undefined }> {
+  // The key as the key function returns it, before the group prefix: what the lists compare
+  const ownKey = await config.key(req)
+  let key = config.keyPrefix === undefined ? ownKey : config.keyPrefix + ownKey
   let groupId: string | undefined
 
   if (config.group) {
@@ -34,25 +36,7 @@ async function resolveKey<TRequest>(
     key = `group:${groupId}:${key}`
   }
 
-  return { key, groupId }
-}
-
-// Resolve tier-specific limit and window
-function resolveTier<TRequest>(
-  config: ResolvedConfig<TRequest>,
-  tierName: string | undefined
-): { limit: number; windowMs: number } {
-  if (tierName && config.tiers) {
-    const tierConfig = config.tiers[tierName]
-    if (tierConfig) {
-      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
-      return {
-        limit: tierConfig.limit,
-        windowMs: tierConfig.window === undefined ? config.windowMs : typeof tierConfig.window === 'number' ? tierConfig.window : parseWindow(tierConfig.window)
-      }
-    }
-  }
-  return { limit: config.limit, windowMs: config.windowMs }
+  return { key, ownKey, groupId }
 }
 
 // Optimized check for tiered limits - returns minimal object
@@ -60,7 +44,7 @@ export async function checkLimitFast<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest
 ): Promise<FastResult> {
-  if (!usesDefaultCounting(config)) {
+  if (!usesDefaultCounting(config) || config.lists || hasLimitFunction(config)) {
     const { allowed, info } = await checkLimit(config, req)
     return { allowed, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn, resetAt: info.resetAt }
   }
@@ -70,7 +54,7 @@ export async function checkLimitFast<TRequest>(
   if (config.tier && config.tiers) {
     tierName = await config.tier(req)
   }
-  const { limit, windowMs } = resolveTier(config, tierName)
+  const { limit, windowMs } = await limitsFor(config, req, tierName)
 
   if (limit === Infinity) {
     return { allowed: true, limit, remaining: Infinity, resetIn: 0, resetAt: 0 }
@@ -167,8 +151,10 @@ export function checkKey<TRequest>(
   groupId: string | undefined,
   cost: number
 ): Promise<HitLimitResult> {
+  requireStaticLimit(config, 'consume()')
+  const limits: RequestLimits = { limit: config.limit, windowMs: config.windowMs, rules: config.limits ?? null }
   // The request is only read by a cost function, which a cost passed here replaces
-  return markFallback(config, countKey(config, undefined as TRequest, key, groupId, undefined, config.limit, config.windowMs, undefined, cost))
+  return markFallback(config, countKey(config, undefined as TRequest, key, groupId, undefined, limits, undefined, cost))
 }
 
 function markFallback<TRequest>(config: ResolvedConfig<TRequest>, pending: Promise<HitLimitResult>): Promise<HitLimitResult> {
@@ -186,14 +172,28 @@ async function check<TRequest>(
   req: TRequest,
   abort: AbortHook | undefined
 ): Promise<HitLimitResult> {
-  const { key, groupId } = await resolveKey(config, req)
+  const { key, ownKey, groupId } = await resolveKey(config, req)
+
+  if (config.lists) {
+    const listed = await config.lists.match(req, ownKey)
+    if (listed !== null) return listedResult(config, listed, key, groupId)
+  }
 
   let tierName: string | undefined
   if (config.tier && config.tiers) {
     tierName = await config.tier(req)
   }
-  const { limit, windowMs } = resolveTier(config, tierName)
-  return countKey(config, req, key, groupId, tierName, limit, windowMs, abort)
+  return countKey(config, req, key, groupId, tierName, await limitsFor(config, req, tierName), abort)
+}
+
+/** The answer for a request on `allowList` (nothing counted, no headers) or `blockList`. */
+export function listedResult(config: ResolvedConfig<any>, listed: 'allow' | 'block', key: string, groupId: string | undefined): HitLimitResult {
+  if (listed === 'allow') {
+    return { allowed: true, info: { limit: Infinity, remaining: Infinity, resetIn: 0, resetAt: 0, key, group: groupId }, headers: {}, body: {} }
+  }
+  const { status, body } = config.lists!
+  const info: HitLimitInfo = { limit: 0, remaining: 0, resetIn: 0, resetAt: 0, key, group: groupId }
+  return { allowed: false, status, info, headers: {}, body: typeof body === 'function' ? body(info) : { ...body } }
 }
 
 async function countKey<TRequest>(
@@ -202,13 +202,13 @@ async function countKey<TRequest>(
   key: string,
   groupId: string | undefined,
   tierName: string | undefined,
-  limit: number,
-  windowMs: number,
+  limits: RequestLimits,
   abort: AbortHook | undefined,
   cost?: number
 ): Promise<HitLimitResult> {
+  const { limit, windowMs } = limits
   // Infinity limit skips store entirely (no violations possible)
-  if (limit === Infinity && !config.limits) {
+  if (limit === Infinity && limits.rules === null) {
     return {
       allowed: true,
       info: { limit, remaining: Infinity, resetIn: 0, resetAt: 0, key, tier: tierName, group: groupId },
@@ -219,7 +219,7 @@ async function countKey<TRequest>(
 
   // cost, limits, sliding window, token bucket
   if (!usesDefaultCounting(config) || (cost !== undefined && cost !== 1)) {
-    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs, abort, cost)
+    return checkWithStrategy(config, req, key, groupId, tierName, limits, abort, cost)
   }
 
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip
@@ -239,7 +239,7 @@ async function countKey<TRequest>(
         resetAt: r.banExpiresAt,
         key, tier: tierName, banned: true, banExpiresAt: r.banExpiresAt, group: groupId
       }
-      return { allowed: false, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
+      return { allowed: false, status: 429, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
     }
 
     const now = Date.now()
@@ -262,6 +262,7 @@ async function countKey<TRequest>(
     }
 
     const counted: HitLimitResult = { allowed, info, headers: buildHeaders(info, config.headers, allowed, windowMs, tierName), body: allowed ? {} : buildBody(config.response, info) }
+    if (!allowed) counted.status = 429
     if (allowed && config.refundWhen) {
       attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [r.resetAt], via: fallback !== null ? [from, to] : undefined })
     }
@@ -287,6 +288,7 @@ async function countKey<TRequest>(
       }
       return {
         allowed: false,
+        status: 429,
         info,
         headers: buildHeaders(info, config.headers, false, windowMs, tierName),
         body: buildBody(config.response, info)
@@ -343,6 +345,7 @@ async function countKey<TRequest>(
     headers: buildHeaders(info, config.headers, allowed, windowMs, tierName),
     body: allowed ? {} : buildBody(config.response, info)
   }
+  if (!allowed) counted.status = 429
   // skipSuccessfulRequests / skipFailedRequests: remember what to give back
   if (allowed && config.refundWhen) {
     attachReceipt(counted, { key, windowMs, limit, cost: 1, at: now, resetAt: [resetAt], via: fallback !== null ? [from, to] : undefined })

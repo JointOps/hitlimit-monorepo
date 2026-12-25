@@ -2,11 +2,12 @@ import { createMiddleware } from 'hono/factory'
 import type { Context, MiddlewareHandler } from 'hono'
 import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StandardHeadersMode, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
 import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js'
-import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
@@ -77,7 +78,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): HonoHitLimitMi
   const store = options.store ?? memoryStore()
   // Built only when no key is given, so a custom key never triggers the warning
   const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
-  const config = resolveConfig(options, store, getDefaultKey)
+  const config = resolveConfig(options, store, getDefaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   return Object.assign(middlewareFor(options, config, getDefaultKey), limiterControls(config))
 }
 
@@ -218,8 +219,8 @@ function middlewareFor(
       }
 
       if (!result.allowed) {
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
-        return c.json(result.body, 429)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
+        return c.json(result.body, (result.status ?? 429) as 429)
       }
       if (refunds) receipt = receiptOf(result)
     } catch (error) {

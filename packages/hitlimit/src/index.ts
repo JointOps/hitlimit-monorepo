@@ -1,11 +1,12 @@
 import type { Request, Response, NextFunction } from 'express'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
@@ -53,7 +54,7 @@ function buildResponseBody(
 export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddleware {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
-  const config = resolveConfig(options, store, defaultKey)
+  const config = resolveConfig(options, store, defaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   // limiter.get / limiter.reset, on whichever middleware is returned
   const controls = limiterControls(config)
   const withControls = (middleware: (req: Request, res: Response, next: NextFunction) => void | Promise<void>): HitLimitMiddleware =>
@@ -205,8 +206,8 @@ export function hitlimit(options: HitLimitOptions<Request> = {}): HitLimitMiddle
       }
 
       if (!result.allowed) {
-        res.status(429).json(result.body)
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        res.status(result.status ?? 429).json(result.body)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return
       }
 

@@ -1,11 +1,12 @@
 import type { Context, Next } from 'koa'
 import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
@@ -76,7 +77,7 @@ function buildResponseBody(
 export function hitlimit(options: HitLimitOptions<Context> = {}): KoaHitLimitMiddleware {
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
-  const config = resolveConfig(options, store, defaultKey)
+  const config = resolveConfig(options, store, defaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   return Object.assign(middlewareFor(options, config, defaultKey), limiterControls(config))
 }
 
@@ -229,9 +230,9 @@ function middlewareFor(
       }
 
       if (!result.allowed) {
-        ctx.status = 429
+        ctx.status = result.status ?? 429
         ctx.body = result.body
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return
       }
       // skipSuccessfulRequests / skipFailedRequests: refund when the response has been sent

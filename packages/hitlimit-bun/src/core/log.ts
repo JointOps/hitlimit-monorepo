@@ -1,4 +1,4 @@
-import type { HitLimitLogger } from '@joint-ops/hitlimit-types'
+import type { HitLimitLogger, HitLimitResult } from '@joint-ops/hitlimit-types'
 
 // Logger calls. These run only on the blocked path, the store-error path and when a
 // ban is applied, never for an allowed request. A logger that throws (or returns a
@@ -20,6 +20,16 @@ function call(logger: HitLimitLogger, level: 'info' | 'warn', message: string, m
 /** `info('hitlimit: limit exceeded', { key, limit, resetIn })` on a 429 */
 export function logBlocked(logger: HitLimitLogger | undefined, key: string, limit: number, resetIn: number): void {
   if (logger !== undefined) call(logger, 'info', 'hitlimit: limit exceeded', { key, limit, resetIn })
+}
+
+/**
+ * A request denied on the full path: `logBlocked` for a 429, or
+ * `info('hitlimit: refused by blockList', { key })` for a request on `blockList`.
+ */
+export function logDenied(logger: HitLimitLogger | undefined, { info, status }: HitLimitResult): void {
+  if (logger === undefined) return
+  if (status === undefined || status === 429) logBlocked(logger, info.key, info.limit, info.resetIn)
+  else call(logger, 'info', 'hitlimit: refused by blockList', { key: info.key })
 }
 
 /** `warn('hitlimit: store error', { error, action })` whenever `onStoreError` decided */

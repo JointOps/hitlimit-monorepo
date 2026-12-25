@@ -1,10 +1,11 @@
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { refundControl, statusOfError } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
-import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
@@ -23,7 +24,7 @@ export { memoryStore } from './stores/memory.js'
  * a Cloudflare Worker's `env` or a Next.js route's `{ params }`).
  */
 export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request>
-  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost'> {
+  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost' | 'limit' | 'tiers' | 'limits' | 'allowList' | 'blockList'> {
   /**
    * Returns the key to count requests by. Without it the key is the client address
    * as described by `trustProxy`. With neither, it is the first `X-Forwarded-For`
@@ -44,6 +45,13 @@ export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request
    * result is rounded down; 0, negative or not a number counts 0 (checked, never blocked or counted).
    */
   cost?: number | ((request: TRequest, context: TContext) => number | Promise<number>)
+  limit?: number | ((request: TRequest, context: TContext) => number | Promise<number>)
+  tiers?: Record<string, { limit: number | ((request: TRequest, context: TContext) => number | Promise<number>); window?: string | number }>
+  limits?: Array<{ limit: number | ((request: TRequest, context: TContext) => number | Promise<number>); window: string | number; name?: string }>
+  /** As in `HitLimitOptions`; a function receives `(request, key, context)`. Address entries need `trustProxy`. */
+  allowList?: readonly string[] | ((request: TRequest, key: string, context: TContext) => boolean | Promise<boolean>)
+  /** As in `HitLimitOptions`; a function receives `(request, key, context)`. Address entries need `trustProxy`. */
+  blockList?: readonly string[] | ((request: TRequest, key: string, context: TContext) => boolean | Promise<boolean>)
 }
 
 /** The outcome of {@link WebHitLimiter.limit}. */
@@ -159,9 +167,24 @@ function defaultKeyFor<TRequest extends Request>(options: WebHitLimitOptions<any
   return withIpv6Subnet(options.ipv6Subnet, (request) => resolve(request, undefined))
 }
 
-function jsonResponse(body: Record<string, any>, headers: Record<string, string>): Response {
+// The client's own address for allowList / blockList entries that are addresses. Without
+// trustProxy the only address is one the client can write itself, which would let anyone
+// onto an allow list and off a block list.
+function addressFor<TRequest extends Request>(options: WebHitLimitOptions<any, TRequest>): ((request: TRequest) => string) | undefined {
+  if (!listsNeedAddress(options as HitLimitOptions<any>)) return undefined
+  if (!options.trustProxy) {
+    throw new ConfigError(
+      'hitlimit/web: IP addresses and ranges in allowList / blockList need trustProxy: a Web Request has no connection address, and X-Forwarded-For can be forged. ' +
+      "Set trustProxy to what runs in front of your app (1, 'cloudflare', 'vercel', 'fly' or 'aws'), or pass a function: (request) => ..."
+    )
+  }
+  const resolve = clientIpResolver(options.trustProxy, readHeader)
+  return (request) => resolve(request, undefined)
+}
+
+function jsonResponse(body: Record<string, any>, headers: Record<string, string>, status = 429): Response {
   return new Response(JSON.stringify(body), {
-    status: 429,
+    status,
     headers: { 'Content-Type': 'application/json', ...headers }
   })
 }
@@ -240,8 +263,21 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   const onStoreError = options.onStoreError ?? (() => 'allow' as const)
 
   // Core works on a single request value; the full path passes { request, context }.
+  const withContext = <T>(value: T | ((request: TRequest, context: TContext) => T | Promise<T>)) =>
+    typeof value === 'function' ? (e: Event) => (value as (request: TRequest, context: TContext) => T | Promise<T>)(e.request, e.context) : value
+  const list = (value: WebHitLimitOptions<TContext, TRequest>['allowList']) =>
+    typeof value === 'function' ? (e: Event, key: string) => value(e.request, key, e.context) : value
+  const { limits, tiers } = options
   const coreOptions: HitLimitOptions<Event> = {
     ...options,
+    limit: withContext(options.limit) as HitLimitOptions<Event>['limit'],
+    // Anything that is not the expected shape is passed on for the core to refuse
+    limits: (Array.isArray(limits) ? limits.map(rule => rule && { ...rule, limit: withContext(rule.limit) }) : limits) as HitLimitOptions<Event>['limits'],
+    tiers: (tiers !== null && typeof tiers === 'object'
+      ? Object.fromEntries(Object.entries(tiers).map(([name, tier]) => [name, tier && { ...tier, limit: withContext(tier.limit) }]))
+      : tiers) as HitLimitOptions<Event>['tiers'],
+    allowList: list(options.allowList),
+    blockList: list(options.blockList),
     key: keyFn ? (e: Event) => keyFn(e.request, e.context) : undefined,
     tier: tierFn ? (e: Event) => tierFn(e.request, e.context) : undefined,
     group: typeof groupOpt === 'function' ? (e: Event) => groupOpt(e.request, e.context) : groupOpt,
@@ -249,7 +285,8 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     skip: undefined,
     onStoreError: undefined
   }
-  const config = resolveConfig(coreOptions, store, (e: Event) => getDefaultKey(e.request))
+  const clientAddress = addressFor(options)
+  const config = resolveConfig(coreOptions, store, (e: Event) => getDefaultKey(e.request), clientAddress && ((e: Event) => clientAddress(e.request)))
   if (!handlesRequest.has(options)) {
     rejectQueue(config, 'createHitLimit().check() / .limit()', 'Wrap the handler with withHitLimit(options, handler) instead, which waits before calling it.')
   }
@@ -376,9 +413,9 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
         // queue (withHitLimit): a request that would be blocked waits; an aborted one leaves the queue
         const result = await checkLimit(config, { request, context }, queued ? signalHook(request.signal) : undefined)
         if (result.allowed) refunds.keep(request, result)
-        else if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        else if (!queued || !wasDropped(result)) logDenied(logger, result)
         return {
-          response: result.allowed ? null : jsonResponse(result.body, result.headers),
+          response: result.allowed ? null : jsonResponse(result.body, result.headers, result.status),
           headers: result.headers,
           info: result.info
         }

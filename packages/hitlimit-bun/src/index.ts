@@ -1,10 +1,11 @@
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, refundControl, settle, statusOfError } from './core/refund.js'
 import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { logDenied, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -96,6 +97,13 @@ function addressKeyFor(options: BunHitLimitOptions): (req: Request, server: BunS
   return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (req, server) => resolve(req, server?.requestIP(req)?.address))
 }
 
+// The client's own address for allowList / blockList entries that are addresses
+function listAddressFor(options: BunHitLimitOptions, servers: WeakMap<Request, BunServer>): ((req: Request) => string) | undefined {
+  if (!listsNeedAddress(options)) return undefined
+  const address = addressKeyFor({ ...options, ipv6Subnet: false })
+  return (req) => address(req, servers.get(req))
+}
+
 export function hitlimit(
   options: BunHitLimitOptions,
   handler: FetchHandler
@@ -126,7 +134,7 @@ function buildFetch(
   }
 
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, options.key ?? defaultKey)
+  const config = resolveConfig(options, store, options.key ?? defaultKey, listAddressFor(options, servers))
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -278,9 +286,9 @@ function buildFetch(
       result = await checkLimit(config, req, queued ? signalHook(req.signal) : undefined)
 
       if (!result.allowed) {
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return new Response(JSON.stringify(result.body), {
-          status: 429,
+          status: result.status ?? 429,
           headers: { 'Content-Type': 'application/json', ...result.headers }
         })
       }
@@ -360,7 +368,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   }
 
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, options.key ?? defaultKey)
+  const config = resolveConfig(options, store, options.key ?? defaultKey, listAddressFor(options, servers))
   rejectQueue(config, 'createHitLimit().check()', 'Use hitlimit(options, handler), which waits before calling the handler.')
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
@@ -472,9 +480,9 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
         const result = await checkLimit(config, req)
 
         if (!result.allowed) {
-          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+          logDenied(logger, result)
           return new Response(JSON.stringify(result.body), {
-            status: 429,
+            status: result.status ?? 429,
             headers: { 'Content-Type': 'application/json', ...result.headers }
           })
         }

@@ -1,12 +1,12 @@
 import type { HitLimitInfo, ResolvedConfig, StoreErrorHandler, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
-import { parseWindow } from './utils.js'
+import { limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import { requireCapabilities } from './capabilities.js'
 import { banEnd, resetKey, ruleKey } from './strategy.js'
 import { ipv6Subnet } from './client-ip.js'
-import { checkKey } from './limiter.js'
+import { checkKey, listedResult } from './limiter.js'
 import { allowOnStoreError, isCount } from './config.js'
-import { logBlocked, logStoreError } from './log.js'
+import { logDenied, logStoreError } from './log.js'
 
 // limiter.get(keyOrRequest) and limiter.reset(keyOrRequest): read a client's state without
 // counting, and clear it.
@@ -80,12 +80,12 @@ export interface LimiterControls<TRequest> {
   consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
 }
 
-interface Target {
+interface Target<TRequest> {
   key: string
   groupId: string | undefined
   tierName: string | undefined
-  limit: number
-  windowMs: number
+  /** The request, when one was passed (a `limit` function needs it) */
+  req: TRequest | undefined
 }
 
 /**
@@ -103,7 +103,7 @@ export function limiterControls<TRequest>(
   const own = (text: string): string => config.ipv6Prefix !== undefined && text.indexOf(':') !== -1
     ? ipv6Subnet(text, config.ipv6Prefix)
     : text
-  const target = async (keyOrRequest: string | TRequest): Promise<Target> => {
+  const target = async (keyOrRequest: string | TRequest): Promise<Target<TRequest>> => {
     let key: string
     let groupId: string | undefined
     let tierName: string | undefined
@@ -122,15 +122,12 @@ export function limiterControls<TRequest>(
       }
       if (config.tier && config.tiers) tierName = await config.tier(req)
     }
-    let limit = config.limit
-    let windowMs = config.windowMs
-    const tier = tierName !== undefined && config.tiers ? config.tiers[tierName] : undefined
-    if (tier) {
-      limit = tier.limit
-      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
-      if (tier.window !== undefined) windowMs = typeof tier.window === 'number' ? tier.window : parseWindow(tier.window)
-    }
-    return { key, groupId, tierName, limit, windowMs }
+    return { key, groupId, tierName, req: typeof keyOrRequest === 'string' ? undefined : keyOrRequest }
+  }
+  // What a target is checked against. A string has no request for a limit function to read
+  const limitsOf = (t: Target<TRequest>, method: string): Promise<RequestLimits> => {
+    if (t.req === undefined) requireStaticLimit(config, method)
+    return limitsFor(config, t.req as TRequest, t.tierName)
   }
 
   return {
@@ -141,7 +138,7 @@ export function limiterControls<TRequest>(
         (algorithm === 'sliding-window' && !config.limits && typeof config.store.hitSliding === 'function')
       if (!native) requireCapabilities(config.store, { peek: true }, 'get()')
       const t = await target(keyOrRequest)
-      return readInfo(config, t)
+      return readInfo(config, t, await limitsOf(t, 'get()'))
     },
     reset(keyOrRequest) {
       if (typeof keyOrRequest === 'string') {
@@ -166,11 +163,23 @@ export function limiterControls<TRequest>(
           "Pass one to consume(): limiter.consume(key, { onStoreError: (error, key) => 'deny' })."
         )
       }
+      requireStaticLimit(config, 'consume()')
       const t = await target(key)
+      if (config.lists) {
+        // Array entries only (a function list needs a request). With the default key the key is
+        // the client address, so the address as passed and its IPv6 network are both compared
+        const listed = [config.lists.matchKey(key), config.lists.matchKey(own(key))]
+        const answer = listed.includes('block') ? 'block' : listed.includes('allow') ? 'allow' : null
+        if (answer !== null) {
+          const result = listedResult(config, answer, t.key, t.groupId)
+          if (!result.allowed) logDenied(config.logger, result)
+          return { allowed: result.allowed, info: result.info }
+        }
+      }
       try {
-        const { allowed, info } = await checkKey(config, t.key, t.groupId, cost)
-        if (!allowed) logBlocked(config.logger, info.key, info.limit, info.resetIn)
-        return { allowed, info }
+        const result = await checkKey(config, t.key, t.groupId, cost)
+        if (!result.allowed) logDenied(config.logger, result)
+        return { allowed: result.allowed, info: result.info }
       } catch (error) {
         const action = await onStoreError(error as Error, key)
         logStoreError(config.logger, error, action)
@@ -189,6 +198,7 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
   const store = config.store
   const algorithm = config.algorithm ?? 'fixed-window'
   if (algorithm === 'token-bucket') {
+    if (limit === 0) return null // no bucket: a limit function returned 0
     const refillPerMs = limit / windowMs
     const bucket = await store.hitBucket!(key, limit, refillPerMs, 0)
     const tokens = bucket.tokens
@@ -218,29 +228,29 @@ async function read(config: ResolvedConfig<any>, key: string, limit: number, win
   return result === null || result.count <= 0 ? null : { count: result.count, resetAt: result.resetAt }
 }
 
-async function readInfo(config: ResolvedConfig<any>, t: Target): Promise<HitLimitInfo | null> {
+async function readInfo(config: ResolvedConfig<any>, t: Target<any>, { limit: topLimit, windowMs, rules }: RequestLimits): Promise<HitLimitInfo | null> {
   const store = config.store
   const banEnds = config.ban ? await banEnd(store, t.key, config.ban.durationMs) : null
   const banned = banEnds !== null
 
   let state: (StoreResult & { limit: number; policy?: string }) | null = null
-  if (config.limits) {
-    const states = await Promise.all(config.limits.map(rule => read(config, ruleKey(t.key, rule), rule.limit, rule.windowMs)))
-    config.limits.forEach((rule, i) => {
+  if (rules !== null) {
+    const states = await Promise.all(rules.map(rule => read(config, ruleKey(t.key, rule), rule.limit, rule.windowMs)))
+    rules.forEach((rule, i) => {
       const s = states[i]
       if (s === null) return
       if (state === null || rule.limit - s.count < state.limit - state.count) {
         state = { count: s.count, resetAt: s.resetAt, limit: rule.limit, policy: rule.name }
       }
     })
-  } else if (t.limit !== Infinity) {
-    const s = await read(config, t.key, t.limit, t.windowMs)
-    if (s !== null) state = { ...s, limit: t.limit }
+  } else if (topLimit !== Infinity) {
+    const s = await read(config, t.key, topLimit, windowMs)
+    if (s !== null) state = { ...s, limit: topLimit }
   }
 
   if (state === null && !banned) return null
   const now = Date.now()
-  const limit = state !== null ? (state as { limit: number }).limit : (config.limits ? config.limits[0].limit : t.limit)
+  const limit = state !== null ? (state as { limit: number }).limit : (rules !== null ? rules[0].limit : topLimit)
   let resetAt = state !== null ? (state as StoreResult).resetAt : now
   const info: HitLimitInfo = {
     limit,
@@ -251,7 +261,7 @@ async function readInfo(config: ResolvedConfig<any>, t: Target): Promise<HitLimi
   }
   if (t.tierName !== undefined) info.tier = t.tierName
   if (t.groupId !== undefined) info.group = t.groupId
-  if (config.limits) info.policy = state !== null ? (state as { policy?: string }).policy : config.limits[0].name
+  if (rules !== null) info.policy = state !== null ? (state as { policy?: string }).policy : rules[0].name
   if (banEnds !== null) {
     // Exact with a store that has banExpiresAt(); with only isBanned(), the full ban
     // duration from now (the latest the ban can end)
