@@ -3,7 +3,7 @@ import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { refundControl, statusOfError } from './core/refund.js'
-import { limiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
 import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -12,6 +12,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
+export type { ConsumeOptions, ConsumeResult }
 export { memoryStore } from './stores/memory.js'
 
 /**
@@ -79,13 +80,22 @@ export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Re
    * for it. Pass the request (and context) to resolve `key`, `tier` and `group` as `check()`
    * does, or a string: what your `key` function returns (a static `group` prefix is added).
    * Throws a `ConfigError` when the store has no `peek` (every built-in store has it).
+   * A string needs no context.
    */
+  get(key: string): Promise<HitLimitInfo | null>
   get(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<HitLimitInfo | null>
   /**
    * Clears everything stored for the key: every window and rule, the token bucket and, on
    * the built-in stores, the ban and violation count. Same key rules as `get`.
    */
+  reset(key: string): Promise<void> | void
   reset(keyOrRequest: string | TRequest, ...context: ContextArg<TContext>): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, without a request (a
+   * server action, a background job), and says whether it is within the limit. Same key
+   * rules as a string passed to `get`; the options and answer are `LimiterControls.consume`'s.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
   /**
    * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how a request that
    * `check()` / `limit()` let through ended. With a `status`, it is refunded when the option says
@@ -274,7 +284,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
   let decide: (request: TRequest, context: TContext) => WebHitLimitDecision | Promise<WebHitLimitDecision>
   // skipSuccessfulRequests / skipFailedRequests: a receipt per allowed request, for refund()
   const refunds = refundControl<TRequest>(config)
-  const controls = limiterControls(config)
+  const controls = limiterControls(config, '', options.onStoreError !== undefined)
 
   if (!hasTiers && !hasBan && !hasGroup && counter !== null) {
     // Simple path: no tiers, ban or group. Mirrors the Express adapter: when the key
@@ -396,6 +406,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     reset(keyOrRequest: string | TRequest, context?: TContext) {
       return controls.reset(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: context as TContext })
     },
+    consume: controls.consume,
     refund: refunds.refund
   } as WebHitLimiter<TContext, TRequest>
 }

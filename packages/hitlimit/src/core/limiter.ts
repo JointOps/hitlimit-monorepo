@@ -153,10 +153,29 @@ export function checkLimit<TRequest>(
   req: TRequest,
   abort?: AbortHook
 ): Promise<HitLimitResult> {
+  return markFallback(config, check(config, req, abort))
+}
+
+/**
+ * limiter.consume(key): counts a key that is already resolved (group prefix included) against
+ * the top-level limit and window, with `cost` in place of the cost option. No request: key,
+ * skip, tier and a cost function are never called.
+ */
+export function checkKey<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  key: string,
+  groupId: string | undefined,
+  cost: number
+): Promise<HitLimitResult> {
+  // The request is only read by a cost function, which a cost passed here replaces
+  return markFallback(config, countKey(config, undefined as TRequest, key, groupId, undefined, config.limit, config.windowMs, undefined, cost))
+}
+
+function markFallback<TRequest>(config: ResolvedConfig<TRequest>, pending: Promise<HitLimitResult>): Promise<HitLimitResult> {
   const fallback = config.fallback
-  if (!fallback) return check(config, req, abort)
+  if (!fallback) return pending
   // fallback: mark decisions made while counting on the fallback store
-  return check(config, req, abort).then(result => {
+  return pending.then(result => {
     if (fallback.usingFallback) result.info.fallback = true
     return result
   })
@@ -174,7 +193,20 @@ async function check<TRequest>(
     tierName = await config.tier(req)
   }
   const { limit, windowMs } = resolveTier(config, tierName)
+  return countKey(config, req, key, groupId, tierName, limit, windowMs, abort)
+}
 
+async function countKey<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  req: TRequest,
+  key: string,
+  groupId: string | undefined,
+  tierName: string | undefined,
+  limit: number,
+  windowMs: number,
+  abort: AbortHook | undefined,
+  cost?: number
+): Promise<HitLimitResult> {
   // Infinity limit skips store entirely (no violations possible)
   if (limit === Infinity && !config.limits) {
     return {
@@ -186,8 +218,8 @@ async function check<TRequest>(
   }
 
   // cost, limits, sliding window, token bucket
-  if (!usesDefaultCounting(config)) {
-    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs, abort)
+  if (!usesDefaultCounting(config) || (cost !== undefined && cost !== 1)) {
+    return checkWithStrategy(config, req, key, groupId, tierName, limit, windowMs, abort, cost)
   }
 
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip

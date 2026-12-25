@@ -6,13 +6,15 @@ import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
-import { limiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
+
+export type { ConsumeOptions, ConsumeResult }
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
 
@@ -57,6 +59,11 @@ type SetContext = { headers: Record<string, unknown>, status?: unknown }
 export interface ElysiaLimiterControls {
   get(keyOrContext: string | ElysiaHitLimitContext): Promise<HitLimitInfo | null>
   reset(keyOrContext: string | ElysiaHitLimitContext): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, for code without a request,
+   * and says whether it is within the limit. Requests and `consume` share one count.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
 }
 
 let instanceCounter = 0
@@ -138,7 +145,8 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     typeof value === 'string' ? value : { request: value.request, server: value.server }
   const controls: ElysiaLimiterControls = {
     get: (keyOrContext) => core.get(toContext(keyOrContext)),
-    reset: (keyOrContext) => core.reset(toContext(keyOrContext))
+    reset: (keyOrContext) => core.reset(toContext(keyOrContext)),
+    consume: core.consume
   }
   // The plugin, with `hitlimit` in every handler's context and on the plugin object
   const base = () => new Elysia({ name: pluginName }).decorate('hitlimit', controls)

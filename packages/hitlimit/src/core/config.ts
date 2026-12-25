@@ -18,7 +18,10 @@ import { fallbackStore, resolveFallbackOption } from './fallback.js'
 const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
 
 const show = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value)
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
+export const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
+
+/** The `onStoreError` used when none is given. consume() tells it apart from one that takes a request. */
+export const allowOnStoreError = (): 'allow' => 'allow'
 
 function windowOf(window: string | number, where: string): number {
   let ms: number
@@ -223,7 +226,7 @@ export function resolveConfig<TRequest>(
       retryAfter: options.headers?.retryAfter ?? true
     },
     store,
-    onStoreError: options.onStoreError ?? (() => 'allow'),
+    onStoreError: options.onStoreError ?? allowOnStoreError,
     skip: options.skip,
     logger: options.logger,
     ban: resolveBan(options.ban),

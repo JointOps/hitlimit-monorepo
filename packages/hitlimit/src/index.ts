@@ -4,7 +4,7 @@ import { resolveConfig } from './core/config.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
-import { limiterControls, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
 import { logBlocked, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -16,7 +16,7 @@ export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE, HitL
 export { memoryStore } from './stores/memory.js'
 export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
-export type { LimiterControls }
+export type { LimiterControls, ConsumeOptions, ConsumeResult }
 
 /**
  * The Express middleware, plus `get(keyOrReq)` and `reset(keyOrReq)` to read and clear a
