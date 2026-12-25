@@ -1,5 +1,6 @@
 import type { ResolvedConfig } from '@joint-ops/hitlimit-types'
 import { StoreError } from '@joint-ops/hitlimit-types'
+import { everyMember } from './members.js'
 
 // penalty and reward on one key and window, with the store calls requests use. A store that
 // fails rejects here (nothing is being decided, so there is nothing to fall back to).
@@ -10,6 +11,8 @@ const ATTEMPTS = 20
 /** Uses up `points`. Sliding window and token bucket: at most what is left, so the key ends at its limit. */
 export async function takePoints(config: ResolvedConfig<any>, key: string, limit: number, windowMs: number, points: number): Promise<void> {
   const store = config.store
+  const every = everyMember(store)
+  if (every !== undefined) return every(member => takePoints({ ...config, store: member }, key, limit, windowMs, points))
   const algorithm = config.algorithm ?? 'fixed-window'
   if (algorithm === 'fixed-window') {
     await store.hit(key, windowMs, limit, points)
@@ -44,6 +47,8 @@ export async function takePoints(config: ResolvedConfig<any>, key: string, limit
 /** Gives back `points`, never below nothing used. Sliding window: from the current window first, then the previous one. */
 export async function givePoints(config: ResolvedConfig<any>, key: string, limit: number, windowMs: number, points: number): Promise<void> {
   const store = config.store
+  const every = everyMember(store)
+  if (every !== undefined) return every(member => givePoints({ ...config, store: member }, key, limit, windowMs, points))
   const algorithm = config.algorithm ?? 'fixed-window'
   if (algorithm === 'fixed-window') {
     await store.hit(key, windowMs, limit, -points)

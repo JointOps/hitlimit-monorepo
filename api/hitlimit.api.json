@@ -139,6 +139,14 @@
     "HitLimitDurableObjectStorage": "export interface HitLimitDurableObjectStorage { get<T = unknown>(key: string): Promise<T | undefined>; put<T>(key: string, value: T): Promise<void>; delete(key: string): Promise<boolean>; getAlarm(): Promise<number | null>; setAlarm(scheduledTime: number | Date): Promise<void>; deleteAlarm(): Promise<void>; }",
     "durableObjectStore": "(namespace: HitLimitDurableObjectNamespace) => HitLimitStore"
   },
+  "./stores/cluster": {
+    "ClusterPrimary": "export interface ClusterPrimary { ready: Promise<void>; stop(): void; }",
+    "ClusterPrimaryOptions": "export interface ClusterPrimaryOptions { pm2?: Pm2; maxKeys?: number; }",
+    "ClusterStoreOptions": "export interface ClusterStoreOptions { timeout?: number; keyPrefix?: string; }",
+    "Pm2": "export interface Pm2 { connect(callback: (err: Error | null) => void): void; launchBus(callback: (err: Error | null, bus: any) => void): void; sendDataToProcessId(id: number, packet: object, callback: (err: Error | null, result: unknown) => void): void; disconnect(): void; }",
+    "clusterPrimary": "(options?: ClusterPrimaryOptions) => ClusterPrimary",
+    "clusterStore": "(options?: ClusterStoreOptions) => HitLimitStore"
+  },
   "./stores/dragonfly": {
     "DragonflyStoreOptions": "export type DragonflyStoreOptions = RedisStoreOptions;",
     "dragonflyStore": "(options?: RedisStoreOptions) => HitLimitStore"
@@ -170,6 +178,10 @@
   "./stores/mongodb": {
     "MongoStoreOptions": "export interface MongoStoreOptions { db: any; collectionPrefix?: string; skipIndexCreation?: boolean; }",
     "mongoStore": "(options: MongoStoreOptions) => HitLimitStore"
+  },
+  "./stores/multi-region": {
+    "MultiRegionStoreOptions": "export interface MultiRegionStoreOptions { stores: HitLimitStore[]; wait?: 'first' | 'all'; logger?: HitLimitLogger; }",
+    "multiRegionStore": "(options: MultiRegionStoreOptions) => HitLimitStore"
   },
   "./stores/mysql": {
     "MySQLStoreOptions": "export interface MySQLStoreOptions { pool: any; tablePrefix?: string; cleanupInterval?: number; skipTableCreation?: boolean; }",
