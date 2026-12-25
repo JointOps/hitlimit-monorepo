@@ -20,9 +20,13 @@ import { hitlimit as fastifyLimit } from '../../src/fastify.js'
 import { hitlimit as koaLimit } from '../../src/koa.js'
 import { hitlimit as honoLimit } from '../../src/hono.js'
 import { hitlimit as h3Limit } from '../../src/h3.js'
-import { HitLimit, HitLimitGuard, HitLimitModule } from '../../src/nest.js'
+import { HitLimit, HitLimitGuard, HitLimitModule, HitLimitService } from '../../src/nest.js'
+import { memoryStore } from '../../src/stores/memory.js'
 
 let stop: (() => unknown) | undefined
+/** `penalty` and `reward` of the limiter the last adapter started, with string keys. */
+let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>>
+const keep = <T>(limiter: T): T => { points = limiter as any; return limiter }
 afterEach(async () => { await stop?.(); stop = undefined })
 
 async function listen(handler: any): Promise<string> {
@@ -33,9 +37,9 @@ async function listen(handler: any): Promise<string> {
 }
 
 const adapters: Array<[string, (options: any) => Promise<string>]> = [
-  ['Express', (o) => { const app = express(); app.use(hitlimit(o)); app.get('/', (_q, r) => { r.send('ok') }); return listen(app) }],
+  ['Express', (o) => { const app = express(); app.use(keep(hitlimit(o))); app.get('/', (_q, r) => { r.send('ok') }); return listen(app) }],
   ['Node http', (o) => {
-    const limiter = nodeLimit(o)
+    const limiter = keep(nodeLimit(o))
     return listen(async (req: http.IncomingMessage, res: http.ServerResponse) => {
       const r = await limiter.check(req)
       for (const name in r.headers) res.setHeader(name, r.headers[name])
@@ -49,21 +53,22 @@ const adapters: Array<[string, (options: any) => Promise<string>]> = [
     await app.register(fastifyLimit, o)
     app.get('/', async () => 'ok')
     const url = await app.listen({ port: 0, host: '127.0.0.1' })
+    keep((app as any).hitlimit)
     stop = () => app.close()
     return url + '/'
   }],
-  ['Koa', (o) => { const app = new Koa(); app.use(koaLimit(o)); app.use((ctx) => { ctx.body = 'ok' }); return listen(app.callback()) }],
+  ['Koa', (o) => { const app = new Koa(); app.use(keep(koaLimit(o))); app.use((ctx) => { ctx.body = 'ok' }); return listen(app.callback()) }],
   ['Hono', async (o) => {
     const app = new Hono()
-    app.use(honoLimit(o))
+    app.use(keep(honoLimit(o)))
     app.get('/', (c) => c.text('ok'))
     const server = honoServe({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }) as http.Server
     await new Promise<void>(resolve => { if (server.listening) resolve(); else server.once('listening', resolve) })
     stop = () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })
     return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
   }],
-  ['h3 v2', (o) => { const app = new H3(); app.use(h3Limit(o)); app.get('/', () => 'ok'); return listen(toNodeHandler(app)) }],
-  ['h3 v1', (o) => { const app = createApp(); app.use(h3Limit(o) as any); app.use(eventHandler(() => 'ok')); return listen(toNodeListener(app)) }],
+  ['h3 v2', (o) => { const app = new H3(); app.use(keep(h3Limit(o))); app.get('/', () => 'ok'); return listen(toNodeHandler(app)) }],
+  ['h3 v1', (o) => { const app = createApp(); app.use(keep(h3Limit(o)) as any); app.use(eventHandler(() => 'ok')); return listen(toNodeListener(app)) }],
   ['NestJS @HitLimit', async (o) => {
     class Root { index() { return 'ok' } }
     const d = Object.getOwnPropertyDescriptor(Root.prototype, 'index')!
@@ -74,6 +79,11 @@ const adapters: Array<[string, (options: any) => Promise<string>]> = [
     const module = await Test.createTestingModule({ imports: [HitLimitModule.register({ limit: 100 })], controllers: [Root] }).compile()
     const app = module.createNestApplication()
     await app.listen(0, '127.0.0.1')
+    const service = app.get(HitLimitService)
+    points = {
+      penalty: (key, n) => service.penalty(key, n, { route: 'Root.index' }),
+      reward: (key, n) => service.reward(key, n, { route: 'Root.index' })
+    }
     stop = () => app.close()
     return `http://127.0.0.1:${app.getHttpServer().address().port}/`
   }]
@@ -114,6 +124,46 @@ for (const [name, start] of adapters) {
       const res = await fetch(await start({ limit: 0, allowList: ['127.0.0.1'] }))
       expect([res.status, res.headers.get('ratelimit-limit')]).toEqual([200, null])
     })
+
+    it('penalty and reward move the count requests see', async () => {
+      const url = await start({ limit: 5, key: () => 'user:1' })
+      const status = async () => (await fetch(url)).status
+      expect(await status()).toBe(200)
+      await points.penalty('user:1', 3)
+      expect([await status(), await status()]).toEqual([200, 429])
+      await points.reward('user:1', 4)
+      expect(await status()).toBe(200)
+    })
+
+    it('blockCache answers a blocked client without asking the store again', async () => {
+      const store = memoryStore()
+      let hits = 0
+      const counting = Object.assign(Object.create(store), { hit: (...a: any) => { hits++; return (store.hit as any)(...a) } })
+      const url = await start({ limit: 1, key: () => 'a', store: counting, blockCache: true })
+      const seen = []
+      for (let i = 0; i < 5; i++) {
+        const res = await fetch(url)
+        seen.push([res.status, Number(res.headers.get('retry-after')) > 0])
+        await res.text()
+      }
+      expect(seen).toEqual([[200, false], [429, true], [429, true], [429, true], [429, true]])
+      expect(hits).toBe(2)
+    })
+
+    it('onBan runs once per ban, and backoff doubles the next one', async () => {
+      const bans: any[] = []
+      const url = await start({
+        limit: 1, window: '1h', key: () => 'a',
+        ban: { threshold: 1, duration: '1s', backoff: 2, maxDuration: '1h' },
+        onBan: (info: any) => { bans.push(info) }
+      })
+      const status = async () => (await fetch(url)).status
+      expect([await status(), await status(), await status()]).toEqual([200, 429, 429])
+      expect(bans.map(b => [b.key, b.duration])).toEqual([[expect.stringMatching(/a$/), 1000]])
+      await new Promise(resolve => setTimeout(resolve, 1100))
+      expect(await status()).toBe(429)
+      expect(bans.map(b => b.duration)).toEqual([1000, 2000])
+    })
   })
 }
 
@@ -134,12 +184,44 @@ describe('Web: 2.1 options', () => {
     expect([await status(lists, ctx), await status(lists, { plan: 1, blocked: true })]).toEqual([200, 403])
   })
 
+  it('penalty, reward and onBan get the request and the context', async () => {
+    type C = { user: string }
+    const bans: unknown[] = []
+    const limiter = webLimit<C>({ limit: 3, key: (_r, c) => c.user, ban: { threshold: 1, duration: '1m' }, onBan: (info, request, context) => { bans.push([info.key, request, context]) } })
+    const request = from('1.1.1.1')
+    await limiter.penalty(request, 3, { context: { user: 'a' } })
+    expect((await limiter.get('a'))!.remaining).toBe(0)
+    await limiter.reward(request, 1, { context: { user: 'a' } })
+    expect((await limiter.get('a'))!.remaining).toBe(1)
+    await limiter.check(request, { user: 'a' })
+    expect(bans).toEqual([])
+    expect((await limiter.check(request, { user: 'a' }))!.status).toBe(429)
+    expect(bans).toEqual([['a', request, { user: 'a' }]])
+    await limiter.penalty('b', 3)
+    await limiter.consume('b')
+    expect(bans[1]).toEqual(['b', undefined, undefined])
+  })
+
   it('addresses in a list use trustProxy, and are refused without it (the header can be forged)', async () => {
     const handler = withHitLimit({ blockList: ['9.9.9.9'], trustProxy: 1 }, () => new Response('ok'))
     expect((await handler(from('9.9.9.9'))).status).toBe(403)
     expect((await handler(from('9.9.9.9, 1.2.3.4'))).status).toBe(200)
     expect(() => webLimit({ allowList: ['10.0.0.0/8'], key: () => 'a' })).toThrow('trustProxy')
     expect(() => webLimit({ allowList: ['user:1'], key: () => 'a' })).not.toThrow()
+  })
+})
+
+describe('NestJS: penalty and reward', () => {
+  it('use the module counter, or a route; an unknown route is a ConfigError', async () => {
+    const module = await Test.createTestingModule({ imports: [HitLimitModule.register({ tiers: { free: { limit: 5 }, pro: { limit: 9 } }, tier: () => 'free', key: () => 'a' })] }).compile()
+    stop = () => module.close()
+    const service = module.get(HitLimitService)
+    await service.penalty('a', 2, { tier: 'free' })
+    const request = { headers: {} } as any
+    expect((await service.get(request))!.remaining).toBe(3)
+    await service.reward(request, 1)
+    expect((await service.get(request))!.remaining).toBe(4)
+    await expect(service.penalty('a', 1, { route: 'No.such' })).rejects.toThrow("penalty(): no limiter for route 'No.such'")
   })
 })
 
@@ -153,4 +235,12 @@ export const types = () => {
   hitlimit({ blockList: [5] })
   // @ts-expect-error a list function returns a boolean
   hitlimit({ allowList: () => 'yes' })
+  hitlimit({ blockCache: true, onBan: (info, req) => { void [info.duration + info.expiresAt, info.key, req?.ip] }, ban: { threshold: 1, duration: '1m', backoff: 2, maxDuration: '1h' } })
+  hitlimit({ blockCache: { maxKeys: 5 } })
+  // @ts-expect-error blockCache is a boolean or an object
+  hitlimit({ blockCache: 'yes' })
+  // @ts-expect-error the request can be missing: consume(key) has none
+  hitlimit({ onBan: (_info, req) => { void req.ip } })
+  // @ts-expect-error points is a number
+  void hitlimit().penalty('a', '1')
 }

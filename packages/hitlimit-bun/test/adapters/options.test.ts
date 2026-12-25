@@ -6,8 +6,12 @@ import { Hono } from 'hono'
 import { hitlimit, createHitLimit } from '../../src/index'
 import { hitlimit as elysiaLimit } from '../../src/elysia'
 import { hitlimit as honoLimit } from '../../src/hono'
+import { memoryStore } from '../../src/stores/memory'
 
 let stop: (() => void) | undefined
+/** `penalty` and `reward` of the limiter the last adapter started, with string keys. */
+let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>>
+const keep = <T>(limiter: T): T => { points = limiter as any; return limiter }
 afterEach(() => { stop?.(); stop = undefined })
 
 const serve = (fetch: any) => {
@@ -17,19 +21,21 @@ const serve = (fetch: any) => {
 }
 
 const adapters: Array<[string, (options: any) => string]> = [
-  ['Bun.serve', (o) => serve(hitlimit(o, () => new Response('ok')))],
+  ['Bun.serve', (o) => serve(keep(hitlimit(o, () => new Response('ok'))))],
   ['createHitLimit', (o) => {
-    const limiter = createHitLimit(o)
+    const limiter = keep(createHitLimit(o))
     return serve(async (req: Request, server: any) => (await limiter.check(req, server)) ?? new Response('ok'))
   }],
   ['Elysia', (o) => {
-    const app = new Elysia().use(elysiaLimit(o)).get('/', () => 'ok').listen({ port: 0, hostname: '127.0.0.1' })
+    const plugin = elysiaLimit(o)
+    keep(plugin.hitlimit)
+    const app = new Elysia().use(plugin).get('/', () => 'ok').listen({ port: 0, hostname: '127.0.0.1' })
     stop = () => { app.stop() }
     return `http://127.0.0.1:${app.server!.port}/`
   }],
   ['Hono', (o) => {
     const app = new Hono()
-    app.use(honoLimit(o))
+    app.use(keep(honoLimit(o)))
     app.get('/', (c) => c.text('ok'))
     return serve(app.fetch)
   }]
@@ -66,6 +72,46 @@ for (const [name, start] of adapters) {
       const url = start({ limit: 0, allowList: ['127.0.0.1'] })
       const res = await fetch(url)
       expect([res.status, res.headers.get('ratelimit-limit')]).toEqual([200, null])
+    })
+
+    it('penalty and reward move the count requests see', async () => {
+      const url = await start({ limit: 5, key: () => 'user:1' })
+      const status = async () => (await fetch(url)).status
+      expect(await status()).toBe(200)
+      await points.penalty('user:1', 3)
+      expect([await status(), await status()]).toEqual([200, 429])
+      await points.reward('user:1', 4)
+      expect(await status()).toBe(200)
+    })
+
+    it('blockCache answers a blocked client without asking the store again', async () => {
+      const store = memoryStore()
+      let hits = 0
+      const counting = Object.assign(Object.create(store), { hit: (...a: any) => { hits++; return (store.hit as any)(...a) } })
+      const url = await start({ limit: 1, key: () => 'a', store: counting, blockCache: true })
+      const seen = []
+      for (let i = 0; i < 5; i++) {
+        const res = await fetch(url)
+        seen.push([res.status, Number(res.headers.get('retry-after')) > 0])
+        await res.text()
+      }
+      expect(seen).toEqual([[200, false], [429, true], [429, true], [429, true], [429, true]])
+      expect(hits).toBe(2)
+    })
+
+    it('onBan runs once per ban, and backoff doubles the next one', async () => {
+      const bans: any[] = []
+      const url = await start({
+        limit: 1, window: '1h', key: () => 'a',
+        ban: { threshold: 1, duration: '1s', backoff: 2, maxDuration: '1h' },
+        onBan: (info: any) => { bans.push(info) }
+      })
+      const status = async () => (await fetch(url)).status
+      expect([await status(), await status(), await status()]).toEqual([200, 429, 429])
+      expect(bans.map(b => [b.key, b.duration])).toEqual([[expect.stringMatching(/a$/), 1000]])
+      await new Promise(resolve => setTimeout(resolve, 1100))
+      expect(await status()).toBe(429)
+      expect(bans.map(b => b.duration)).toEqual([1000, 2000])
     })
   })
 }

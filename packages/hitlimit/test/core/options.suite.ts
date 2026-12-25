@@ -290,4 +290,341 @@ export function describeOptions(t: OptionsTestApi): void {
       expect(simpleCounter(make({ blockList: ['x'] }).config)).toBeNull()
     })
   })
+
+  describe('penalty and reward', () => {
+    const algorithms = ['fixed-window', 'sliding-window', 'token-bucket'] as const
+    // The memory store without its own hitSliding: the sliding window is built from peek + hit
+    const generic = (): HitLimitStore => {
+      const inner = memoryStore()
+      return { supportsCost: true, hit: (k, w, l, c) => inner.hit(k, w, l, c), peek: (k) => inner.peek!(k), reset: (k) => inner.reset(k) }
+    }
+
+    it('penalty takes points without a request, reward gives them back, for every algorithm', async () => {
+      const cases: Array<[any, HitLimitStore]> = [...algorithms.map((a): [any, HitLimitStore] => [a, memoryStore()]), ['sliding-window', generic()]]
+      for (const [algorithm, store] of cases) {
+        const l = make({ limit: 10, algorithm }, store)
+        await l.penalty('u', 4)
+        expect([algorithm, (await l.get('u'))!.remaining]).toEqual([algorithm, 6])
+        await l.reward('u', 3)
+        expect([algorithm, (await l.get('u'))!.remaining]).toEqual([algorithm, 9])
+        await l.reward('u', 50)
+        expect([algorithm, await l.get('u')]).toEqual([algorithm, null])
+        await l.penalty({ user: 'u' })
+        expect([algorithm, (await l.get('u'))!.remaining]).toEqual([algorithm, 9])
+      }
+    })
+
+    it('a penalty larger than what is left ends at the limit: the next request is blocked', async () => {
+      for (const algorithm of algorithms) {
+        const l = make({ limit: 5, algorithm })
+        await l.check({ user: 'u' })
+        await l.penalty('u', 100)
+        expect([algorithm, (await l.check({ user: 'u' })).allowed]).toEqual([algorithm, false])
+        expect((await l.check({ user: 'other' })).allowed).toBe(true)
+      }
+      const over = make({ limit: 5 })
+      await over.penalty('u', 8)
+      await over.reward('u', 2) // a fixed window goes over the limit: 8 - 2 is still over
+      expect((await over.check({ user: 'u' })).allowed).toBe(false)
+    })
+
+    it('reward reaches the previous sliding window', async () => {
+      for (const store of [memoryStore(), generic()]) {
+        const l = make({ limit: 10, window: '10s', algorithm: 'sliding-window' }, store)
+        at(9000)
+        await l.penalty('u', 10)
+        at(10_000)
+        expect((await l.check({ user: 'u' })).allowed).toBe(false)
+        await l.reward('u', 10)
+        expect(await l.get('u')).toBeNull()
+      }
+    })
+
+    it('a penalty is not a violation', async () => {
+      const l = make({ limit: 1, ban: { threshold: 1, duration: '1h' } })
+      await l.penalty('u', 5)
+      expect((await l.get('u'))!.banned).toBeUndefined()
+      expect((await l.check({ user: 'u' })).info.banned).toBe(true)
+    })
+
+    it('limits: every rule', async () => {
+      const l = make({ limits: [{ limit: 5, window: '1s' }, { limit: 10, window: '1m', name: 'm' }] })
+      await l.penalty('u', 3)
+      at(1500)
+      expect(await l.get('u')).toMatchObject({ policy: 'm', remaining: 7 })
+      await l.reward('u', 3)
+      expect(await l.get('u')).toBeNull()
+    })
+
+    it('tiers: a request resolves its own, a string needs { tier }', async () => {
+      const l = make({ algorithm: 'token-bucket', tiers: { pro: { limit: 50 }, free: { limit: 2 } }, tier: (r) => r.tier! })
+      await l.penalty({ user: 'u', tier: 'pro' }, 10)
+      expect((await l.get({ user: 'u', tier: 'pro' }))!.remaining).toBe(40)
+      await l.reward('u', 5, { tier: 'pro' })
+      expect((await l.get({ user: 'u', tier: 'pro' }))!.remaining).toBe(45)
+      await rejectsConfig(l.penalty('u'), 'tier')
+      await rejectsConfig(l.penalty('u', 1, { tier: 'nope' }), 'nope')
+    })
+
+    it('points must be a whole number of at least 1; the store must support cost', async () => {
+      const l = make({})
+      for (const bad of [0, -1, 1.5, NaN, '2' as any]) await rejectsConfig(l.penalty('u', bad), 'points')
+      const bare = make({}, { hit: () => ({ count: 1, resetAt: now + 1000 }), reset() {} })
+      await rejectsConfig(bare.penalty('u'), 'penalty()')
+      await rejectsConfig(bare.reward('u'), 'reward()')
+    })
+
+    it('an unlimited key is left alone; a store failure rejects', async () => {
+      const store = spyStore()
+      const l = make({ tiers: { free: { limit: Infinity } }, tier: () => 'free' }, store)
+      await l.penalty({ user: 'u' }, 5)
+      expect(store.calls).toEqual([])
+      const down = make({}, { supportsCost: true, hit: async () => { throw new Error('down') }, reset() {} })
+      let error: any
+      try { await down.reward('u') } catch (e) { error = e }
+      expect(error?.message).toBe('down')
+    })
+  })
+
+  describe('blockCache', () => {
+    it('a blocked key is answered from memory until the block ends', async () => {
+      for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+        const store = spyStore()
+        const l = make({ limit: 2, window: '10s', algorithm, blockCache: true }, store)
+        const first = (await l.allowed(3), store.calls.length)
+        const r = await l.check()
+        expect([algorithm, r.allowed, r.status, store.calls.length]).toEqual([algorithm, false, 429, first])
+        expect(Number(r.headers['Retry-After'])).toBeGreaterThan(0)
+        expect(r.info).toMatchObject({ limit: 2, remaining: 0, key: 'k' })
+        at(20_000)
+        expect([algorithm, (await l.check()).allowed]).toEqual([algorithm, true])
+        at(0)
+      }
+    })
+
+    it('the same decisions as without it, over a long run', async () => {
+      for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+        const cached = make({ limit: 3, window: '10s', algorithm, blockCache: true })
+        const plain = make({ limit: 3, window: '10s', algorithm })
+        for (let ms = 0; ms < 40_000; ms += 137) {
+          at(ms)
+          expect([algorithm, ms, (await cached.check()).allowed]).toEqual([algorithm, ms, (await plain.check()).allowed])
+        }
+        at(0)
+      }
+    })
+
+    it('with ban, only a banned key is remembered: rejections before it still count towards the ban', async () => {
+      const store = spyStore()
+      const l = make({ limit: 1, ban: { threshold: 3, duration: '1h' }, blockCache: true }, store)
+      expect(await l.allowed(3)).toEqual([true, false, false])
+      const r = await l.check()
+      expect(r.info).toMatchObject({ banned: true, violations: 3 })
+      const calls = store.calls.length
+      const again = await l.check()
+      expect(again.info).toMatchObject({ banned: true, banExpiresAt: START + 3_600_000 })
+      expect(again.headers['X-RateLimit-Ban']).toBe('true')
+      expect(store.calls.length).toBe(calls)
+      at(3_600_001)
+      expect((await l.check()).allowed).toBe(true)
+    })
+
+    it('a request rejected for its high cost is not remembered; a free request is not blocked', async () => {
+      const l = make({ limit: 10, cost: (r) => r.plan!, blockCache: true })
+      expect((await l.check({ plan: 8 })).allowed).toBe(true)
+      expect((await l.check({ plan: 5 })).allowed).toBe(false)
+      expect((await l.check({ plan: 1 })).allowed).toBe(true)
+      expect((await l.check({ plan: 1 })).allowed).toBe(true)
+      expect((await l.check({ plan: 1 })).allowed).toBe(false)
+      expect((await l.check({ plan: 0 })).allowed).toBe(true)
+    })
+
+    it('a higher limit for the same key asks the store again', async () => {
+      const l = make({ limit: (r) => r.plan!, blockCache: true })
+      expect([(await l.check({ plan: 1 })).allowed, (await l.check({ plan: 1 })).allowed]).toEqual([true, false])
+      expect((await l.check({ plan: 5 })).allowed).toBe(true)
+    })
+
+    it('reset, reward and penalty clear the entry', async () => {
+      const l = make({ limit: 1, blockCache: true })
+      await l.allowed(2)
+      await l.reset('k')
+      expect((await l.check()).allowed).toBe(true)
+      expect((await l.check()).allowed).toBe(false)
+      await l.reward('k', 2)
+      expect((await l.check()).allowed).toBe(true)
+    })
+
+    it('consume shares the cache', async () => {
+      const store = spyStore()
+      const l = make({ limit: 1, blockCache: true }, store)
+      await l.allowed(2)
+      const calls = store.calls.length
+      expect((await l.consume('k')).allowed).toBe(false)
+      expect(store.calls.length).toBe(calls)
+    })
+
+    it('keeps at most maxKeys, dropping the oldest', async () => {
+      const store = spyStore()
+      const l = make({ limit: 0, blockCache: { maxKeys: 2 } }, store)
+      for (const user of ['a', 'b', 'c']) await l.check({ user })
+      expect(store.calls.length).toBe(3)
+      await l.check({ user: 'b' }); await l.check({ user: 'c' })
+      expect(store.calls.length).toBe(3)
+      await l.check({ user: 'a' })
+      expect(store.calls.length).toBe(4)
+    })
+
+    it('a decision made on the fallback store is not remembered', async () => {
+      let down = true
+      const inner = memoryStore()
+      const flaky: HitLimitStore = { supportsCost: true, hit: (k, w, n, c) => { if (down) throw new Error('down'); return inner.hit(k, w, n, c) }, reset: (k) => inner.reset(k) }
+      const l = make({ limit: 1, window: '1h', store: flaky, fallback: true, blockCache: true }, flaky)
+      expect(await l.allowed(2)).toEqual([true, false])
+      down = false
+      at(5000)
+      expect((await l.check()).allowed).toBe(true)
+    })
+
+    it('a store that cannot say when a ban ends: only the ban this limiter set is remembered', async () => {
+      const inner = memoryStore()
+      const store: HitLimitStore = {
+        hit: (k, w, n) => inner.hit(k, w, n), reset: (k) => inner.reset(k),
+        isBanned: (k) => inner.isBanned!(k), ban: (k, ms) => inner.ban!(k, ms), recordViolation: (k, w) => inner.recordViolation!(k, w)
+      }
+      store.ban!('k', 1000)
+      const l = make({ limit: 5, ban: { threshold: 1, duration: '1h' }, blockCache: true }, store)
+      expect((await l.check()).allowed).toBe(false)
+      at(1001)
+      expect((await l.check()).allowed).toBe(true)
+    })
+
+    it('refused with options that can free room early, and for wrong values', () => {
+      configError(() => make({ blockCache: true, queue: true }), 'queue')
+      configError(() => make({ blockCache: true, limits: [{ limit: 1, window: '1s' }] }), 'limits')
+      configError(() => make({ blockCache: true, skipFailedRequests: true }), 'skipFailedRequests')
+      configError(() => make({ blockCache: true, skipSuccessfulRequests: true }), 'skipSuccessfulRequests')
+      for (const bad of [{ maxKeys: 0 }, { maxKeys: 1.5 }, 5, 'yes', null]) configError(() => make({ blockCache: bad as any }), 'blockCache')
+      expect(make({ blockCache: false }).config.blockCache).toBeNull()
+    })
+  })
+
+  describe('ban escalation and onBan', () => {
+    const MIN = 60_000
+    // Trips the ban and answers how long it lasts; then moves to `after` ms past its end
+    const trip = async (l: ReturnType<typeof make>, after = 1) => {
+      let r = await l.check()
+      while (!r.info.banned) r = await l.check()
+      const duration = r.info.banExpiresAt! - now
+      at(now - START + duration + after)
+      return duration
+    }
+    // hitWithBan stores and stores with only the separate ban methods
+    const stores: Array<[string, () => HitLimitStore, HitLimitOptions<Req>]> = [
+      ['hitWithBan', memoryStore, {}],
+      ['strategy', memoryStore, { algorithm: 'sliding-window' }],
+      ['separate calls', () => { const s = spyStore(); return new Proxy(s, { get: (o: any, n) => n === 'hitWithBan' ? undefined : o[n] }) }, {}]
+    ]
+
+    for (const [name, store, extra] of stores) {
+      it(`${name}: each further ban lasts longer, up to maxDuration, and stays there`, async () => {
+        const l = make({ ...extra, limit: 1, window: '1s', ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, store())
+        const durations: number[] = []
+        for (let i = 0; i < 6; i++) durations.push(await trip(l) / MIN)
+        expect(durations).toEqual([10, 20, 40, 60, 60, 60])
+      })
+
+      it(`${name}: forgotten maxDuration after the last ban ended, not before`, async () => {
+        const l = make({ ...extra, limit: 1, window: '1s', ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, store())
+        expect(await trip(l, 59 * MIN) / MIN).toBe(10)
+        expect(await trip(l, 61 * MIN) / MIN).toBe(20)
+        expect(await trip(l) / MIN).toBe(10)
+      })
+
+      it(`${name}: onBan is called once per ban with the final duration`, async () => {
+        const seen: any[] = []
+        const l = make({ ...extra, limit: 1, window: '1s', ban: { threshold: 2, duration: '10m', backoff: 3, maxDuration: '1h' }, onBan: (info, req) => { seen.push([info, req]) } }, store())
+        await trip(l)
+        const start = now
+        await trip(l)
+        expect(seen).toHaveLength(2)
+        expect(seen[1]).toEqual([{ key: 'k', duration: 30 * MIN, expiresAt: start + 30 * MIN }, {}])
+        const once = make({ ...extra, limit: 1, ban: { threshold: 2, duration: '10m' }, onBan: () => { seen.push('x') } }, store())
+        await once.allowed(8)
+        expect(seen.filter(x => x === 'x')).toHaveLength(1)
+      })
+    }
+
+    it('the ban in the store is the longer one', async () => {
+      const l = make({ limit: 1, window: '1s', ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } })
+      await trip(l)
+      let r = await l.check()
+      while (!r.info.banned) r = await l.check()
+      expect(await l.store.banExpiresAt!('k')).toBe(now + 20 * MIN)
+      expect(r.headers['Retry-After']).toBe(String(20 * 60))
+    })
+
+    it('reset forgets the repeats', async () => {
+      const l = make({ limit: 1, window: '1s', ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } })
+      await trip(l); await trip(l)
+      await l.reset('k')
+      expect(await trip(l) / MIN).toBe(10)
+    })
+
+    it('200 requests at once: one onBan call', async () => {
+      let calls = 0
+      const l = make({ limit: 1, ban: { threshold: 5, duration: '1h' }, onBan: () => { calls++ } })
+      await Promise.all(Array.from({ length: 200 }, () => l.check()))
+      expect(calls).toBe(1)
+    })
+
+    it('a hook that throws or rejects is logged and changes nothing', async () => {
+      const warnings: unknown[] = []
+      const logger = { debug() {}, info() {}, warn: (m: string) => { warnings.push(m) }, error() {} }
+      for (const onBan of [() => { throw new Error('x') }, async () => { throw new Error('x') }]) {
+        warnings.length = 0
+        const l = make({ limit: 0, ban: { threshold: 1, duration: '1h' }, onBan, logger })
+        expect((await l.check()).info.banned).toBe(true)
+        await Promise.resolve(); await Promise.resolve()
+        expect(warnings).toContain('hitlimit: onBan failed')
+      }
+    })
+
+    it('a store that fails while a ban is made longer keeps the base ban', async () => {
+      const inner = memoryStore()
+      const store: HitLimitStore = new Proxy(inner as any, {
+        get: (o, n) => n === 'ban' ? (key: string, ms: number) => { if (key.startsWith('ban-repeat:')) throw new Error('down'); return o.ban(key, ms) }
+          : typeof o[n] === 'function' ? o[n].bind(o) : o[n]
+      })
+      const l = make({ limit: 0, ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, store)
+      expect((await l.check()).info).toMatchObject({ banned: true, banExpiresAt: START + 10 * MIN })
+      expect((await l.check()).allowed).toBe(false)
+    })
+
+    it('blockCache remembers the longer ban', async () => {
+      const store = spyStore()
+      const l = make({ limit: 1, window: '1s', blockCache: true, ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, store)
+      await trip(l)
+      let r = await l.check()
+      while (!r.info.banned) r = await l.check()
+      const calls = store.calls.length
+      at(now - START + 15 * MIN)
+      expect((await l.check()).info.banned).toBe(true)
+      expect(store.calls.length).toBe(calls)
+    })
+
+    it('wrong values are refused at start-up', () => {
+      const ban = (extra: object) => () => make({ ban: { threshold: 1, duration: '10m', ...extra } as any })
+      configError(ban({ backoff: 2 }), 'maxDuration')
+      configError(ban({ maxDuration: '1h' }), 'backoff')
+      configError(ban({ backoff: 1, maxDuration: '1h' }), 'backoff')
+      configError(ban({ backoff: '2', maxDuration: '1h' }), 'backoff')
+      configError(ban({ backoff: 2, maxDuration: '5m' }), 'maxDuration')
+      configError(ban({ backoff: 1.001, maxDuration: '30d' }), 'backoff')
+      configError(() => make({ onBan: () => {} }), 'ban')
+      configError(() => make({ onBan: 5 as any, ban: { threshold: 1, duration: 1 } }), 'onBan')
+      const noBan: HitLimitStore = { hit: () => ({ count: 1, resetAt: now }), reset() {}, hitWithBan: () => ({ count: 1, resetAt: now, banned: false, violations: 0, banExpiresAt: 0 }) }
+      configError(() => make({ ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, noBan), 'backoff')
+    })
+  })
 }

@@ -12,7 +12,8 @@ import type {
 import { parseWindow } from './utils.js'
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
-import { logBan } from './log.js'
+import { banKeys, recordRejection } from './ban.js'
+import { noteBlockEnd } from './block-cache.js'
 import { markDropped, waitForSlot, waiting, type AbortHook, type QueueEstimate } from './queue.js'
 import type { FallbackStore } from './fallback.js'
 import type { RequestLimits } from './limits.js'
@@ -360,8 +361,8 @@ export function simpleCounter(config: ResolvedConfig<any>): Pick<Counter, 'hit' 
   if (config.refundWhen) return null
   // queue: a blocked request waits, which only the full path does
   if (config.queue) return null
-  // allowList / blockList and a limit function run on the full path
-  if (config.lists || config.limitFn) return null
+  // allowList / blockList, a limit function and blockCache run on the full path
+  if (config.lists || config.limitFn || config.blockCache) return null
   if (isDefault(config)) return config.store
   if (config.limits || typeof config.cost === 'function') return null
   return counterFor(config)
@@ -385,9 +386,11 @@ function windowsOf(config: ResolvedConfig<any>): number[] {
  * included): its counter, the windows the sliding window uses and each rule of `limits`.
  */
 export function resetKey(config: ResolvedConfig<any>, key: string): Promise<void> | void {
-  if (isDefault(config)) return config.store.reset(key)
+  config.blockCache?.delete(key)
+  const extra = banKeys(config, key)
+  if (isDefault(config) && extra.length === 0) return config.store.reset(key)
   const counter = counterFor(config)
-  const keys = new Set<string>([key])
+  const keys = new Set<string>([key, ...extra])
   if (config.limits) {
     for (const rule of config.limits) for (const k of counter.keys(ruleKey(key, rule), rule.windowMs)) keys.add(k)
   } else {
@@ -625,18 +628,7 @@ export async function checkWithStrategy<TRequest>(
   if (rules !== null) info.policy = d.policy
 
   // A client that left the queue is not a violation
-  if (!allowed && !dropped && config.ban && store.recordViolation) {
-    const violations = await store.recordViolation(key, config.ban.durationMs)
-    info.violations = violations
-    if (violations >= config.ban.threshold && store.ban) {
-      await store.ban(key, config.ban.durationMs)
-      info.banned = true
-      info.banExpiresAt = now + config.ban.durationMs
-      info.resetAt = info.banExpiresAt
-      info.resetIn = Math.ceil(config.ban.durationMs / 1000)
-      logBan(config.logger, key, info.banExpiresAt)
-    }
-  }
+  if (!allowed && !dropped && config.ban) await recordRejection(config, req, key, info, now)
 
   const result: HitLimitResult = {
     allowed,
@@ -644,7 +636,10 @@ export async function checkWithStrategy<TRequest>(
     headers: buildHeaders(info, config.headers, allowed, d.windowMs, d.policy),
     body: allowed ? {} : buildBody(config.response, info)
   }
-  if (!allowed) result.status = 429
+  if (!allowed) {
+    result.status = 429
+    if (config.blockCache) noteBlockEnd(result, d.retryAt ?? d.resetAt)
+  }
   if (allowed && cost > 0 && config.refundWhen) {
     attachReceipt(result, {
       key, windowMs, limit, cost, at,

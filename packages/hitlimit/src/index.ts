@@ -5,19 +5,19 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions, LimitFunction, ListOption, BlockResponse, BlockCacheOptions, BanInfo, BanHook } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE, HitLimitError, StoreError, ConfigError } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
-export type { LimiterControls, ConsumeOptions, ConsumeResult }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 /**
  * The Express middleware, plus `get(keyOrReq)` and `reset(keyOrReq)` to read and clear a

@@ -7,7 +7,7 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settle, settleOnFinish, statusOfError, type FinishableResponse, type Receipt } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -23,7 +23,7 @@ export { memoryStore } from './stores/memory.js'
  */
 export type H3HitLimitResult = Record<string, any> | undefined
 
-export type { LimiterControls, ConsumeOptions, ConsumeResult }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 /**
  * An h3 event handler that works as global middleware, route middleware or a Nitro server

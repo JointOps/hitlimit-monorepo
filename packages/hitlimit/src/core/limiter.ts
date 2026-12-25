@@ -2,7 +2,9 @@ import type { HitLimitInfo, HitLimitResult, ResolvedConfig } from '@joint-ops/hi
 import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
-import { attachReceipt, banEnd, checkWithStrategy, usesDefaultCounting } from './strategy.js'
+import { recordRejection, usesBanPolicy } from './ban.js'
+import { cachedInfo, remember } from './block-cache.js'
+import { attachReceipt, banEnd, checkWithStrategy, normalizeCost, usesDefaultCounting } from './strategy.js'
 import { hasLimitFunction, limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import type { AbortHook } from './queue.js'
 import type { FallbackStore } from './fallback.js'
@@ -44,7 +46,7 @@ export async function checkLimitFast<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest
 ): Promise<FastResult> {
-  if (!usesDefaultCounting(config) || config.lists || hasLimitFunction(config)) {
+  if (!usesDefaultCounting(config) || config.lists || config.blockCache || usesBanPolicy(config) || hasLimitFunction(config)) {
     const { allowed, info } = await checkLimit(config, req)
     return { allowed, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn, resetAt: info.resetAt }
   }
@@ -217,6 +219,33 @@ async function countKey<TRequest>(
     }
   }
 
+  if (config.blockCache) {
+    // A key known to be blocked is answered without the store
+    const units = cost ?? (typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : config.cost ?? 1)
+    const known = config.blockCache.find(key, limit, windowMs, units)
+    if (known !== undefined) {
+      const info: HitLimitInfo = { ...cachedInfo(known, limit), key, tier: tierName, group: groupId }
+      if (config.cost !== undefined && config.cost !== 1) info.cost = units
+      return { allowed: false, status: 429, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
+    }
+    const result = await countOnStore(config, req, key, groupId, tierName, limits, abort, units)
+    if (!result.allowed) remember(config, result, limit, windowMs, units)
+    return result
+  }
+  return countOnStore(config, req, key, groupId, tierName, limits, abort, cost)
+}
+
+async function countOnStore<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  req: TRequest,
+  key: string,
+  groupId: string | undefined,
+  tierName: string | undefined,
+  limits: RequestLimits,
+  abort: AbortHook | undefined,
+  cost?: number
+): Promise<HitLimitResult> {
+  const { limit, windowMs } = limits
   // cost, limits, sliding window, token bucket
   if (!usesDefaultCounting(config) || (cost !== undefined && cost !== 1)) {
     return checkWithStrategy(config, req, key, groupId, tierName, limits, abort, cost)
@@ -227,7 +256,7 @@ async function countKey<TRequest>(
   const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
   const from = fallback !== null ? fallback.stamp() : 0
 
-  if (config.ban && config.store.hitWithBan) {
+  if (config.ban && config.store.hitWithBan && !usesBanPolicy(config)) {
     const r = await config.store.hitWithBan(key, windowMs, limit, config.ban.threshold, config.ban.durationMs)
     const to = fallback !== null ? fallback.stamp() : 0
 
@@ -326,18 +355,7 @@ async function countKey<TRequest>(
   }
 
   // Track violations and check ban threshold
-  if (!allowed && config.ban && config.store.recordViolation) {
-    const violations = await config.store.recordViolation(key, config.ban.durationMs)
-    info.violations = violations
-    if (violations >= config.ban.threshold && config.store.ban) {
-      await config.store.ban(key, config.ban.durationMs)
-      info.banned = true
-      info.banExpiresAt = now + config.ban.durationMs
-      info.resetAt = info.banExpiresAt
-      info.resetIn = Math.ceil(config.ban.durationMs / 1000)
-      logBan(config.logger, key, info.banExpiresAt)
-    }
-  }
+  if (!allowed && config.ban) await recordRejection(config, req, key, info, now)
 
   const counted: HitLimitResult = {
     allowed,

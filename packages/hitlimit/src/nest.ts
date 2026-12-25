@@ -19,17 +19,23 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish, type FinishableResponse } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
-export type { ConsumeOptions, ConsumeResult }
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
 
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
 export const HITLIMIT_ROUTE_OPTIONS = 'HITLIMIT_ROUTE_OPTIONS'
+
+/** Options for `penalty` and `reward`. */
+export interface NestPointsOptions extends PointsOptions {
+  /** `'LoginController.login'`: that handler's own `@HitLimit()` counter. Default: the module counter. */
+  route?: string
+}
 
 export interface HitLimitModuleOptions extends HitLimitOptions<Request> {}
 
@@ -367,6 +373,12 @@ class Limiters {
     return limiter.controls.consume(key, options)
   }
 
+  points(method: 'penalty' | 'reward', keyOrRequest: string | Request, points: number | undefined, { route = '', tier }: NestPointsOptions = {}): Promise<void> {
+    const limiter = this.limiters.find(l => l.route === route)
+    if (!limiter) return Promise.reject(new ConfigError(`${method}(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls[method](keyOrRequest, points, { tier })
+  }
+
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
@@ -460,6 +472,19 @@ export class HitLimitGuard implements CanActivate {
     return this.limiters.consume(key, options, route)
   }
 
+  /**
+   * Uses up points on the module counter (or `route`'s) without a request, for example after a
+   * failed login. An unknown `route` is a `ConfigError`. See {@link LimiterControls.penalty}.
+   */
+  penalty(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('penalty', keyOrRequest, points, options)
+  }
+
+  /** Gives points back on the module counter (or `route`'s). See {@link LimiterControls.reward}. */
+  reward(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('reward', keyOrRequest, points, options)
+  }
+
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
     const check = this.limiters.checkFor(context.getHandler(), context.getClass(), this.reflector)
     const http = context.switchToHttp()
@@ -530,6 +555,19 @@ export class HitLimitService implements OnModuleInit {
    */
   consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
     return this.limiters.consume(key, options, route)
+  }
+
+  /**
+   * Uses up points on the module counter (or `route`'s) without a request, for example after a
+   * failed login. An unknown `route` is a `ConfigError`. See {@link LimiterControls.penalty}.
+   */
+  penalty(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('penalty', keyOrRequest, points, options)
+  }
+
+  /** Gives points back on the module counter (or `route`'s). See {@link LimiterControls.reward}. */
+  reward(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('reward', keyOrRequest, points, options)
   }
 }
 

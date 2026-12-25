@@ -1,10 +1,10 @@
-import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
+import type { BanInfo, HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
 import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { refundControl, statusOfError } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -13,7 +13,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
-export type { ConsumeOptions, ConsumeResult }
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
 export { memoryStore } from './stores/memory.js'
 
 /**
@@ -24,7 +24,7 @@ export { memoryStore } from './stores/memory.js'
  * a Cloudflare Worker's `env` or a Next.js route's `{ params }`).
  */
 export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request = Request>
-  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost' | 'limit' | 'tiers' | 'limits' | 'allowList' | 'blockList'> {
+  extends Omit<HitLimitOptions<TRequest>, 'key' | 'skip' | 'tier' | 'group' | 'onStoreError' | 'cost' | 'limit' | 'tiers' | 'limits' | 'allowList' | 'blockList' | 'onBan'> {
   /**
    * Returns the key to count requests by. Without it the key is the client address
    * as described by `trustProxy`. With neither, it is the first `X-Forwarded-For`
@@ -48,6 +48,8 @@ export interface WebHitLimitOptions<TContext = unknown, TRequest extends Request
   limit?: number | ((request: TRequest, context: TContext) => number | Promise<number>)
   tiers?: Record<string, { limit: number | ((request: TRequest, context: TContext) => number | Promise<number>); window?: string | number }>
   limits?: Array<{ limit: number | ((request: TRequest, context: TContext) => number | Promise<number>); window: string | number; name?: string }>
+  /** As in `HitLimitOptions`; receives `(info, request, context)`, the last two `undefined` when `consume(key)` caused the ban. */
+  onBan?: (info: BanInfo, request: TRequest | undefined, context: TContext | undefined) => unknown
   /** As in `HitLimitOptions`; a function receives `(request, key, context)`. Address entries need `trustProxy`. */
   allowList?: readonly string[] | ((request: TRequest, key: string, context: TContext) => boolean | Promise<boolean>)
   /** As in `HitLimitOptions`; a function receives `(request, key, context)`. Address entries need `trustProxy`. */
@@ -104,6 +106,10 @@ export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Re
    * rules as a string passed to `get`; the options and answer are `LimiterControls.consume`'s.
    */
   consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  /** Uses up points without a request, for example after a failed login; see `LimiterControls.penalty`. With a request, `context` is what your option functions receive. */
+  penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions & { context?: TContext }): Promise<void>
+  /** Gives points back; see `LimiterControls.reward`. */
+  reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions & { context?: TContext }): Promise<void>
   /**
    * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how a request that
    * `check()` / `limit()` let through ended. With a `status`, it is refunded when the option says
@@ -267,7 +273,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     typeof value === 'function' ? (e: Event) => (value as (request: TRequest, context: TContext) => T | Promise<T>)(e.request, e.context) : value
   const list = (value: WebHitLimitOptions<TContext, TRequest>['allowList']) =>
     typeof value === 'function' ? (e: Event, key: string) => value(e.request, key, e.context) : value
-  const { limits, tiers } = options
+  const { limits, tiers, onBan } = options
   const coreOptions: HitLimitOptions<Event> = {
     ...options,
     limit: withContext(options.limit) as HitLimitOptions<Event>['limit'],
@@ -276,6 +282,7 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
     tiers: (tiers !== null && typeof tiers === 'object'
       ? Object.fromEntries(Object.entries(tiers).map(([name, tier]) => [name, tier && { ...tier, limit: withContext(tier.limit) }]))
       : tiers) as HitLimitOptions<Event>['tiers'],
+    onBan: (typeof onBan === 'function' ? (info, e) => onBan(info, e?.request, e?.context) : onBan) as HitLimitOptions<Event>['onBan'],
     allowList: list(options.allowList),
     blockList: list(options.blockList),
     key: keyFn ? (e: Event) => keyFn(e.request, e.context) : undefined,
@@ -444,6 +451,10 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
       return controls.reset(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: context as TContext })
     },
     consume: controls.consume,
+    penalty: (keyOrRequest: string | TRequest, points?: number, options: PointsOptions & { context?: TContext } = {}) =>
+      controls.penalty(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: options.context as TContext }, points, options),
+    reward: (keyOrRequest: string | TRequest, points?: number, options: PointsOptions & { context?: TContext } = {}) =>
+      controls.reward(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: options.context as TContext }, points, options),
     refund: refunds.refund
   } as WebHitLimiter<TContext, TRequest>
 }

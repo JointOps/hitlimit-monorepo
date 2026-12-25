@@ -7,7 +7,7 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
@@ -16,7 +16,7 @@ import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
 
-export type { LimiterControls, ConsumeOptions, ConsumeResult }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 declare module 'fastify' {
   interface FastifyInstance {

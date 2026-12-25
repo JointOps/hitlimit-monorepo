@@ -4,7 +4,7 @@ import { resolveConfig } from './core/config.js'
 import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { receiptOf, settleOnFinish } from './core/refund.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
@@ -14,7 +14,7 @@ import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
-export type { LimiterControls, ConsumeOptions, ConsumeResult }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 /** The Koa middleware, plus `get(keyOrCtx)` and `reset(keyOrCtx)` (see {@link LimiterControls}). */
 export type KoaHitLimitMiddleware = ((ctx: Context, next: Next) => Promise<void> | void) & LimiterControls<Context>

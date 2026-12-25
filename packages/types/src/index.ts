@@ -3,6 +3,36 @@ export interface BanConfig {
   threshold: number
   /** How long the ban lasts. Human-readable string ('1h', '30m') or milliseconds */
   duration: string | number
+  /**
+   * Makes each further ban of the same key this many times longer than the last: with
+   * `duration: '10m', backoff: 2, maxDuration: '1d'` the bans last 10, 20, 40 minutes, and so on.
+   * A number above 1. Needs `maxDuration`.
+   */
+  backoff?: number
+  /**
+   * With `backoff`: the longest a ban may last. Earlier bans are forgotten once this much time
+   * has passed since the key's last ban ended. At least `duration`.
+   */
+  maxDuration?: string | number
+}
+
+/** What `onBan` receives. */
+export interface BanInfo {
+  /** The banned key, as stored (`info.key`). */
+  key: string
+  /** How long the ban lasts, in ms. */
+  duration: number
+  /** When it ends (ms timestamp). */
+  expiresAt: number
+}
+
+/** See {@link HitLimitOptions.onBan}. */
+export type BanHook<TRequest = any> = (info: BanInfo, req: TRequest | undefined) => unknown
+
+/** See {@link HitLimitOptions.blockCache}. */
+export interface BlockCacheOptions {
+  /** Most keys remembered at once. When full, the oldest is dropped. Default `10000`. */
+  maxKeys?: number
 }
 
 export interface HitLimitOptions<TRequest = any> {
@@ -213,6 +243,22 @@ export interface HitLimitOptions<TRequest = any> {
   blockList?: ListOption<TRequest>
   /** The answer for a request on `blockList`. Default: status 403 and `{ hitlimit: true, message: 'Forbidden' }`. */
   blockResponse?: BlockResponse
+  /**
+   * Remember blocked keys in this process: until the block ends, their requests get the 429
+   * without a store call. Default: off. `true`, or `{ maxKeys }` (default 10,000 keys).
+   *
+   * With `ban`, only banned keys are remembered, because rejections before a ban count towards
+   * it. `reset`, `penalty` and `reward` on this limiter forget the key; a reset made by another
+   * process is only seen when the remembered block ends. Cannot be combined with `queue`,
+   * `limits`, `skipSuccessfulRequests` or `skipFailedRequests` (a `ConfigError`).
+   */
+  blockCache?: boolean | BlockCacheOptions
+  /**
+   * Called once when a key becomes banned, with the key, how long the ban lasts and when it
+   * ends, and the request (`undefined` when `consume(key)` caused it). Not awaited; an error in
+   * it is logged with `logger.warn` and never affects the response. Needs `ban`.
+   */
+  onBan?: BanHook<TRequest>
 }
 
 /** See {@link HitLimitOptions.limit}. */
@@ -516,7 +562,9 @@ export interface ResolvedConfig<TRequest = any> {
   onStoreError: StoreErrorHandler<TRequest>
   skip?: SkipFunction<TRequest>
   logger?: HitLimitLogger
-  ban: { threshold: number; durationMs: number } | null
+  /** With `backoff`: also how many steps lead up to `maxDurationMs`. */
+  ban: { threshold: number; durationMs: number; backoff?: number; maxDurationMs?: number; levels?: number } | null
+  onBan?: BanHook<TRequest> | null
   group: string | GroupIdResolver<TRequest> | null
   /** Request cost: a whole number ≥ 1 or a function. Missing means `1`. */
   cost?: number | CostFunction<TRequest>
@@ -538,6 +586,12 @@ export interface ResolvedConfig<TRequest = any> {
   keyPrefix?: string
   /** Set when `limit` is a function (`limit` is then `Infinity`), with `burst` when it is used. */
   limitFn?: { fn: LimitFunction<TRequest>; burst?: number } | null
+  /** From `blockCache`. Missing or null: off. */
+  blockCache?: {
+    find(key: string, limit: number, windowMs: number, cost: number): { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean } | undefined
+    add(key: string, entry: { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean }): void
+    delete(key: string): void
+  } | null
   /** From `allowList` / `blockList`. Missing or null: no lists. */
   lists?: {
     match(req: TRequest, key: string): 'allow' | 'block' | null | Promise<'allow' | 'block' | null>

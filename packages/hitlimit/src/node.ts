@@ -5,7 +5,7 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { refundControl } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
@@ -28,7 +28,7 @@ function defaultKeyFor(options: HitLimitOptions<IncomingMessage>): (req: Incomin
   return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
 
-export type { LimiterControls, ConsumeOptions, ConsumeResult }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 export interface HitLimiter extends LimiterControls<IncomingMessage> {
   check(req: IncomingMessage): HitLimitResult | Promise<HitLimitResult>
@@ -60,7 +60,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
   const refunds = refundControl<IncomingMessage>(config)
   // get(keyOrReq) / reset(keyOrReq) / consume(key)
-  const { get, reset, consume } = limiterControls(config)
+  const { get, reset, consume, penalty, reward } = limiterControls(config)
 
   const skippedResult = (): HitLimitResult => ({
     allowed: true,
@@ -156,7 +156,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       )
     }
 
-    if (!skipFn) return { check: afterSkip, get, reset, consume, refund: refunds.refund }
+    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, refund: refunds.refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -169,6 +169,8 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       get,
       reset,
       consume,
+      penalty,
+      reward,
       refund: refunds.refund
     }
   }
@@ -196,6 +198,8 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
     get,
     reset,
     consume,
+    penalty,
+    reward,
     refund: refunds.refund
   }
 }

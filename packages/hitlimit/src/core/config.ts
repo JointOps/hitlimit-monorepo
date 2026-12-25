@@ -15,6 +15,7 @@ import { parseIpv6Subnet, parseTrustProxy } from './client-ip.js'
 import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
 import { fallbackStore, resolveFallbackOption } from './fallback.js'
 import { resolveLists } from './lists.js'
+import { resolveBlockCache } from './block-cache.js'
 
 const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
 
@@ -212,6 +213,17 @@ export function resolveConfig<TRequest>(
     throw new ConfigError(`ban${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
   }
 
+  const ban = resolveBan(options.ban)
+  if (options.onBan !== undefined) {
+    if (typeof options.onBan !== 'function') throw new ConfigError(`onBan must be a function (info, req) => void (got ${show(options.onBan)})`)
+    if (ban === null) throw new ConfigError('onBan only applies with ban. Add ban: { threshold, duration }, or remove onBan.')
+  }
+  // Both set the ban themselves (core/ban.ts), so hitWithBan alone is not enough
+  if ((ban?.levels !== undefined || options.onBan) && !hasBanMethods) {
+    throw new ConfigError(`${options.onBan ? 'onBan' : 'ban.backoff'} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
+  }
+  const blockCache = resolveBlockCache(options)
+
   // A static cost is applied on the adapters' fast path, whose 429 body is built from a
   // short info object; a formatter still gets `info.cost` there.
   let response = options.response ?? { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' }
@@ -243,7 +255,9 @@ export function resolveConfig<TRequest>(
     onStoreError: options.onStoreError ?? allowOnStoreError,
     skip: options.skip,
     logger: options.logger,
-    ban: resolveBan(options.ban),
+    ban,
+    onBan: options.onBan ?? null,
+    blockCache,
     group: options.group ?? null,
     cost: options.cost ?? 1,
     algorithm,
@@ -291,8 +305,10 @@ function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm
   return resolved
 }
 
+const MAX_BAN_LEVELS = 32
+
 /** The `ban` option, checked: null when off. */
-function resolveBan(ban: HitLimitOptions<any>['ban']): { threshold: number; durationMs: number } | null {
+function resolveBan(ban: HitLimitOptions<any>['ban']): ResolvedConfig['ban'] {
   if (!ban) return null
   if (typeof ban !== 'object') {
     throw new ConfigError(`ban must be an object like { threshold: 5, duration: '15m' } (got ${show(ban)})`)
@@ -300,7 +316,27 @@ function resolveBan(ban: HitLimitOptions<any>['ban']): { threshold: number; dura
   if (!isCount(ban.threshold)) {
     throw new ConfigError(`ban.threshold must be a whole number of at least 1: how many blocked requests lead to a ban (got ${show(ban.threshold)})`)
   }
-  return { threshold: ban.threshold, durationMs: windowOf(ban.duration, 'ban.duration') }
+  const durationMs = windowOf(ban.duration, 'ban.duration')
+  const { backoff } = ban
+  if (backoff === undefined) {
+    if (ban.maxDuration !== undefined) throw new ConfigError('ban.maxDuration only applies with ban.backoff. Add backoff, for example 2, or remove maxDuration.')
+    return { threshold: ban.threshold, durationMs }
+  }
+  if (typeof backoff !== 'number' || !(backoff > 1) || backoff === Infinity) {
+    throw new ConfigError(`ban.backoff must be a number above 1: how many times longer each further ban lasts (got ${show(backoff)})`)
+  }
+  if (ban.maxDuration === undefined) {
+    throw new ConfigError("ban.backoff needs ban.maxDuration, the longest a ban may last, for example maxDuration: '1d'")
+  }
+  const maxDurationMs = windowOf(ban.maxDuration, 'ban.maxDuration')
+  if (maxDurationMs < durationMs) throw new ConfigError('ban.maxDuration must be at least ban.duration')
+  // How many bans it takes to reach maxDuration; each is one read when a key is banned
+  let levels = 1
+  for (let ms = durationMs; ms < maxDurationMs && levels <= MAX_BAN_LEVELS; ms *= backoff) levels++
+  if (levels > MAX_BAN_LEVELS) {
+    throw new ConfigError(`ban.backoff: ${backoff} takes more than ${MAX_BAN_LEVELS} bans to get from ban.duration to ban.maxDuration. Use a larger backoff or a shorter maxDuration.`)
+  }
+  return { threshold: ban.threshold, durationMs, backoff, maxDurationMs, levels }
 }
 
 /** The `queue` option: null when off, else the wait budget and the queue length per key. */

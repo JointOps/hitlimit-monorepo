@@ -3,6 +3,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import { requireCapabilities } from './capabilities.js'
 import { banEnd, resetKey, ruleKey } from './strategy.js'
+import { givePoints, takePoints } from './points.js'
 import { ipv6Subnet } from './client-ip.js'
 import { checkKey, listedResult } from './limiter.js'
 import { allowOnStoreError, isCount } from './config.js'
@@ -78,6 +79,25 @@ export interface LimiterControls<TRequest> {
    * Throws a `ConfigError` for a `cost` that is not a whole number of at least 1.
    */
   consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  /**
+   * Uses up `points` (default 1) of the key's limit without a request, for example after a
+   * failed login. It never blocks by itself, but the next request may be blocked: a fixed
+   * window can go over the limit; a sliding window or token bucket ends exactly at it. Not a
+   * violation, so it does not count towards a `ban`. With `limits`, it applies to every rule.
+   *
+   * With `tiers`, pass the request, or a string with `{ tier }`. With a `limit` function, pass
+   * the request. Rejects when the store fails, and with a `ConfigError` when the store does not
+   * support `cost`.
+   */
+  penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+  /** Gives `points` (default 1) back to the key, never below nothing used. Otherwise like `penalty`. */
+  reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+}
+
+/** Options for {@link LimiterControls.penalty} and {@link LimiterControls.reward}. */
+export interface PointsOptions {
+  /** With `tiers` and a string key: the tier whose limit applies. */
+  tier?: string
 }
 
 interface Target<TRequest> {
@@ -130,7 +150,29 @@ export function limiterControls<TRequest>(
     return limitsFor(config, t.req as TRequest, t.tierName)
   }
 
+  // penalty and reward: `run` on the key, or on every rule of `limits`
+  const points = async (method: string, run: typeof takePoints, keyOrRequest: string | TRequest, count: number, options: PointsOptions): Promise<void> => {
+    if (!isCount(count)) throw new ConfigError(`${method}: points must be a whole number of at least 1 (got ${String(count)})`)
+    if (config.algorithm !== 'token-bucket') {
+      const native = config.algorithm === 'sliding-window' && typeof config.store.hitSliding === 'function'
+      if (!native) requireCapabilities(config.store, { cost: true, peek: config.algorithm === 'sliding-window' }, method)
+    }
+    const t = await target(keyOrRequest)
+    if (t.req === undefined && config.tiers && config.tier) {
+      if (options.tier === undefined) throw new ConfigError(`${method} with a string needs the tier when the limiter has tiers: pass { tier: '...' } as the third argument, or pass the request.`)
+      if (!Object.prototype.hasOwnProperty.call(config.tiers, options.tier)) throw new ConfigError(`${method}: there is no tier '${options.tier}'`)
+      if (typeof config.tiers[options.tier].limit === 'function') throw new ConfigError(`${method} with a string cannot tell the limit of tier '${options.tier}': it is a function, which needs the request. Pass the request instead of the key.`)
+      t.tierName = options.tier
+    }
+    const { limit, windowMs, rules } = await limitsOf(t, method)
+    if (rules !== null) await Promise.all(rules.map(rule => run(config, ruleKey(t.key, rule), rule.limit, rule.windowMs, count)))
+    else if (limit !== Infinity) await run(config, t.key, limit, windowMs, count)
+    config.blockCache?.delete(t.key)
+  }
+
   return {
+    penalty: (keyOrRequest, count = 1, options = {}) => points('penalty()', takePoints, keyOrRequest, count, options),
+    reward: (keyOrRequest, count = 1, options = {}) => points('reward()', givePoints, keyOrRequest, count, options),
     async get(keyOrRequest) {
       const algorithm = config.algorithm ?? 'fixed-window'
       // The token bucket and the store's own sliding window are read without peek

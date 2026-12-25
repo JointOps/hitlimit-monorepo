@@ -180,3 +180,36 @@ test('drizzle store counts hits (better-sqlite3)', async (t) => {
     sqlite.close()
   }
 })
+
+test('2.1 options: limit function, lists and blockResponse', async () => {
+  const s = await expressApp({
+    limit: (req) => Number(req.headers['x-limit'] ?? 1),
+    key: (req) => String(req.headers['x-key'] ?? 'a'),
+    allowList: ['friend'],
+    blockList: ['foe'],
+    blockResponse: { status: 451, body: { error: 'no' } }
+  })
+  try {
+    const get = (key, limit = 1) => fetch(s.url, { headers: { 'x-key': key, 'x-limit': String(limit) } }).then((r) => r.status)
+    assert.deepEqual([await get('a'), await get('a'), await get('b', 2), await get('b', 2), await get('b', 2)], [200, 429, 200, 200, 429])
+    assert.deepEqual([await get('friend', 0), await get('foe')], [200, 451])
+  } finally {
+    await s.close()
+  }
+})
+
+test('2.1 options: penalty, reward, blockCache, ban backoff and onBan', async () => {
+  const bans = []
+  const limiter = createHitLimit({
+    limit: 3, window: '1m', key: () => 'a', blockCache: true,
+    ban: { threshold: 1, duration: '1m', backoff: 2, maxDuration: '1h' },
+    onBan: (info) => bans.push(info.duration)
+  })
+  await limiter.penalty('a', 3)
+  assert.equal((await limiter.get('a')).remaining, 0)
+  await limiter.reward('a', 1)
+  const allowed = []
+  for (let i = 0; i < 3; i++) allowed.push((await limiter.check({ headers: {} })).allowed)
+  assert.deepEqual(allowed, [true, false, false])
+  assert.deepEqual(bans, [60_000])
+})

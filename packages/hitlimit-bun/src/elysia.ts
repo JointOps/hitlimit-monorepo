@@ -7,7 +7,7 @@ import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
-import { limiterControls, type ConsumeOptions, type ConsumeResult } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions } from './core/controls.js'
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
@@ -15,7 +15,7 @@ import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
 
-export type { ConsumeOptions, ConsumeResult }
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
 
@@ -65,6 +65,10 @@ export interface ElysiaLimiterControls {
    * and says whether it is within the limit. Requests and `consume` share one count.
    */
   consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  /** Uses up points without a request, for example after a failed login; see `LimiterControls.penalty`.  */
+  penalty(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
+  /** Gives points back; see `LimiterControls.reward`. */
+  reward(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
 }
 
 let instanceCounter = 0
@@ -150,7 +154,9 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const controls: ElysiaLimiterControls = {
     get: (keyOrContext) => core.get(toContext(keyOrContext)),
     reset: (keyOrContext) => core.reset(toContext(keyOrContext)),
-    consume: core.consume
+    consume: core.consume,
+    penalty: (keyOrContext, points, options) => core.penalty(toContext(keyOrContext), points, options),
+    reward: (keyOrContext, points, options) => core.reward(toContext(keyOrContext), points, options)
   }
   // The plugin, with `hitlimit` in every handler's context and on the plugin object
   const base = () => new Elysia({ name: pluginName }).decorate('hitlimit', controls)

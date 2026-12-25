@@ -52,6 +52,11 @@ export function logRecovered(logger: HitLimitLogger | undefined): void {
   if (logger !== undefined) call(logger, 'info', 'hitlimit: store recovered, counting on it again', {})
 }
 
+/** A `warn` about something beside the request's own answer (a hook, an extra store call) */
+export function logHook(logger: HitLimitLogger | undefined, message: string, meta: Record<string, any>): void {
+  if (logger !== undefined) call(logger, 'warn', message, meta)
+}
+
 // Set-up warnings printed with console.warn (no logger configured), once per process each
 const printed = new Set<string>()
 
