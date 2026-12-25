@@ -175,7 +175,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <h1>hitlimit Compared with Other Rate Limiters</h1>
 
   <p>
-    How hitlimit 2.0 differs from {RTS.map((rt) => <span data-runtime-inline={rt}>{listText(othersFor(rt))}</span>)}. The facts about each library come from its own <code>package.json</code>, README and type
+    How hitlimit 2.1 differs from {RTS.map((rt) => <span data-runtime-inline={rt}>{listText(othersFor(rt))}</span>)}. The facts about each library come from its own <code>package.json</code>, README and type
     declarations at the version listed, which is the version our benchmarks install; anything we could not confirm there is left out.
     Later releases may differ. These libraries have larger
     communities than hitlimit, which is young. Each section starts with what the other library does that hitlimit
@@ -215,7 +215,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p>
     All of these count requests per key over a time window. rate-limiter-flexible documents a fixed window that starts at
     each client's first request (with <code>BurstyRateLimiter</code> for bursts)<span data-runtime-inline="node">, and express-rate-limit's memory store counts in fixed windows</span>. @upstash/ratelimit offers a fixed window, a sliding window
-    and a token bucket. hitlimit uses a fixed window by default and also offers a sliding window and a token bucket with
+    and a token bucket. hitlimit uses a fixed window by default and also offers a sliding window, a token bucket and a leaky bucket with
     one option, on every built-in store (<a href="/docs/configuration/algorithm">Algorithms</a>).
   </p>
 
@@ -235,7 +235,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li>The same options on Fastify, Hono, NestJS, Koa, h3 (Nuxt), Node.js <code>http</code> and Web <code>Request</code>/<code>Response</code> handlers.</li>
     <li>Eighteen stores in the package itself (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster workers and several regions), and Redis Cluster support in the Redis store.</li>
-    <li>Sliding window and token bucket algorithms, weighted requests (<a href="/docs/configuration/cost"><code>cost</code></a>), several limits on one route (<a href="/docs/configuration/limits"><code>limits</code></a>), <a href="/docs/configuration/queue">queueing</a> and a <a href="/docs/configuration/fallback">fallback store</a>.</li>
+    <li>Sliding window, token bucket and leaky bucket algorithms, weighted requests (<a href="/docs/configuration/cost"><code>cost</code></a>), several limits on one route (<a href="/docs/configuration/limits"><code>limits</code></a>), <a href="/docs/configuration/queue">queueing</a> and a <a href="/docs/configuration/fallback">fallback store</a>.</li>
     <li>Named <a href="/docs/configuration/tiered">tiers</a>, automatic <a href="/docs/configuration/options">bans</a> after repeated violations, and <code>group</code> for shared limits.</li>
     <li><code>'15m'</code>-style windows.</li>
   </ul>
@@ -299,7 +299,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that @fastify/rate-limit does not:</strong></p>
   <ul>
     <li>Built-in stores beyond memory and Redis: SQLite, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster workers.</li>
-    <li>Sliding window and token bucket algorithms, weighted requests, several limits on one route, queueing, a fallback store, and counting only failed or successful responses.</li>
+    <li>Sliding window, token bucket and leaky bucket algorithms, weighted requests, several limits on one route, queueing, a fallback store, and counting only failed or successful responses.</li>
     <li>Named tiers, and the same configuration on other frameworks.</li>
   </ul>
   <p>Setup and migration: <a href="/docs/adapters/fastify">Fastify adapter</a>.</p>
@@ -335,7 +335,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <ul>
     <li>Dedicated stores for <span data-runtime-inline="node">SQLite, Postgres, MongoDB, MySQL and Cloudflare Durable Objects</span><span data-runtime-inline="bun">SQLite, Postgres, MongoDB and MySQL</span> (hono-rate-limiter ships memory, Redis and unstorage stores, and reaches other backends through unstorage drivers).</li>
     <li>Tiers, bans and groups.</li>
-    <li>Sliding window and token bucket algorithms, weighted requests, queueing and a fallback store.</li>
+    <li>Sliding window, token bucket and leaky bucket algorithms, weighted requests, queueing and a fallback store.</li>
   </ul>
   <p>
     hitlimit's Hono adapter keys on the connection address by default and reads <code>X-Forwarded-For</code> only with
@@ -353,7 +353,7 @@ const verdictClass = (p: Pairing) => (p.verdict === 'ahead' ? 'good' : p.verdict
   <p><strong>What hitlimit has that elysia-rate-limit does not:</strong></p>
   <ul>
     <li>Built-in shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, Upstash and others) for limits across instances.</li>
-    <li>Tiers, bans and groups, and sliding window and token bucket algorithms.</li>
+    <li>Tiers, bans and groups, and sliding window, token bucket and leaky bucket algorithms.</li>
   </ul>
   <p>Setup: <a href="/docs/bun/elysia">Elysia plugin</a>.</p>
   </div>

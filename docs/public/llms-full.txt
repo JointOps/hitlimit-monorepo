@@ -760,7 +760,7 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (tested 8.7.6, MIT, 2 dependencies: debug and ip-address, Express only)
 - express-rate-limit has, hitlimit does not: handler/statusCode/requestPropertyName/identifier/validate options, a much larger community (both take a limit function; both group IPv6 clients by /56 in the default key: ipv6Subnet)
-- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 18 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
+- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 18 built-in stores, sliding window, token bucket and leaky bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
@@ -777,11 +777,11 @@ https://hitlimit.jointops.dev/docs/comparison
 
 ### vs hono-rate-limiter (tested 0.5.5, MIT, 0 dependencies, Hono only)
 - hono-rate-limiter has, hitlimit does not: Cloudflare rate limit binding option, unstorage-backed store (both limit WebSocket messages: webSocketLimiter / limitMessages; both take a limit function)
-- hitlimit has: dedicated SQLite/Postgres/MongoDB/MySQL/Cloudflare Durable Objects stores (hono-rate-limiter ships memory, Redis and unstorage stores), tiers, bans, groups, sliding window and token bucket, cost, queue, fallback
+- hitlimit has: dedicated SQLite/Postgres/MongoDB/MySQL/Cloudflare Durable Objects stores (hono-rate-limiter ships memory, Redis and unstorage stores), tiers, bans, groups, sliding window, token bucket and leaky bucket, cost, queue, fallback
 
 ### vs elysia-rate-limit (tested 4.6.3, the line for Elysia 1.x; MIT, 2 dependencies, Elysia only)
 - elysia-rate-limit has, hitlimit does not: scoping ('global' | 'scoped'), duration as a function (both take a limit function; both can refund failed requests: its countFailedRequest: false default, hitlimit's skipFailedRequests)
-- hitlimit has: shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, ...), tiers, bans, groups, sliding window and token bucket
+- hitlimit has: shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, ...), tiers, bans, groups, sliding window, token bucket and leaky bucket
 
 ## Evaluating hitlimit
 
