@@ -10,7 +10,9 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import express from 'express'
 import { hitlimit, memoryStore, ConfigError } from '../dist/index.js'
+import { WebSocket, WebSocketServer } from 'ws'
 import { createHitLimit } from '../dist/node.js'
+import { limitMessages } from '../dist/ws.js'
 import { sqliteStore } from '../dist/stores/sqlite.js'
 import { redisStore } from '../dist/stores/redis.js'
 
@@ -212,4 +214,20 @@ test('2.1 options: penalty, reward, blockCache, ban backoff and onBan', async ()
   for (let i = 0; i < 3; i++) allowed.push((await limiter.check({ headers: {} })).allowed)
   assert.deepEqual(allowed, [true, false, false])
   assert.deepEqual(bans, [60_000])
+})
+
+test('ws: limitMessages drops the messages over the limit', async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+  limitMessages(wss, { limit: 2, window: '1m' })
+  wss.on('connection', (socket) => socket.on('message', (data) => socket.send(String(data))))
+  await new Promise((resolve) => wss.once('listening', resolve))
+  const client = new WebSocket(`ws://127.0.0.1:${wss.address().port}`)
+  const got = []
+  client.on('message', (data) => got.push(String(data)))
+  await new Promise((resolve) => client.once('open', resolve))
+  for (const m of ['1', '2', '3']) client.send(m)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  client.terminate()
+  await new Promise((resolve) => wss.close(resolve))
+  assert.deepEqual(got, ['1', '2'])
 })

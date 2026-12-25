@@ -9,24 +9,12 @@ import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOp
 import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { headerBuilder } from './core/headers.js'
 import { buildBody } from './core/response.js'
-import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue } from './core/queue.js'
+import { defaultKeyFor } from './node-address.js'
 import { memoryStore } from './stores/memory.js'
 
 export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
-
-function getDefaultKey(req: IncomingMessage): string {
-  return req.socket?.remoteAddress || 'unknown'
-}
-
-const readHeader = (req: IncomingMessage, name: string) => req.headers[name] as string | undefined
-
-function defaultKeyFor(options: HitLimitOptions<IncomingMessage>): (req: IncomingMessage) => string {
-  if (options.trustProxy === undefined) return withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
-  const resolve = clientIpResolver(options.trustProxy, readHeader)
-  return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
-}
 
 export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
