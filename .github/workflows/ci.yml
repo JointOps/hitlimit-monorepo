@@ -117,6 +117,12 @@ jobs:
         if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
 
+      # From docker-compose.yml: etcd and DynamoDB Local need a command line, which service
+      # containers cannot be given.
+      - name: Start Memcached, DynamoDB Local and etcd
+        if: matrix.node-version != 18
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
+
       # The test runner (vitest 4) needs Node 20 or newer. Node 18 is still supported
       # by the package, so it runs a smoke test of the built output with Node's own
       # test runner instead; the full suite runs on Node 20 and 22.
@@ -146,6 +152,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # Bun package (hitlimit-bun) - uses bun natively
@@ -261,6 +270,9 @@ jobs:
       - name: Start Redis Cluster
         run: docker compose --profile cluster up -d --wait redis-cluster
 
+      - name: Start Memcached, DynamoDB Local and etcd
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
+
       # The prismaStore tests of the Bun package use the clients generated in the Node
       # package, by Node (the Prisma CLI is a devDependency there only).
       - name: Generate the Prisma test clients
@@ -284,6 +296,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # Typecheck all packages

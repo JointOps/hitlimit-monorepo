@@ -111,7 +111,12 @@
     "postgres",
     "postgresql",
     "upstash",
-    "redis-cluster"
+    "redis-cluster",
+    "dynamodb",
+    "dynamodb-rate-limit",
+    "etcd",
+    "memcached",
+    "memcached-rate-limit"
   ],
   "type": "module",
   "main": "./dist/index.js",
@@ -193,6 +198,21 @@
       "bun": "./dist/stores/upstash.js",
       "import": "./dist/stores/upstash.js"
     },
+    "./stores/dynamo": {
+      "types": "./dist/stores/dynamo.d.ts",
+      "bun": "./dist/stores/dynamo.js",
+      "import": "./dist/stores/dynamo.js"
+    },
+    "./stores/etcd": {
+      "types": "./dist/stores/etcd.d.ts",
+      "bun": "./dist/stores/etcd.js",
+      "import": "./dist/stores/etcd.js"
+    },
+    "./stores/memcached": {
+      "types": "./dist/stores/memcached.d.ts",
+      "bun": "./dist/stores/memcached.js",
+      "import": "./dist/stores/memcached.js"
+    },
     "./loggers/console": {
       "types": "./dist/loggers/console.d.ts",
       "bun": "./dist/loggers/console.js",
@@ -207,7 +227,7 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "bun build ./src/index.ts ./src/elysia.ts ./src/hono.ts ./src/stores/memory.ts ./src/stores/redis.ts ./src/stores/sqlite.ts ./src/stores/postgres.ts ./src/stores/valkey.ts ./src/stores/dragonfly.ts ./src/stores/kividb.ts ./src/stores/mongodb.ts ./src/stores/mysql.ts ./src/stores/drizzle.ts ./src/stores/prisma.ts ./src/stores/upstash.ts ./src/loggers/console.ts --outdir=./dist --root=./src --target=bun --external=elysia --external=hono --external=ioredis --external=mongodb --external=mysql2 --external=drizzle-orm --external=@sinclair/typebox && tsc --emitDeclarationOnly",
+    "build": "bun build ./src/index.ts ./src/elysia.ts ./src/hono.ts ./src/stores/memory.ts ./src/stores/redis.ts ./src/stores/sqlite.ts ./src/stores/postgres.ts ./src/stores/valkey.ts ./src/stores/dragonfly.ts ./src/stores/kividb.ts ./src/stores/mongodb.ts ./src/stores/mysql.ts ./src/stores/drizzle.ts ./src/stores/prisma.ts ./src/stores/upstash.ts ./src/stores/dynamo.ts ./src/stores/etcd.ts ./src/stores/memcached.ts ./src/loggers/console.ts --outdir=./dist --root=./src --target=bun --external=elysia --external=hono --external=ioredis --external=mongodb --external=mysql2 --external=drizzle-orm --external=@aws-sdk/client-dynamodb --external=@sinclair/typebox && tsc --emitDeclarationOnly",
     "clean": "rm -rf dist",
     "test": "bun test",
     "test:watch": "bun test --watch"
@@ -216,11 +236,14 @@
     "@joint-ops/hitlimit-types": "file:../types"
   },
   "peerDependencies": {
+    "@aws-sdk/client-dynamodb": ">=3.0.0",
     "@prisma/client": ">=7.0.0",
     "drizzle-orm": ">=0.44.0",
     "elysia": ">=1.0.0",
+    "etcd3": ">=1.1.0",
     "hono": ">=4.0.0",
     "ioredis": ">=5.0.0",
+    "memcache-client": ">=1.0.0",
     "mongodb": ">=6.0.0",
     "mysql2": ">=3.0.0",
     "pg": ">=8.0.0"
@@ -249,9 +272,19 @@
     },
     "@prisma/client": {
       "optional": true
+    },
+    "@aws-sdk/client-dynamodb": {
+      "optional": true
+    },
+    "etcd3": {
+      "optional": true
+    },
+    "memcache-client": {
+      "optional": true
     }
   },
   "devDependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1197.0",
     "@prisma/adapter-libsql": "7.10.1",
     "@prisma/adapter-mariadb": "7.10.1",
     "@prisma/adapter-pg": "7.10.1",
@@ -260,8 +293,10 @@
     "@types/pg": "^8.11.0",
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.0.0",
+    "etcd3": "1.1.2",
     "hono": "^4.11.9",
     "ioredis": "^5.3.0",
+    "memcache-client": "1.0.5",
     "mongodb": "^7.9.0",
     "mysql2": "^3.18.2",
     "pg": "^8.13.0",

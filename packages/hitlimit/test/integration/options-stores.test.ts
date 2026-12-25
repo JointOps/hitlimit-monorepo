@@ -9,6 +9,9 @@ import { sqliteStore } from '../../src/stores/sqlite.js'
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379'
 const POSTGRES_URL = process.env.POSTGRES_URL || 'postgres://hitlimit:hitlimit@localhost:5433/hitlimit_test'
+const DYNAMODB_URL = process.env.DYNAMODB_URL || 'http://127.0.0.1:8000'
+const ETCD_URL = process.env.ETCD_URL || 'http://127.0.0.1:2379'
+const MEMCACHED_URL = process.env.MEMCACHED_URL || '127.0.0.1:11211'
 const MONGODB_URL = process.env.MONGODB_URL || 'mongodb://localhost:27017'
 const mysql = {
   host: process.env.MYSQL_HOST || 'localhost', port: Number(process.env.MYSQL_PORT) || 3306,
@@ -42,3 +45,21 @@ describeOptionsOnStore(t, 'MongoDB', async () => {
   const client = await new MongoClient(MONGODB_URL).connect()
   return { store: mongoStore({ db: client.db('hitlimit_test') }), close: () => client.close() }
 }, at(MONGODB_URL, 27017))
+describeOptionsOnStore(t, 'DynamoDB', async () => {
+  const { DynamoDBClient } = await import('@aws-sdk/client-dynamodb')
+  const { dynamoStore } = await import('../../src/stores/dynamo.js')
+  const client = new DynamoDBClient({ endpoint: DYNAMODB_URL, region: 'us-east-1', credentials: { accessKeyId: 'test', secretAccessKey: 'test' } })
+  return { store: dynamoStore({ client, tableName: 'hitlimit_options', createTable: true, timeout: 10_000 }), close: () => client.destroy() }
+}, at(DYNAMODB_URL, 8000))
+describeOptionsOnStore(t, 'etcd', async () => {
+  const { Etcd3 } = await import('etcd3')
+  const { etcdStore } = await import('../../src/stores/etcd.js')
+  const client = new Etcd3({ hosts: ETCD_URL })
+  return { store: etcdStore({ client }), close: () => client.close() }
+}, at(ETCD_URL, 2379))
+describeOptionsOnStore(t, 'Memcached', async () => {
+  const { MemcacheClient } = await import('memcache-client')
+  const { memcachedStore } = await import('../../src/stores/memcached.js')
+  const client = new MemcacheClient({ server: MEMCACHED_URL })
+  return { store: memcachedStore({ client }), close: () => client.shutdown() }
+}, at(`tcp://${MEMCACHED_URL}`, 11211))
