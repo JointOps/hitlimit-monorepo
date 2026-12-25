@@ -93,6 +93,10 @@ const info = await fetch.get('203.0.113.7')   // null: nothing stored`}</code></
     </tbody>
   </table>
 
+  <h3 id="points">penalty() and reward()</h3>
+
+  <p>New in 2.1, in the same places as <code>get</code> and <code>reset</code>: <code>penalty(keyOrRequest, points?)</code> uses up points of a client's limit without a request, <code>reward(keyOrRequest, points?)</code> gives them back. See <a href="/docs/configuration/points">Penalty and Reward</a>.</p>
+
   <h3 id="consume">Limit without a request</h3>
 
   <p>A background job or a queue worker has a key but no request. <code>consume(key, options?)</code> counts that key as a request resolving to it would be counted, and answers <code>&#123; allowed, info &#125;</code>; requests and <code>consume</code> share one count. It is on every limiter above (Elysia: <code>plugin.hitlimit.consume(key)</code>).</p>
@@ -105,7 +109,7 @@ const { allowed, info } = await sends.consume(\`tenant:\${job.tenantId}\`, { cos
 if (!allowed) return { retryAfter: info?.resetIn ?? 60 }   // seconds; put the job back`}</code></pre>
   </div>
 
-  <p>The same key rules as a string passed to <code>get</code> (the top-level <code>limit</code> and <code>window</code>, not <code>tiers</code>), and the same <code>algorithm</code>, <code>limits</code>, <code>ban</code>, <code>fallback</code> and <code>queue</code> as a request. <code>key</code>, <code>skip</code>, <code>tier</code> and a <code>cost</code> function are never called; <code>cost</code> must be a whole number of at least 1 (default: the limiter's numeric <code>cost</code>, else 1). When the store fails, <code>info</code> is <code>null</code> and the call is allowed unless the <code>onStoreError</code> passed to <code>consume</code> returns <code>'deny'</code>; on a limiter with its own <code>onStoreError</code> (written for a request) <code>consume</code> throws a <code>ConfigError</code> until you pass one. Every detail: <a href="/docs/api/hitlimit#consume">Limit without a request</a> in the Node.js API.</p>
+  <p>The same key rules as a string passed to <code>get</code> (the top-level <code>limit</code> and <code>window</code>, not <code>tiers</code>), and the same <code>algorithm</code>, <code>limits</code>, <code>ban</code>, <code>fallback</code> and <code>queue</code> as a request. <code>key</code>, <code>skip</code>, <code>tier</code> and a <code>cost</code> function are never called; <code>cost</code> must be a whole number of at least 1 (default: the limiter's numeric <code>cost</code>, else 1). When the store fails, <code>info</code> is <code>null</code> and the call is allowed unless the <code>onStoreError</code> passed to <code>consume</code> returns <code>'deny'</code>; on a limiter with its own <code>onStoreError</code> (written for a request) <code>consume</code> throws a <code>ConfigError</code> until you pass one.</p>
 
   <div class="code-block">
     <div class="code-header">

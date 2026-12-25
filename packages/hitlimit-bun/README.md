@@ -158,6 +158,11 @@ Swap one option; the rest of your config stays the same.
 | Drizzle (new in 2.1) | `/stores/drizzle` | `drizzle-orm` + `pg` / `mysql2` (SQLite: `bun:sqlite`) | apps on Drizzle ORM: Postgres, MySQL or SQLite through your `db` |
 | Prisma (new in 2.1) | `/stores/prisma` | `@prisma/client` 7 + driver adapter | apps on Prisma: Postgres, MySQL or SQLite through your `PrismaClient` |
 | Upstash | `/stores/upstash` | none (`fetch`) | serverless, over the REST API |
+| DynamoDB (new in 2.1) | `/stores/dynamo` | `@aws-sdk/client-dynamodb` | AWS and Lambda, one table |
+| etcd (new in 2.1) | `/stores/etcd` | `etcd3` | etcd is what you have and traffic is moderate |
+| Memcached (new in 2.1) | `/stores/memcached` | `memcache-client` | one Memcached server; counts may be evicted |
+| Cluster (new in 2.1) | `/stores/cluster` | none | one count for all worker processes of one machine |
+| Multi-region (new in 2.1) | `/stores/multi-region` | the regions' stores | one limit across regions, answered by the nearest store |
 
 Import paths start with `@joint-ops/hitlimit-bun`. Every algorithm, `cost`, `limits` and bans work on every built-in store. (Cloudflare Durable Objects are in the Node.js package, [`@joint-ops/hitlimit`](https://www.npmjs.com/package/@joint-ops/hitlimit).)
 
@@ -167,6 +172,8 @@ import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
 import { postgresStore } from '@joint-ops/hitlimit-bun/stores/postgres'
 import { drizzleStore } from '@joint-ops/hitlimit-bun/stores/drizzle'
 import { prismaStore } from '@joint-ops/hitlimit-bun/stores/prisma'
+import { dynamoStore } from '@joint-ops/hitlimit-bun/stores/dynamo'
+import { clusterStore } from '@joint-ops/hitlimit-bun/stores/cluster'
 
 hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) }, handler)
 hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) }, handler)
@@ -174,6 +181,8 @@ hitlimit({ store: redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379
 hitlimit({ store: postgresStore({ url: process.env.DATABASE_URL }) }, handler) // or { client: new SQL(...) }
 hitlimit({ store: drizzleStore({ db }) }, handler)              // a drizzle() database
 hitlimit({ store: prismaStore({ client: prisma, dialect: 'postgres' }) }, handler)
+hitlimit({ store: dynamoStore({ client, tableName: 'rate-limits' }) }, handler)
+hitlimit({ store: clusterStore() }, handler)                    // clusterPrimary() in the primary
 ```
 
 Every store's options: [Bun stores docs](https://hitlimit.jointops.dev/docs/bun/api/stores).
@@ -197,6 +206,15 @@ hitlimit({ skip: (req) => new URL(req.url).pathname === '/health' }, handler)
 // 5 failed logins per 15 minutes; successful ones are refunded
 hitlimit({ limit: 5, window: '15m', skipSuccessfulRequests: true }, handler)
 
+// New in 2.1: a limit per request, allow and block lists, longer repeat bans
+hitlimit({ limit: async (req) => (await getPlan(req)).limit, window: '1h' }, handler)
+hitlimit({ allowList: ['10.0.0.0/8'], blockList: ['198.51.100.0/24'] }, handler)
+hitlimit({
+  ban: { threshold: 5, duration: '10m', backoff: 2, maxDuration: '1d' },
+  onBan: ({ key, duration }) => console.warn(`${key} banned for ${duration} ms`),
+  blockCache: true                                      // blocked clients answered from memory
+}, handler)
+
 // Wait instead of 429; keep limiting while the store is down
 hitlimit({ limit: 10, window: '1s', queue: { maxWait: '2s', maxQueue: 20 } }, handler)
 hitlimit({ store: redisStore({ url }), fallback: true }, handler)
@@ -213,7 +231,25 @@ Bun.serve({ fetch })
 
 await fetch.get(req, server)      // { limit, remaining, resetIn, ... } or null, without counting
 await fetch.reset('203.0.113.7')  // clears the count, ban and violations
+await fetch.penalty('203.0.113.7', 10)  // new in 2.1: use up 10 points; reward() gives them back
 ```
+
+### WebSocket messages
+
+New in 2.1. `limitMessages` limits what a client sends after it connects, with the same options and stores; messages over the limit never reach your handler:
+
+```typescript
+import { limitMessages } from '@joint-ops/hitlimit-bun/ws'   // Hono: from '@joint-ops/hitlimit-bun/hono'
+
+Bun.serve({
+  fetch: (req, server) => server.upgrade(req) ? undefined : new Response('Expected a WebSocket'),
+  websocket: limitMessages({ limit: 20, window: '10s' }, {
+    message(ws, message) { ws.send(message) }                // onLimit: 'close' closes the socket instead of dropping
+  })
+})
+```
+
+[WebSocket docs](https://hitlimit.jointops.dev/docs/adapters/websocket).
 
 ### Limit without a request
 
@@ -298,7 +334,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 | Library | Works with | Stores built in |
 |---------|-----------|-----------------|
-| **hitlimit-bun** | Bun.serve, Elysia, Hono | the 12 above |
+| **hitlimit-bun** | Bun.serve, Elysia, Hono | the 17 above |
 | elysia-rate-limit | Elysia | in-memory LRU (5,000 entries by default); custom context interface |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 | rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |

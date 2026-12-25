@@ -2,10 +2,11 @@
 
 > Rate limiting for Node.js and Bun (fixed window, sliding window, token bucket), by JointOps. MIT licensed.
 > Adapters for Express, Fastify, Hono, NestJS, Koa, h3 (v1 and v2, so Nuxt), the Node.js http module,
-> Web Request/Response handlers, Bun.serve and Elysia; 13 stores (memory, SQLite,
-> Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle and Prisma
-> (new in 2.1), Upstash REST for edge runtimes, Cloudflare Durable Objects on
-> Node.js/Workers; 12 on Bun, which has no Durable Objects store). The only runtime
+> Web Request/Response handlers, Bun.serve and Elysia, and WebSocket messages; 18 stores
+> (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash
+> REST for edge runtimes, Cloudflare Durable Objects on Node.js/Workers, and new in 2.1
+> Drizzle, Prisma, DynamoDB, etcd, Memcached, cluster workers / PM2 and multi-region;
+> 17 on Bun, which has no Durable Objects store). The only runtime
 > dependency is the project's own types package; frameworks and drivers are
 > optional peer dependencies.
 
@@ -26,6 +27,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - Defaults: limit 100, window '1m', memory store, onStoreError allows the request (fails open); key = client IP from the framework or socket (Hono: the server's connection address); the Web adapter has no socket and reads the first X-Forwarded-For entry, with a warning, until trustProxy or key is set. Behind a proxy set trustProxy (a number of proxies, or 'cloudflare' | 'vercel' | 'fly' | 'aws'). IPv6 clients are counted by their /56 network in the default key (ipv6Subnet: a prefix length, or false for full addresses)
 - Algorithms: fixed window (default), `algorithm: 'sliding-window'`, `algorithm: 'token-bucket'` (optional `burst`), on every built-in store; weighted requests with `cost`; several limits on one route with `limits: [...]`
 - Count only failed (or successful) responses with `skipSuccessfulRequests` / `skipFailedRequests`; read or clear a client with `limiter.get(keyOrReq)` / `limiter.reset(keyOrReq)`; count a key without a request (server action, job, worker) with `limiter.consume(key, { cost?, onStoreError? })`
+- New in 2.1: `limit` as a function of the request; `allowList` / `blockList` (IPs, CIDR ranges, keys or a function); `ban` with `backoff` and `onBan`; `blockCache`; `limiter.penalty(keyOrReq, points)` / `limiter.reward(keyOrReq, points)`; `limitMessages` for WebSocket messages
 - Resilience: `fallback: true` keeps limiting in memory while the store is down (circuit breaker, `fallbackRetry`); `queue: true` makes requests over the limit wait for a slot instead of getting a 429
 - Redis Cluster: supported by the Redis store (`cluster` option or an ioredis `Cluster`), tested on a Redis 7 cluster (the repository has no Valkey cluster setup)
 - Young project with a small community; see Evaluating hitlimit for what to check
@@ -51,11 +53,12 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [h3](https://hitlimit.jointops.dev/docs/adapters/h3.md): Handler from @joint-ops/hitlimit/h3 for h3 v1 (>= 1.8) and v2
 - [Nuxt and Nitro](https://hitlimit.jointops.dev/docs/adapters/nuxt.md): The h3 handler as a Nitro server/middleware file in Nuxt 3/4
 - [Web Request/Response](https://hitlimit.jointops.dev/docs/adapters/web.md): createHitLimit() / withHitLimit() from @joint-ops/hitlimit/web for Next.js route handlers, Remix, SvelteKit, Astro, Deno, Cloudflare Workers
+- [WebSocket Messages](https://hitlimit.jointops.dev/docs/adapters/websocket.md): New in 2.1. limitMessages() limits the messages a client sends: ws (@joint-ops/hitlimit/ws), Hono, and Bun.serve (@joint-ops/hitlimit-bun/ws); drop, close or your own answer; not Socket.IO or Elysia's ws
 
 ## Bun (@joint-ops/hitlimit-bun)
 - [Bun.serve](https://hitlimit.jointops.dev/docs/bun/bun-serve.md): hitlimit(options, handler) and createHitLimit() with Bun.serve
 - [Elysia](https://hitlimit.jointops.dev/docs/bun/elysia.md): Plugin from @joint-ops/hitlimit-bun/elysia
-- [hitlimit() API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/hitlimit.md): Signatures, options, check(), get(), reset(), consume(), refund()
+- [hitlimit() API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/hitlimit.md): Signatures, options, check(), get(), reset(), consume(), penalty(), reward(), refund()
 - [Stores API (Bun)](https://hitlimit.jointops.dev/docs/bun/api/stores.md): Store functions on Bun, including bun:sqlite
 - [Examples (Bun)](https://hitlimit.jointops.dev/docs/bun/examples.md): Bun.serve, Elysia and Hono patterns
 - [SaaS API (Bun)](https://hitlimit.jointops.dev/docs/bun/examples/saas.md): Tiered limits by plan on Bun
@@ -64,7 +67,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 ## Configuration
 - [All Options](https://hitlimit.jointops.dev/docs/configuration/options.md): Every option with its default
 - [Time Windows](https://hitlimit.jointops.dev/docs/configuration/window.md): '30s', '15m', '1h', '1d' or milliseconds; fixed-window behaviour
-- [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans
+- [Tiered Limits](https://hitlimit.jointops.dev/docs/configuration/tiered.md): tiers and tier options for free/pro/enterprise plans; limit as a function of the request (new in 2.1)
 - [Algorithms](https://hitlimit.jointops.dev/docs/configuration/algorithm.md): fixed window, sliding window, token bucket (burst); which one to pick
 - [Several Limits](https://hitlimit.jointops.dev/docs/configuration/limits.md): limits: [...] rules (e.g. 5/s and 100/min) on one route; headers describe the rule with the least left
 - [Request Cost](https://hitlimit.jointops.dev/docs/configuration/cost.md): cost: a number or (req) => number; requests that do not fit are blocked without being counted
@@ -74,7 +77,10 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Custom Keys](https://hitlimit.jointops.dev/docs/configuration/custom-key.md): Limit by user ID, API key, IP or composite keys
 - [Custom Responses](https://hitlimit.jointops.dev/docs/configuration/custom-response.md): The 429 JSON body
 - [Headers](https://hitlimit.jointops.dev/docs/configuration/headers.md): RateLimit-*, X-RateLimit-*, Retry-After and ban headers; IETF draft 6/7/8 RateLimit and RateLimit-Policy
-- [Skip and Allowlist](https://hitlimit.jointops.dev/docs/configuration/skip.md): Bypass the limiter for some requests
+- [Skip](https://hitlimit.jointops.dev/docs/configuration/skip.md): Bypass the limiter for some requests
+- [Allow and Block Lists](https://hitlimit.jointops.dev/docs/configuration/lists.md): New in 2.1. allowList / blockList: IP addresses, CIDR ranges, keys or a function; blockResponse (default 403)
+- [Bans](https://hitlimit.jointops.dev/docs/configuration/bans.md): ban threshold and duration; new in 2.1: backoff / maxDuration for longer repeat bans, onBan, blockCache (blocked keys answered from memory)
+- [Penalty and Reward](https://hitlimit.jointops.dev/docs/configuration/points.md): New in 2.1. limiter.penalty() / limiter.reward(): use up or give back points without a request
 
 ## Stores
 - [Stores Overview](https://hitlimit.jointops.dev/docs/stores/overview.md): Choosing a store, migrating between stores
@@ -89,6 +95,11 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [MySQL Store](https://hitlimit.jointops.dev/docs/stores/mysql.md): mysql2, INSERT ... ON DUPLICATE KEY UPDATE
 - [Drizzle Store](https://hitlimit.jointops.dev/docs/stores/drizzle.md): New in 2.1. Counts through a Drizzle ORM database (tested with node-postgres, mysql2, better-sqlite3; bun:sqlite on Bun) with raw SQL, in the tables of the Postgres/MySQL/SQLite store; works inside your own transaction on Postgres and MySQL
 - [Prisma Store](https://hitlimit.jointops.dev/docs/stores/prisma.md): New in 2.1. Counts through a PrismaClient (tested with Prisma 7 and the driver adapters pg, mariadb, libsql) with raw queries, in the same tables; dialect option required; works inside your own $transaction
+- [DynamoDB Store](https://hitlimit.jointops.dev/docs/stores/dynamo.md): New in 2.1. Conditional writes to one table through @aws-sdk/client-dynamodb v3; optional table creation; app clock (tested on DynamoDB Local, not the hosted service)
+- [etcd Store](https://hitlimit.jointops.dev/docs/stores/etcd.md): New in 2.1. Transactions on key revisions through etcd3; for moderate traffic; app clock (tested on a single node)
+- [Memcached Store](https://hitlimit.jointops.dev/docs/stores/memcached.md): New in 2.1. Atomic incr, compare-and-swap for the rest, through memcache-client on one server; Memcached may evict counts and bans
+- [Cluster Store](https://hitlimit.jointops.dev/docs/stores/cluster.md): New in 2.1. One count for the processes of one machine, without a database: Node.js cluster workers, PM2 cluster mode, Bun's cluster
+- [Multi-Region Store](https://hitlimit.jointops.dev/docs/stores/multi-region.md): New in 2.1. Counts every request in a store per region; the nearest answers (wait: 'first') or the strictest (wait: 'all')
 - [Upstash Store](https://hitlimit.jointops.dev/docs/stores/upstash.md): Upstash Redis over REST with fetch only; no dependencies; meant for Workers, Deno, Vercel Edge (tested on Node.js, Bun and workerd against a REST emulator; not on Deno, Vercel Edge or the hosted service)
 - [Cloudflare Durable Objects Store](https://hitlimit.jointops.dev/docs/stores/cloudflare.md): One Durable Object per key, exact counts, no external database; wrangler config and Worker example (Node.js package)
 - [Custom Stores](https://hitlimit.jointops.dev/docs/stores/custom.md): Implement hit() and reset() for any backend
@@ -111,7 +122,7 @@ the same path without `.md`. The whole reference in one file: https://hitlimit.j
 - [Cinema Booking](https://hitlimit.jointops.dev/docs/examples/cinema.md): Seat selection and ticket purchase
 
 ## API Reference
-- [hitlimit() (Node.js)](https://hitlimit.jointops.dev/docs/api/hitlimit.md): Signature, options, return value, get(), reset() and consume() per adapter
+- [hitlimit() (Node.js)](https://hitlimit.jointops.dev/docs/api/hitlimit.md): Signature, options, return value, get(), reset(), consume(), penalty() and reward() per adapter
 - [Store API](https://hitlimit.jointops.dev/docs/api/stores.md): HitLimitStore interface and built-in stores
 - [TypeScript Types](https://hitlimit.jointops.dev/docs/api/types.md): HitLimitOptions, HitLimitInfo, HitLimitStore, HeadersConfig
 

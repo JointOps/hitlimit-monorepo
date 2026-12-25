@@ -27,7 +27,7 @@ Limitations" below and in full at https://hitlimit.jointops.dev/docs/why-hitlimi
 | Current version | 2.0.0 |
 | License | MIT |
 | Runtime dependencies | 1: @joint-ops/hitlimit-types (the project's own types, no dependencies of its own) |
-| Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2), ORM clients (drizzle-orm, @prisma/client), loggers (pino, winston) |
+| Peer dependencies | All optional: frameworks (fastify with fastify-plugin, hono, @nestjs/*, koa, h3, ws, elysia), drivers (ioredis, better-sqlite3, pg, mongodb, mysql2, @aws-sdk/client-dynamodb, etcd3, memcache-client), pm2, ORM clients (drizzle-orm, @prisma/client), loggers (pino, winston) |
 | Algorithm | Fixed window (default), sliding window, token bucket |
 | Changelog | https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md |
 | GitHub | https://github.com/JointOps/hitlimit-monorepo |
@@ -228,14 +228,19 @@ hitlimit({
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| limit | number | 100 | Maximum requests per window |
+| limit | number \| (req) => number \| Promise<number> | 100 | Maximum requests per window; a function (new in 2.1; also on a tier and on a rule of limits) decides per request, after skip; fractions are rounded down; a negative number, NaN or a non-number is handled by onStoreError |
 | window | string \| number | '1m' | Time window: a string ('30s', '1m', '15m', '1h', '1d'; units s, m, h, d) or a number of milliseconds |
 | store | Store | memoryStore() | Storage backend |
 | key | (req) => string \| Promise<string> | client IP (adapter-specific, see below) | Function to identify the client |
 | skip | (req) => boolean \| Promise<boolean> | undefined | Skip rate limiting for certain requests |
 | tiers | object | undefined | Tier definitions for SaaS apps |
 | tier | (req) => string | undefined | Function to determine user's tier |
-| ban | { threshold, duration } | undefined | Auto-ban configuration for abuse |
+| ban | { threshold, duration, backoff?, maxDuration? } | undefined | Auto-ban configuration for abuse; backoff (new in 2.1, a number above 1, needs maxDuration) makes each further ban that many times longer, up to maxDuration |
+| onBan | ({ key, duration, expiresAt }, req) => void | undefined | New in 2.1. Called once per ban, not awaited; req is undefined when consume(key) caused it; needs ban |
+| blockCache | boolean \| { maxKeys } | unset (off) | New in 2.1. Blocked keys (with ban: banned keys) are answered from this process's memory until the block ends (maxKeys 10,000). Not with queue, limits, skipSuccessfulRequests or skipFailedRequests (ConfigError) |
+| allowList | string[] \| (req, key) => boolean \| Promise<boolean> | undefined | New in 2.1. Never limited: IP addresses and CIDR ranges (matched against the client address, see trustProxy), other strings (equal to the key), or a function. Not counted, no headers |
+| blockList | as allowList | undefined | New in 2.1. Always refused with blockResponse, without counting or a store call; wins over allowList |
+| blockResponse | { status?, body? } | { status: 403, body: { hitlimit: true, message: 'Forbidden' } } | New in 2.1. The answer for blockList: status 400-599, body an object or a function of info |
 | group | string \| (req) => string | undefined | Namespaces the key as group:<id>:<key> |
 | response | object \| (info) => object | { hitlimit: true, message: 'Whoa there! Rate limit exceeded.' } | 429 body |
 | trustProxy | boolean \| number \| 'cloudflare' \| 'vercel' \| 'fly' \| 'aws' | unset (connection address) | Where the default key reads the client address behind a proxy: n = the n-th X-Forwarded-For entry from the right (true = 1); a platform = CF-Connecting-IP, X-Vercel-Forwarded-For, Fly-Client-IP, right-most X-Forwarded-For. Missing/malformed header falls back to the connection address, else 'unknown'. Ignored when key is set; invalid value throws ConfigError |
@@ -344,6 +349,36 @@ await limiter.consume(`tenant:${id}`, { cost: 5, onStoreError: (error, key) => '
 - cost: whole number >= 1 (default: the limiter's numeric cost, else 1), else ConfigError; a cost above what is left is refused and counts nothing
 - Store error: info null, allowed unless consume's own onStoreError returns 'deny' (it gets (error, key)). A limiter with its own onStoreError (written for a request): consume throws ConfigError unless onStoreError is passed to consume
 - Where: every limiter with get/reset; NestJS HitLimitService.consume(key, options?, route?) (unknown route: ConfigError); Web: get/reset/consume with a string need no context argument
+
+## penalty() and reward() (new in 2.1)
+
+```typescript
+await limiter.penalty(req, 10)                  // use up 10 points of the client's limit
+await limiter.reward('203.0.113.7')             // give 1 point back, by key
+await limiter.penalty('user:42', 5, { tier: 'pro' })  // with tiers and a string key: name the tier
+```
+
+- In the same places as get and reset. Fixed window: a penalty counts past the limit too; sliding window and token bucket: at most what is left. A reward never goes below nothing used
+- Not a violation (does not count towards ban); with limits they apply to every rule; with a limit function pass the request
+- Reject when the store fails (onStoreError is not asked); with fallback they go to the fallback store
+
+## WebSocket messages: limitMessages (new in 2.1)
+
+```typescript
+import { limitMessages } from '@joint-ops/hitlimit/ws'      // the ws package, Node.js
+limitMessages(wss, { limit: 20, window: '10s', onLimit: 'close' })
+
+import { limitMessages } from '@joint-ops/hitlimit-bun/ws'  // Bun.serve
+Bun.serve({ fetch, websocket: limitMessages({ limit: 20, window: '10s' }, { message(ws, message) {} }) })
+
+import { limitMessages } from '@joint-ops/hitlimit/hono'    // Hono (Bun: @joint-ops/hitlimit-bun/hono)
+app.get('/ws', upgradeWebSocket(limitMessages({ limit: 20, window: '10s' }, (c) => ({ onMessage(event, ws) {} }))))
+```
+
+- Messages over the limit never reach the handler; the others arrive in order. onLimit: 'drop' (default), 'close' (code 1008) or (socket, info) => void
+- Takes the limiter's options (store, algorithm, limits, tiers, ban, lists, fallback); key, skip, limit and cost functions get the socket; headers, response, blockResponse, queue, skipSuccessfulRequests, skipFailedRequests and isFailure are a ConfigError. Default key: the client address, so all connections of a client share one count
+- Bun.serve has no trustProxy here (its handlers do not get the upgrade request): use key with ws.data
+- Not supported: Socket.IO and Elysia's ws. Connection attempts are HTTP requests: limit those with the HTTP adapter
 
 ## Storage Backends
 
@@ -490,6 +525,78 @@ app.use(hitlimit({
 }))
 ```
 
+### DynamoDB Store (new in 2.1)
+- One DynamoDB table (string partition key pk, no sort key, TTL on expiresAt) through a DynamoDBClient from the AWS SDK v3; a fixed-window request is one conditional UpdateItem (two when it starts a window), everything else a consistent read and a conditional write
+- Import: dynamoStore from @joint-ops/hitlimit/stores/dynamo (Node.js) or @joint-ops/hitlimit-bun/stores/dynamo (Bun)
+- Options: client (required; never closed by the store), tableName (required), createTable (false; true creates the table on first use, and calls until it is ready fail with a StoreError after timeout), keyPrefix ('hitlimit:', at most 1,024 bytes), timeout (2000 ms)
+- Expired items that TTL has not deleted yet count as absent. Windows, bans and refills follow the app server's clock: keep clocks synchronized
+- One key is one partition: DynamoDB throttles a very busy key, and throttled calls are StoreErrors. Conflicting writers retry up to 50 times, then StoreError
+- Tested on DynamoDB Local 3.3.2 (an emulator); not on the hosted service, DAX or global tables
+- Requires: @aws-sdk/client-dynamodb (>=3.0.0) peer dependency
+```typescript
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { dynamoStore } from '@joint-ops/hitlimit/stores/dynamo'
+hitlimit({ store: dynamoStore({ client: new DynamoDBClient({ region: 'eu-west-1' }), tableName: 'rate-limits' }) })
+```
+
+### etcd Store (new in 2.1)
+- Reads a key and writes it in a transaction that compares its revision; keys that expire at about the same time share a lease
+- Import: etcdStore from @joint-ops/hitlimit/stores/etcd (Node.js) or @joint-ops/hitlimit-bun/stores/etcd (Bun)
+- Options: client (required, an Etcd3; never closed by the store), keyPrefix ('hitlimit:'), timeout (2000 ms)
+- Every counted request ends in a write through etcd's consensus log and a new revision: for moderate traffic, with automatic compaction on. App server's clock, as for DynamoDB
+- Tested on a single etcd 3.6 node with etcd3 1.1.2; not on a multi-node cluster
+- Requires: etcd3 (>=1.1.0) peer dependency
+```typescript
+import { Etcd3 } from 'etcd3'
+import { etcdStore } from '@joint-ops/hitlimit/stores/etcd'
+hitlimit({ store: etcdStore({ client: new Etcd3({ hosts: 'http://127.0.0.1:2379' }) }) })
+```
+
+### Memcached Store (new in 2.1)
+- A fixed-window request is one atomic incr (plus an add when it starts a window); sliding window, token bucket, bans and refunds use gets and cas
+- Import: memcachedStore from @joint-ops/hitlimit/stores/memcached (Node.js) or @joint-ops/hitlimit-bun/stores/memcached (Bun)
+- Options: client (required, a MemcacheClient for one server; several servers are a ConfigError; never closed by the store), keyPrefix ('hitlimit:', at most 100 printable ASCII characters), timeout (2000 ms)
+- A restart clears counts and bans, and a full server evicts them early. App server's clock, as for DynamoDB
+- Tested on Memcached 1.6 with memcache-client 1.0.5; not on hosted services such as ElastiCache
+- Requires: memcache-client (>=1.0.0) peer dependency
+```typescript
+import { MemcacheClient } from 'memcache-client'
+import { memcachedStore } from '@joint-ops/hitlimit/stores/memcached'
+hitlimit({ store: memcachedStore({ client: new MemcacheClient({ server: '127.0.0.1:11211' }) }) })
+```
+
+### Cluster Store (new in 2.1)
+- One count for the processes of one machine, without a database: workers send each store call to the primary process, which keeps the counts in memory
+- Import: clusterStore and clusterPrimary from @joint-ops/hitlimit/stores/cluster (Node.js) or @joint-ops/hitlimit-bun/stores/cluster (Bun)
+- clusterPrimary({ maxKeys?, pm2? }) once in the primary (returns { ready, stop }); clusterStore({ timeout? = 1000, keyPrefix? = '' }) in the workers. Limiters that must not share counts for the same key need different keyPrefixes
+- PM2 cluster mode (Node.js): run clusterPrimary({ pm2 }) in one separate process that is not in cluster mode; each PM2 app has its own counts
+- No answer within timeout: StoreError (onStoreError / fallback). Counts and bans are lost when the primary restarts; other machines are not included
+- Tested with Node.js cluster, Bun's cluster and PM2 7.1.4 (checked by hand on 5.0.0 and 6.0.14); PM2 with apps on Bun is not tested
+```typescript
+import cluster from 'node:cluster'
+import { clusterPrimary, clusterStore } from '@joint-ops/hitlimit/stores/cluster'
+
+if (cluster.isPrimary) {
+  clusterPrimary()
+  for (let i = 0; i < 4; i++) cluster.fork()
+} else {
+  app.use(hitlimit({ limit: 100, window: '1m', store: clusterStore() }))
+}
+```
+
+### Multi-Region Store (new in 2.1)
+- Wraps two or more stores (any kinds, one per region) and counts every request in all of them
+- Import: multiRegionStore from @joint-ops/hitlimit/stores/multi-region (Node.js) or @joint-ops/hitlimit-bun/stores/multi-region (Bun)
+- Options: stores (required, two or more), wait ('first', default: the first answer decides, the others count in the background, so a client using two regions at once can get slightly more than limit; 'all': the strictest answer, as slow as the slowest region), logger
+- A region that fails is skipped, logged once per outage, and the hits it missed are not replayed; when all fail, StoreError. reset, bans, penalty, reward and refunds go to every region and wait for all
+- The store supports what every member supports; onBan with wait: 'first' is not guaranteed to run exactly once per ban
+- Tested with two and three members on one machine; not between real regions
+```typescript
+import { multiRegionStore } from '@joint-ops/hitlimit/stores/multi-region'
+import { redisStore } from '@joint-ops/hitlimit/stores/redis'
+hitlimit({ store: multiRegionStore({ stores: [redisStore({ url: process.env.REDIS_EU }), redisStore({ url: process.env.REDIS_US })] }) })
+```
+
 ### Upstash Store (edge runtimes)
 ```typescript
 import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'      // Bun: '@joint-ops/hitlimit-bun/stores/upstash'
@@ -544,19 +651,19 @@ new_sqlite_classes = ["HitLimitDurableObject"]
 - hit(key, windowMs, limit, cost = 1): cost is an integer. cost > 0 adds it (an unknown or expired key starts a new window with count = cost); cost 0 returns the live window's { count, resetAt } unchanged; cost < 0 is a refund that subtracts from a live window, never below 0, keeping resetAt. For 0 and negative costs an unknown or expired key returns { count: 0, resetAt: now + windowMs } and creates nothing
 - peek(key): the live window's { count, resetAt }, or null when the key was never hit, has expired or was reset; never creates or changes anything
 - supportsCost: true declares that hit() honours cost as above
-- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
+- Every built-in store (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster; multi-region when all its members do) has peek and supportsCost: true. A custom store written for 1.x keeps working; a feature that needs cost or peek throws ConfigError at start-up with such a store, naming the feature and what to add
 
 ### Store interface: hitBucket (token bucket)
 - hitBucket(key, capacity, refillPerMs, cost) => { allowed, tokens, retryAfterMs }, atomic. The bucket starts full (capacity tokens), refills continuously at refillPerMs tokens per ms (fractional tokens kept), never above capacity
 - cost > 0: allowed when tokens >= cost, then taken; a denied request takes nothing. cost 0 reads (never creates or changes anything). cost < 0 puts tokens back, never above capacity. cost > capacity: always denied with retryAfterMs = ceil(capacity / refillPerMs) (a full refill; finite)
 - tokens: left after the call, unrounded (floor it for display). retryAfterMs: 0 when allowed, else whole ms (>= 1) until the bucket holds cost tokens
-- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:bucket with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm), and the Drizzle and Prisma stores (as the SQL store of their database); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:bucket with a TTL), Postgres (one upsert), MySQL (one upsert in a transaction), MongoDB (one pipeline update), Cloudflare Durable Objects (in the key's object, removed by its cleanup alarm), the Drizzle and Prisma stores (as the SQL store of their database), DynamoDB, etcd and Memcached (read, then a conditional write; the app server's clock), and cluster (in the primary's memory); SQL and MongoDB use the server clock and a new <prefix>_buckets table or collection created by the usual setup. State is separate from hit() counters, expires once full again, and is cleared by reset(key). A custom store without hitBucket makes algorithm: 'token-bucket' throw ConfigError at start-up
 
 ### Store interface: hitSliding and banExpiresAt
 - hitSliding(key, windowMs, limit, cost, window?) => { allowed, current, previous, window, elapsedMs }, atomic, optional. window = floor(now / windowMs); current and previous are the counts of that window and the one before; elapsedMs = now - window * windowMs. Allowed when floor(previous * (1 - elapsedMs / windowMs) + current + cost) <= limit; then cost is added to current, a denied request counts nothing (current excludes cost)
 - cost 0 reads (never creates anything). cost < 0 refunds from the window passed as window (the one a counted request returned): from current if it is still the current window, from previous after one rollover, nothing if older; never below 0
 - A change of windowMs for a key starts it over. State is separate from hit() counters and cleared by reset(key)
-- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:sliding), Postgres (one upsert, clock_timestamp()), MongoDB (one pipeline update, $$NOW), Cloudflare Durable Objects, and the Drizzle and Prisma stores on Postgres and SQLite; SQL and MongoDB use a new <prefix>_sliding table or collection created by the usual setup. MySQL and custom stores without it use the hit + peek counter (peek and supportsCost still required at start-up)
+- Built in on memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Upstash (one Lua script, server TIME, hash at <keyPrefix>{<key>}:sliding), Postgres (one upsert, clock_timestamp()), MongoDB (one pipeline update, $$NOW), Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster, and the Drizzle and Prisma stores on Postgres and SQLite; SQL and MongoDB use a new <prefix>_sliding table or collection created by the usual setup. MySQL and custom stores without it use the hit + peek counter (peek and supportsCost still required at start-up)
 - banExpiresAt(key) => ms timestamp when the ban ends, or null; optional, on every built-in store. Used instead of isBanned (one read), so Retry-After for a banned client is the time left; a custom store with only isBanned reports the full ban duration
 
 ## Framework Support Matrix
@@ -651,36 +758,36 @@ later releases may differ. Dependency counts are `dependencies` in package.json,
 https://hitlimit.jointops.dev/docs/comparison
 
 ### vs express-rate-limit (tested 8.7.6, MIT, 2 dependencies: debug and ip-address, Express only)
-- express-rate-limit has, hitlimit does not: a limit function, handler/statusCode/requestPropertyName/identifier/validate options, a much larger community (both group IPv6 clients by /56 in the default key: ipv6Subnet)
-- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 13 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
+- express-rate-limit has, hitlimit does not: handler/statusCode/requestPropertyName/identifier/validate options, a much larger community (both take a limit function; both group IPv6 clients by /56 in the default key: ipv6Subnet)
+- hitlimit has, express-rate-limit does not: the same options on 9 other frameworks and Bun, 18 built-in stores, sliding window and token bucket, cost, limits, queue, fallback, named tiers, bans, groups, '15m' windows
 - Store failure default differs: express-rate-limit blocks (passOnStoreError: false); hitlimit allows (onStoreError: () => 'allow')
 - Swap: `rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 })` <-> `hitlimit({ window: '15m', limit: 100 })`; keyGenerator -> key; 429 body and stores differ
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
 ### vs rate-limiter-flexible (tested 11.8.0, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: penalty/reward/block/set (both have weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), Memcached, DynamoDB, etcd, Node cluster and PM2 backends, BurstyRateLimiter, RateLimiterUnion, allow/deny-list and timeout wrappers, in-memory blocking (both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
-- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle and Prisma)
+- rate-limiter-flexible has, hitlimit does not: set and block methods (both have penalty and reward, and weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), BurstyRateLimiter, RateLimiterUnion, a timeout wrapper (both have allow and deny lists: its wrapper / allowList and blockList; both answer blocked keys from memory: in-memory blocking / blockCache; both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
+- hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle, Prisma, DynamoDB, etcd, Memcached, Node cluster and PM2)
 - rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window' and 'token-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
 
 ### vs @nestjs/throttler (tested 6.8.0, MIT, 0 dependencies, NestJS only)
-- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, limit/ttl/blockDuration as functions, seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
+- @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, ttl/blockDuration as functions (both take a limit function), seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
 - hitlimit has, @nestjs/throttler does not: built-in Redis/Postgres/MongoDB/MySQL and other stores (throttler's Redis/MongoDB storage are community packages), tiers, groups, RateLimit-* headers alongside X-RateLimit-*, a choice of algorithm including token bucket, cost, skipSuccessfulRequests/skipFailedRequests, queue, fallback, use outside NestJS
 
 ### vs hono-rate-limiter (tested 0.5.5, MIT, 0 dependencies, Hono only)
-- hono-rate-limiter has, hitlimit does not: webSocketLimiter, Cloudflare rate limit binding option, unstorage-backed store, limit function
+- hono-rate-limiter has, hitlimit does not: Cloudflare rate limit binding option, unstorage-backed store (both limit WebSocket messages: webSocketLimiter / limitMessages; both take a limit function)
 - hitlimit has: dedicated SQLite/Postgres/MongoDB/MySQL/Cloudflare Durable Objects stores (hono-rate-limiter ships memory, Redis and unstorage stores), tiers, bans, groups, sliding window and token bucket, cost, queue, fallback
 
 ### vs elysia-rate-limit (tested 4.6.3, the line for Elysia 1.x; MIT, 2 dependencies, Elysia only)
-- elysia-rate-limit has, hitlimit does not: scoping ('global' | 'scoped'), max and duration as functions (both can refund failed requests: its countFailedRequest: false default, hitlimit's skipFailedRequests)
+- elysia-rate-limit has, hitlimit does not: scoping ('global' | 'scoped'), duration as a function (both take a limit function; both can refund failed requests: its countFailedRequest: false default, hitlimit's skipFailedRequests)
 - hitlimit has: shared stores (Redis, Postgres, MongoDB, MySQL, bun:sqlite, ...), tiers, bans, groups, sliding window and token bucket
 
 ## Evaluating hitlimit
 
 - License: MIT (LICENSE; "license" in each package.json)
-- Dependencies: one, @joint-ops/hitlimit-types; 14 optional peers in @joint-ops/hitlimit, 6 in @joint-ops/hitlimit-bun
-- Tests: about 1,050 vitest cases (packages/hitlimit/test) and about 900 bun:test cases (packages/hitlimit-bun/test), counted as `it(` calls in the test files. Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
-- CI (.github/workflows/ci.yml): Node.js 18/20/22 and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB and MySQL
+- Dependencies: one, @joint-ops/hitlimit-types; 21 optional peers in @joint-ops/hitlimit, 11 in @joint-ops/hitlimit-bun
+- Tests: about 1,400 vitest cases (packages/hitlimit/test) and about 1,240 bun:test cases (packages/hitlimit-bun/test), counted as `it(` calls in the test files. Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
+- CI (.github/workflows/ci.yml): Node.js 18/20/22 and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB, MySQL, Memcached, DynamoDB Local and etcd
 - Benchmarks: generated from benchmarks/results/ by benchmarks/scripts/generate-benchmark-data.ts; re-run with `pnpm install && pnpm benchmark:cli quick` (memory, SQLite) or `pnpm benchmark:cli all` (needs Docker); ties and losses are published with run-to-run spread
 - TypeScript: written in TypeScript, declarations shipped (dist/index.d.ts)
 - Store failure: fails open by default; set onStoreError: () => 'deny' to fail closed
@@ -694,11 +801,12 @@ https://hitlimit.jointops.dev/docs/comparison
 - Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; TCP network store drivers (ioredis, pg, mysql2, mongodb) untested on edge runtimes; on edge runtimes use the Upstash store (tested in workerd) or, on Workers, the Durable Objects store
 - MongoDB over TLS (e.g. Atlas) can fail under Bun
 - Memory store is per process; so are the queue and the in-memory fallback (during a store outage each process allows up to limit)
+- DynamoDB (on its emulator), etcd and Memcached (single node) and multi-region (one machine) are tested locally only; the first three count on the app servers' clocks
 - Koa tested on Koa 3 (peer range koa >=2)
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need a leaky bucket, or Memcached/DynamoDB/etcd stores
+- You need a leaky bucket
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
 

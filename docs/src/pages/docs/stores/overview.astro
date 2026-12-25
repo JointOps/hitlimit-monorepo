@@ -10,7 +10,7 @@ const bunSqlite = storeResult('bun', 'sqlite');
 
 <DocsLayout
   title="Rate Limit Stores: Memory, Redis, SQL | hitlimit"
-  description="Compare hitlimit's stores: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash and Cloudflare Durable Objects. Choose one and migrate between them."
+  description="Compare hitlimit's stores: memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster and multi-region. Choose one and migrate between them."
   keywords="rate limit store, redis rate limiter, sqlite rate limit, postgres rate limiter, mongodb rate limiter, mysql rate limiter, upstash rate limit, cloudflare durable objects rate limit, edge rate limit store, memory store, rate limit storage, distributed rate limiting, rate limit backend, persistent rate limit, bun rate limit store"
 >
   <h1>Stores Overview</h1>
@@ -38,6 +38,11 @@ const bunSqlite = storeResult('bun', 'sqlite');
         <tr><td><a href="/docs/stores/prisma">Prisma</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Prisma: Postgres, MySQL or SQLite through your PrismaClient (new in 2.1)</td></tr>
         <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Edge runtimes (Workers, Deno, Vercel Edge) and serverless; REST, no dependencies</td></tr>
         <tr><td><a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a></td><td>Yes</td><td>Yes</td><td>Cloudflare Workers without an external database; exact counts</td></tr>
+        <tr><td><a href="/docs/stores/dynamo">DynamoDB</a></td><td>Yes</td><td>Yes</td><td>AWS apps and Lambda functions (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/etcd">etcd</a></td><td>Yes</td><td>Yes</td><td>Existing etcd, moderate traffic (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/memcached">Memcached</a></td><td>No</td><td>Yes</td><td>Existing Memcached (one server) (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/cluster">Cluster</a></td><td>No</td><td>Workers of one machine</td><td>Several processes on one machine, no database (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/multi-region">Multi-region</a></td><td>As its stores</td><td>Yes, across regions</td><td>One limit over several regions, each with its own store (new in 2.1)</td></tr>
       </tbody>
     </table>
   </div>
@@ -65,6 +70,11 @@ const bunSqlite = storeResult('bun', 'sqlite');
         <tr><td><a href="/docs/stores/drizzle">Drizzle</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Drizzle ORM: Postgres, MySQL or SQLite through your Drizzle database (new in 2.1)</td></tr>
         <tr><td><a href="/docs/stores/prisma">Prisma</a></td><td>Yes</td><td>Yes (Postgres, MySQL)</td><td>Apps that already use Prisma: Postgres, MySQL or SQLite through your PrismaClient (new in 2.1)</td></tr>
         <tr><td><a href="/docs/stores/upstash">Upstash</a></td><td>Yes</td><td>Yes</td><td>Upstash Redis over REST, no dependencies</td></tr>
+        <tr><td><a href="/docs/stores/dynamo">DynamoDB</a></td><td>Yes</td><td>Yes</td><td>AWS apps and Lambda functions (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/etcd">etcd</a></td><td>Yes</td><td>Yes</td><td>Existing etcd, moderate traffic (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/memcached">Memcached</a></td><td>No</td><td>Yes</td><td>Existing Memcached (one server) (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/cluster">Cluster</a></td><td>No</td><td>Workers of one machine</td><td>Several processes on one machine, no database (new in 2.1)</td></tr>
+        <tr><td><a href="/docs/stores/multi-region">Multi-region</a></td><td>As its stores</td><td>Yes, across regions</td><td>One limit over several regions, each with its own store (new in 2.1)</td></tr>
       </tbody>
     </table>
     {bunMemory && <BenchmarkNote variant="compact" />}
@@ -91,6 +101,9 @@ const bunSqlite = storeResult('bun', 'sqlite');
     <li><strong>Already using Drizzle or Prisma:</strong> the <a href="/docs/stores/drizzle">Drizzle store</a> or the <a href="/docs/stores/prisma">Prisma store</a> counts in the database your ORM client is connected to</li>
     <li><strong>Edge and serverless (Workers, Deno, Vercel Edge):</strong> <a href="/docs/stores/upstash">Upstash</a>, over <code>fetch</code> with no dependencies</li>
     <li data-runtime-content="node"><strong>Cloudflare Workers, no external database:</strong> <a href="/docs/stores/cloudflare">Durable Objects</a>, one object per key for exact counts (Node.js package)</li>
+    <li><strong>On AWS without a Redis:</strong> <a href="/docs/stores/dynamo">DynamoDB</a>, also from Lambda functions</li>
+    <li><strong>Several processes on one machine, no database:</strong> the <a href="/docs/stores/cluster">cluster store</a><span data-runtime-inline="node">, for <code>cluster</code> workers and PM2</span></li>
+    <li><strong>Several regions:</strong> the <a href="/docs/stores/multi-region">multi-region store</a> counts in a store per region and answers from the nearest</li>
     <li><strong>Custom requirements:</strong> <a href="/docs/stores/custom">Create your own store</a></li>
   </ul>
 

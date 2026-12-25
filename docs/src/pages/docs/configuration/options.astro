@@ -32,7 +32,7 @@ function throughput(runtime: Runtime, store: string): string {
       <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Maximum requests per window</td></tr>
+      <tr><td><code>limit</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>100</td><td>Maximum requests per window. As a function (new in 2.1): decided per request, see <a href="/docs/configuration/tiered#limit-function">A limit per request</a></td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window (e.g., '1m', '1h', '1d')</td></tr>
       <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>The client address, per adapter (see <a href="#trust-proxy"><code>trustProxy</code></a>)</td><td>Function to extract rate limit key. When set, <code>trustProxy</code> is ignored</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
@@ -51,6 +51,10 @@ function throughput(runtime: Runtime, store: string): string {
     </thead>
     <tbody>
       <tr><td><code>skip</code></td><td>function</td><td>undefined</td><td>Skip rate limiting for certain requests</td></tr>
+      <tr><td><code>allowList</code></td><td>string[] | (req, key) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Clients that are never limited: IP addresses, CIDR ranges or keys. New in 2.1. See <a href="/docs/configuration/lists">Allow and Block Lists</a></td></tr>
+      <tr><td><code>blockList</code></td><td>as <code>allowList</code></td><td>undefined</td><td>Clients that are always refused, with 403. New in 2.1</td></tr>
+      <tr><td><code>blockResponse</code></td><td>&#123; status?: number; body?: object | (info) =&gt; object &#125;</td><td>403, <code>&#123; hitlimit: true, message: 'Forbidden' &#125;</code></td><td>The answer for clients on <code>blockList</code></td></tr>
+      <tr><td><code>blockCache</code></td><td>boolean | &#123; maxKeys?: number &#125;</td><td>unset (off)</td><td>Answer blocked clients from memory, without a store call. New in 2.1. See <a href="/docs/configuration/bans#block-cache">blockCache</a></td></tr>
       <tr><td><code>skipSuccessfulRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response fails; successful ones are refunded once the response is sent. See <a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a></td></tr>
       <tr><td><code>skipFailedRequests</code></td><td>boolean</td><td>false</td><td>Count only requests whose response succeeds. Setting both throws a <code>ConfigError</code></td></tr>
       <tr><td><code>isFailure</code></td><td>(status: number) =&gt; boolean</td><td><code>status &gt;= 400</code></td><td>Which response statuses are failures for the two options above</td></tr>
@@ -147,6 +151,7 @@ function throughput(runtime: Runtime, store: string): string {
     <tbody>
       <tr><td><code>info</code></td><td><code>hitlimit: limit exceeded</code></td><td><code>&#123; key, limit, resetIn &#125;</code></td><td>A request is rejected with 429, including requests rejected because their key is banned. <code>resetIn</code> is in seconds</td></tr>
       <tr><td><code>warn</code></td><td><code>hitlimit: store error</code></td><td><code>&#123; error, action &#125;</code></td><td>The store, the <code>key</code>/<code>tier</code>/<code>group</code> function or the <code>response</code> formatter threw. <code>action</code> is what <code>onStoreError</code> decided: <code>'allow'</code> or <code>'deny'</code></td></tr>
+      <tr><td><code>info</code></td><td><code>hitlimit: refused by blockList</code></td><td><code>&#123; key &#125;</code></td><td>A request from a client on <code>blockList</code></td></tr>
       <tr><td><code>warn</code></td><td><code>hitlimit: banned</code></td><td><code>&#123; key, banExpiresAt &#125;</code></td><td>A request pushes a key over <code>ban.threshold</code>. Logged once per ban; <code>banExpiresAt</code> is a millisecond timestamp</td></tr>
       <tr><td><code>warn</code></td><td><code>hitlimit: store failed, counting on the fallback store</code></td><td><code>&#123; error, retryInMs &#125;</code></td><td>With <a href="/docs/configuration/fallback"><code>fallback</code></a>: once when counting moves to the fallback store</td></tr>
       <tr><td><code>info</code></td><td><code>hitlimit: store recovered, counting on it again</code></td><td><code>&#123;&#125;</code></td><td>With <code>fallback</code>: once when the store answers again</td></tr>
@@ -175,6 +180,9 @@ function throughput(runtime: Runtime, store: string): string {
     <tbody>
       <tr><td><code>ban.threshold</code></td><td>number</td><td>-</td><td>Number of rejected (over-limit) requests, counted within the ban duration, before the client is banned. Each 429 counts as one violation</td></tr>
       <tr><td><code>ban.duration</code></td><td>string | number</td><td>-</td><td>How long the ban lasts (e.g., '1h', '30m', or milliseconds)</td></tr>
+      <tr><td><code>ban.backoff</code></td><td>number above 1</td><td>undefined</td><td>Makes each further ban of the same key this many times longer. Needs <code>maxDuration</code>. New in 2.1. See <a href="/docs/configuration/bans#backoff">Bans</a></td></tr>
+      <tr><td><code>ban.maxDuration</code></td><td>string | number</td><td>undefined</td><td>With <code>backoff</code>: the longest a ban may last</td></tr>
+      <tr><td><code>onBan</code></td><td>(info, req) =&gt; void</td><td>undefined</td><td>Called once when a key becomes banned. New in 2.1. See <a href="/docs/configuration/bans#on-ban">onBan</a></td></tr>
     </tbody>
   </table>
 
@@ -237,7 +245,7 @@ hitlimit({
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit has <span data-runtime-inline="node">13 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a> and <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>)</span><span data-runtime-inline="bun">12 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a> and <a href="/docs/stores/upstash">Upstash</a>)</span>. Memory is the default and the fastest of them. The table lists the stores in the current benchmark run, which does not include the Drizzle and Prisma stores:</p>
+  <p>hitlimit has <span data-runtime-inline="node">18 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span><span data-runtime-inline="bun">17 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span>. Memory is the default and the fastest of them. The table lists the stores in the current benchmark run, which does not include the Drizzle and Prisma stores:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">

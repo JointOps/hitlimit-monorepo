@@ -1019,6 +1019,70 @@ const limiter = createHitLimit(&#123;
 
   <p>MySQL and SQLite samples, the tables, transactions and the limits: <a href="/docs/stores/prisma">Prisma store</a>.</p>
 
+  <h2 id="dynamo-store">dynamoStore()</h2>
+  <p>New in 2.1. Counts in a DynamoDB table. See <a href="/docs/stores/dynamo">DynamoDB store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { dynamoStore } from '@joint-ops/hitlimit-bun/stores/dynamo'
+
+const store = dynamoStore({
+  client,                     // Required: a DynamoDBClient (AWS SDK v3), never closed by the store
+  tableName: 'rate-limits',   // Required: partition key 'pk', TTL on 'expiresAt'
+  createTable: false,         // Create the table when it does not exist
+  keyPrefix: 'hitlimit:',
+  timeout: 2000               // ms per call
+})`}</code></pre>
+  </div>
+
+  <h2 id="etcd-store">etcdStore()</h2>
+  <p>New in 2.1. Counts in etcd. See <a href="/docs/stores/etcd">etcd store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { etcdStore } from '@joint-ops/hitlimit-bun/stores/etcd'
+
+const store = etcdStore({
+  client,                     // Required: an Etcd3 client, never closed by the store
+  keyPrefix: 'hitlimit:',
+  timeout: 2000
+})`}</code></pre>
+  </div>
+
+  <h2 id="memcached-store">memcachedStore()</h2>
+  <p>New in 2.1. Counts on one Memcached server. See <a href="/docs/stores/memcached">Memcached store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { memcachedStore } from '@joint-ops/hitlimit-bun/stores/memcached'
+
+const store = memcachedStore({
+  client,                     // Required: a MemcacheClient (memcache-client) with one server
+  keyPrefix: 'hitlimit:',
+  timeout: 2000
+})`}</code></pre>
+  </div>
+
+  <h2 id="cluster-store">clusterStore() and clusterPrimary()</h2>
+  <p>New in 2.1. The worker processes of one machine count together in one process. See <a href="/docs/stores/cluster">Cluster store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { clusterPrimary, clusterStore } from '@joint-ops/hitlimit-bun/stores/cluster'
+
+clusterPrimary({ maxKeys: 100_000 })                   // once, in the primary process
+const store = clusterStore({ timeout: 1000, keyPrefix: '' }) // in each worker`}</code></pre>
+  </div>
+
+  <h2 id="multi-region-store">multiRegionStore()</h2>
+  <p>New in 2.1. Counts in several stores at once, one per region. See <a href="/docs/stores/multi-region">Multi-region store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { multiRegionStore } from '@joint-ops/hitlimit-bun/stores/multi-region'
+
+const store = multiRegionStore({
+  stores: [storeEu, storeUs], // Required: two or more stores
+  wait: 'first',              // or 'all': wait for every region, strictest answer
+  logger                      // Default: console.warn when a region fails
+})`}</code></pre>
+  </div>
+
   <h2 id="upstash-store">upstashStore()</h2>
 
   <p>
@@ -1218,7 +1282,7 @@ const limiter = createHitLimit(&#123;
 
   <BenchmarkNote variant="compact" />
 
-  <p>The Drizzle and Prisma stores are not in this table: no benchmark has been run for them.</p>
+  <p>The stores added in 2.1 (Drizzle, Prisma, DynamoDB, etcd, Memcached, cluster and multi-region) are not in this table: no benchmark has been run for them.</p>
 
   <p>
     Memory and SQLite stores run synchronously on Bun's main thread, avoiding
