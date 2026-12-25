@@ -64,6 +64,8 @@ export interface BunLimiterControls {
   penalty(keyOrRequest: string | Request, points?: number, options?: PointsOptions & { server?: BunServer }): Promise<void>
   /** Gives points back; see `LimiterControls.reward`. */
   reward(keyOrRequest: string | Request, points?: number, options?: PointsOptions & { server?: BunServer }): Promise<void>
+  /** Refuses the key for `duration` (default `ban.duration`), until `reset`. Needs the `ban` option; see `LimiterControls.block`. */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { server?: BunServer }): Promise<void>
 }
 
 /** The fetch handler returned by {@link hitlimit}, with `get` and `reset`. */
@@ -80,7 +82,8 @@ function bunControls(config: ResolvedConfig<Request>, servers: WeakMap<Request, 
     reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server)),
     consume: controls.consume,
     penalty: (keyOrRequest, points, options) => controls.penalty(withServer(keyOrRequest, options?.server), points, options),
-    reward: (keyOrRequest, points, options) => controls.reward(withServer(keyOrRequest, options?.server), points, options)
+    reward: (keyOrRequest, points, options) => controls.reward(withServer(keyOrRequest, options?.server), points, options),
+    block: (keyOrRequest, duration, options) => controls.block(withServer(keyOrRequest, options?.server), duration)
   }
 }
 
@@ -383,7 +386,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const hasBan = !!config.ban
   const hasGroup = !!config.group
   const logger = config.logger
-  const { get, reset, consume, penalty, reward } = bunControls(config, servers)
+  const { get, reset, consume, penalty, reward, block } = bunControls(config, servers)
   // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
   const refunds = refundControl<Request>(config)
   const refund = refunds.refund
@@ -453,7 +456,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       )
     }
 
-    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, refund }
+    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, block, refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -468,6 +471,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       consume,
       penalty,
       reward,
+      block,
       refund
     }
   }
@@ -512,6 +516,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
     consume,
     penalty,
     reward,
+    block,
     refund
   }
 }

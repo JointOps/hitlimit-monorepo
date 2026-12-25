@@ -233,6 +233,7 @@ Bun.serve({ fetch })
 await fetch.get(req, server)      // { limit, remaining, resetIn, ... } or null, without counting
 await fetch.reset('203.0.113.7')  // clears the count, ban and violations
 await fetch.penalty('203.0.113.7', 10)  // new in 2.1: use up 10 points; reward() gives them back
+await fetch.block('203.0.113.7', '1h')  // new in 2.1: refuse the client for an hour (needs the ban option)
 ```
 
 ### WebSocket messages

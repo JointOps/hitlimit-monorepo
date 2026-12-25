@@ -10,8 +10,8 @@ export type { HitLimitInfo, ConsumeOptions, ConsumeResult, PointsOptions, OnLimi
 /** Options of {@link limitMessages}: the limiter's own, `key(socket, request)`, `cost(message, socket, request)` and `onLimit`. */
 export type WsLimitOptions = MessageLimitOptions<WebSocket, IncomingMessage, RawData>
 
-/** `get`, `reset`, `consume`, `penalty` and `reward` for the keys messages are counted under (strings only). */
-export type MessageControls = Pick<LimiterControls<string>, 'get' | 'reset' | 'consume' | 'penalty' | 'reward'>
+/** `get`, `reset`, `consume`, `penalty`, `reward` and `block` for the keys messages are counted under (strings only). */
+export type MessageControls = Pick<LimiterControls<string>, 'get' | 'reset' | 'consume' | 'penalty' | 'reward' | 'block'>
 
 /**
  * Limits the messages clients send on the connections of a `WebSocketServer` from the `ws`
@@ -51,6 +51,6 @@ export function limitMessages(wss: WebSocketServer, options: WsLimitOptions = {}
     }
   })
 
-  const { get, reset, consume, penalty, reward } = limiterControls(limiter.config)
-  return { get, reset, consume, penalty, reward } as unknown as MessageControls
+  const { get, reset, consume, penalty, reward, block } = limiterControls(limiter.config)
+  return { get, reset, consume, penalty, reward, block } as unknown as MessageControls
 }

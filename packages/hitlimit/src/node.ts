@@ -48,7 +48,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
   // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
   const refunds = refundControl<IncomingMessage>(config)
   // get(keyOrReq) / reset(keyOrReq) / consume(key)
-  const { get, reset, consume, penalty, reward } = limiterControls(config)
+  const { get, reset, consume, penalty, reward, block } = limiterControls(config)
 
   const skippedResult = (): HitLimitResult => ({
     allowed: true,
@@ -144,7 +144,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       )
     }
 
-    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, refund: refunds.refund }
+    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, block, refund: refunds.refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -159,6 +159,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
       consume,
       penalty,
       reward,
+      block,
       refund: refunds.refund
     }
   }
@@ -188,6 +189,7 @@ export function createHitLimit(options: HitLimitOptions<IncomingMessage> = {}): 
     consume,
     penalty,
     reward,
+    block,
     refund: refunds.refund
   }
 }

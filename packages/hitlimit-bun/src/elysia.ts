@@ -69,6 +69,8 @@ export interface ElysiaLimiterControls {
   penalty(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
   /** Gives points back; see `LimiterControls.reward`. */
   reward(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
+  /** Refuses the key for `duration` (default `ban.duration`), until `reset`. Needs the `ban` option; see `LimiterControls.block`. */
+  block(keyOrContext: string | ElysiaHitLimitContext, duration?: string | number): Promise<void>
 }
 
 let instanceCounter = 0
@@ -156,7 +158,8 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     reset: (keyOrContext) => core.reset(toContext(keyOrContext)),
     consume: core.consume,
     penalty: (keyOrContext, points, options) => core.penalty(toContext(keyOrContext), points, options),
-    reward: (keyOrContext, points, options) => core.reward(toContext(keyOrContext), points, options)
+    reward: (keyOrContext, points, options) => core.reward(toContext(keyOrContext), points, options),
+    block: (keyOrContext, duration) => core.block(toContext(keyOrContext), duration)
   }
   // The plugin, with `hitlimit` in every handler's context and on the plugin object
   const base = () => new Elysia({ name: pluginName }).decorate('hitlimit', controls)

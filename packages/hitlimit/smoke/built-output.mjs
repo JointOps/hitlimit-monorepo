@@ -216,6 +216,14 @@ test('2.1 options: penalty, reward, blockCache, ban backoff and onBan', async ()
   assert.deepEqual(bans, [60_000])
 })
 
+test('2.1 controls: block refuses a key until reset', async () => {
+  const limiter = createHitLimit({ limit: 3, key: () => 'a', ban: { threshold: 3, duration: '1m' } })
+  await limiter.block('a', '1h')
+  assert.equal((await limiter.check({ headers: {} })).allowed, false)
+  await limiter.reset('a')
+  assert.equal((await limiter.check({ headers: {} })).allowed, true)
+})
+
 test('ws: limitMessages drops the messages over the limit', async () => {
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
   limitMessages(wss, { limit: 2, window: '1m' })

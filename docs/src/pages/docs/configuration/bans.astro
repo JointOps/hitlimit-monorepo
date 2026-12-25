@@ -48,6 +48,20 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li><code>backoff</code> is a number above 1, and at most 32 bans may lie between <code>duration</code> and <code>maxDuration</code>. Anything else is a <code>ConfigError</code>.</li>
   </ul>
 
+  <h2 id="block">Block a key by hand</h2>
+  <p><code>limiter.block(keyOrRequest, duration?)</code> bans a client from your own code, whatever its count: after a chargeback, an abuse report or a leaked API key. <code>duration</code> is <code>'1h'</code> or ms (default <code>ban.duration</code>), and <code>limiter.reset(key)</code> lifts the block.</p>
+  <div class="code-block">
+    <pre><code>{`await limiter.block('user:42', '1d')   // every request gets a 429 for a day
+await limiter.reset('user:42')         // lift it (clears the count too)`}</code></pre>
+  </div>
+  <ul>
+    <li>It is found wherever <code>get</code> and <code>reset</code> are for your adapter, takes the same keys, and works with every algorithm and built-in store. Every process on the same store refuses the key. The memory store belongs to one process, so there a block does too.</li>
+    <li>It needs the <code>ban</code> option, because requests only look for bans with it; otherwise it is a <code>ConfigError</code>. To ban only by hand, set a threshold no client reaches: <code>ban: &#123; threshold: 1_000_000, duration: '1h' &#125;</code>.</li>
+    <li>A new block replaces the one before, also when it ends sooner. It does not call <code>onBan</code> and does not make the client's next ban longer.</li>
+    <li>Requests that never reach the store are not refused: <code>skip</code>, <code>allowList</code>, a limit of <code>Infinity</code>. To refuse a client for good, use <a href="/docs/configuration/lists"><code>blockList</code></a>.</li>
+    <li>When the store fails, <code>block</code> rejects. With <code>fallback</code>, a block made during an outage goes to the fallback store.</li>
+  </ul>
+
   <h2 id="on-ban">onBan</h2>
   <p>Called once per ban, also with several processes on one store, with <code>&#123; key, duration, expiresAt &#125;</code> (<code>duration</code> in ms, <code>expiresAt</code> a ms timestamp) and the request. The request is <code>undefined</code> when <code>consume(key)</code> caused the ban. hitlimit does not wait for it, and an error in it is logged, never sent to the client.</p>
   <p>With <code>backoff</code> or <code>onBan</code>, a rejected request takes one or two more store calls than with a plain <code>ban</code>. Allowed requests do not.</p>
@@ -56,7 +70,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <p>A client that is over the limit usually keeps sending. With <code>blockCache: true</code> the process remembers blocked keys and answers their requests from memory until the block ends, without a store call. <code>&#123; maxKeys &#125;</code> sets how many keys it remembers (default 10,000; the oldest is dropped when full). It works with or without <code>ban</code>.</p>
   <ul>
     <li>With <code>ban</code>, only banned keys are remembered, because rejections before the ban have to be counted.</li>
-    <li><code>reset</code>, <code>penalty</code> and <code>reward</code> on the same limiter forget the key. A reset made by <strong>another process</strong> is only noticed when the remembered block ends.</li>
+    <li><code>reset</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> on the same limiter forget the key. A reset made by <strong>another process</strong> is only noticed when the remembered block ends.</li>
     <li>It cannot be combined with <code>queue</code>, <code>limits</code>, <code>skipSuccessfulRequests</code> or <code>skipFailedRequests</code>: with those a request can fit again before the block ends. Setting both is a <code>ConfigError</code>.</li>
   </ul>
 

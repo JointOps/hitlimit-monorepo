@@ -264,6 +264,7 @@ app.post('/login', limiter, login)
 await limiter.get(req)              // { limit, remaining, resetIn, ... } or null, without counting
 await limiter.reset('203.0.113.7')  // clears the count, ban and violations
 await limiter.penalty(req, 10)      // new in 2.1: use up 10 points; reward() gives them back
+await limiter.block('203.0.113.7', '1h')  // new in 2.1: refuse the client for an hour (needs the ban option)
 ```
 
 Fastify: `fastify.hitlimit.get(request)`; NestJS: inject `HitLimitService`.
@@ -371,7 +372,7 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 
-Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's `BurstyRateLimiter` and blocking a key by hand, for example). Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
+Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's `BurstyRateLimiter` and setting a key's count by hand, for example). Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
 ---
 

@@ -46,6 +46,27 @@ export function describeOptionsOnStore(
       })
     }
 
+    for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket'] as const) {
+      test(`block by hand: ${algorithm}`, async (key) => {
+        // A threshold no client reaches: only block() bans
+        const options = { limit: 10, window: '1h', algorithm, ban: { threshold: 1_000_000, duration: '10m' } }
+        const [a, b] = [limiter(key, options), limiter(key, options)]
+        expect((await b.check()).allowed).toBe(true)
+        await a.block(key, '1h')
+        const refused = await Promise.all(Array.from({ length: 20 }, () => b.check()))
+        expect(refused.filter(r => r.allowed).length).toBe(0)
+        const left = refused[0].info.banExpiresAt! - Date.now()
+        expect(left).toBeGreaterThan(3_580_000)
+        expect(left).toBeLessThanOrEqual(3_601_000)
+        await a.reset(key)
+        expect((await b.check()).allowed).toBe(true)
+        await a.block(key, 1500)
+        expect((await b.check()).allowed).toBe(false)
+        await new Promise(resolve => setTimeout(resolve, 2600))
+        expect((await b.check()).allowed).toBe(true)
+      })
+    }
+
     test('leaky bucket with queue: two limiters keep one even pace', async (key) => {
       const options = { limit: 10, window: '1s', algorithm: 'leaky-bucket', queue: true } as const
       const limiters = [limiter(key, options), limiter(key, options)]

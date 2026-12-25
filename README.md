@@ -194,6 +194,7 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | `allowList: ['10.0.0.0/8']`, `blockList: [...]` | Trusted clients pass, others get a 403, without a store call ([docs](https://hitlimit.jointops.dev/docs/configuration/lists), new in 2.1) |
 | `ban: { ..., backoff: 2, maxDuration: '1d' }`, `onBan`, `blockCache: true` | Longer bans for repeat offenders, a callback per ban, blocked clients answered from memory ([docs](https://hitlimit.jointops.dev/docs/configuration/bans), new in 2.1) |
 | `limiter.penalty(req, 10)`, `limiter.reward(req)` | Use up or give back a client's points from your own code ([docs](https://hitlimit.jointops.dev/docs/configuration/points), new in 2.1) |
+| `limiter.block(key, '1d')` | Refuse a client from your own code until the block ends or `reset` lifts it ([docs](https://hitlimit.jointops.dev/docs/configuration/bans#block), new in 2.1) |
 | `limitMessages(wss, { limit: 20, window: '10s' })` | Limits WebSocket messages with `ws`, Bun.serve and Hono ([docs](https://hitlimit.jointops.dev/docs/adapters/websocket), new in 2.1) |
 
 ```javascript
@@ -265,7 +266,7 @@ Picking a rate limiter for code you are writing? The short version:
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 | elysia-rate-limit | Elysia | in-memory LRU; custom context interface |
 
-Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's `BurstyRateLimiter` and blocking a key by hand, for example). Versions tested, feature by feature, and what hitlimit lacks: [comparison](https://hitlimit.jointops.dev/docs/comparison).
+Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's `BurstyRateLimiter` and setting a key's count by hand, for example). Versions tested, feature by feature, and what hitlimit lacks: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
 ## Community and contributing
 

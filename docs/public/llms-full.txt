@@ -363,6 +363,17 @@ await limiter.penalty('user:42', 5, { tier: 'pro' })  // with tiers and a string
 - Not a violation (does not count towards ban); with limits they apply to every rule; with a limit function pass the request
 - Reject when the store fails (onStoreError is not asked); with fallback they go to the fallback store
 
+## block() (new in 2.1)
+
+```typescript
+await limiter.block('user:42', '1d')   // every request of the key gets a 429 for a day (default: ban.duration)
+await limiter.reset('user:42')         // lift it
+```
+
+- Needs the ban option (ConfigError otherwise), because requests only look for bans with it. To ban only by hand: ban: { threshold: 1_000_000, duration: '1h' }
+- In the same places and with the same keys as get and reset, with every algorithm and built-in store. A new block replaces the one before. No onBan call; the next ban is not longer
+- skip, allowList and a limit of Infinity still pass. NestJS: block(key, duration, { route }); Web: { context }; Bun.serve with a request: { server }
+
 ## WebSocket messages: limitMessages (new in 2.1)
 
 ```typescript
@@ -766,7 +777,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Performance: see the head-to-head table under Performance Benchmarks (Express, memory store)
 
 ### vs rate-limiter-flexible (tested 11.8.0, ISC, 0 dependencies, framework-agnostic)
-- rate-limiter-flexible has, hitlimit does not: set and block methods (both have penalty and reward, and weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), BurstyRateLimiter, RateLimiterUnion, a timeout wrapper (both have allow and deny lists: its wrapper / allowList and blockList; both answer blocked keys from memory: in-memory blocking / blockCache; both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
+- rate-limiter-flexible has, hitlimit does not: a set method that writes a key's points (both can block a key by hand; both have penalty and reward, and weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), BurstyRateLimiter, RateLimiterUnion, a timeout wrapper (both have allow and deny lists: its wrapper / allowList and blockList; both answer blocked keys from memory: in-memory blocking / blockCache; both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
 - hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle, Prisma, DynamoDB, etcd, Memcached, Node cluster and PM2)
 - rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window', 'token-bucket' and 'leaky-bucket'
 - Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
@@ -807,7 +818,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - Not every store is measured in the current benchmark run (see the store tables above)
 
 ### When not to choose hitlimit
-- You need to set or block a key by hand (rate-limiter-flexible's set and block)
+- You need to write a key's count by hand (rate-limiter-flexible's set)
 - You need a long track record, a large community or commercial support
 - Your current limiter works and is not a measurable cost per request
 

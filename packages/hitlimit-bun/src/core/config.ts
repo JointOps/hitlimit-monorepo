@@ -25,7 +25,7 @@ export const isCount = (value: unknown): value is number => typeof value === 'nu
 /** The `onStoreError` used when none is given. consume() tells it apart from one that takes a request. */
 export const allowOnStoreError = (): 'allow' => 'allow'
 
-function windowOf(window: string | number, where: string): number {
+export function windowOf(window: string | number, where: string): number {
   let ms: number
   try {
     ms = parseWindow(window)

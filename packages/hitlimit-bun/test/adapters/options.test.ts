@@ -9,8 +9,8 @@ import { hitlimit as honoLimit } from '../../src/hono'
 import { memoryStore } from '../../src/stores/memory'
 
 let stop: (() => void) | undefined
-/** `penalty` and `reward` of the limiter the last adapter started, with string keys. */
-let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>>
+/** `penalty`, `reward` and `block` of the limiter the last adapter started, with string keys. */
+let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>> & { block: (key: string, duration?: string | number) => Promise<void> }
 const keep = <T>(limiter: T): T => { points = limiter as any; return limiter }
 afterEach(() => { stop?.(); stop = undefined })
 
@@ -82,6 +82,15 @@ for (const [name, start] of adapters) {
       expect([await status(), await status()]).toEqual([200, 429])
       await points.reward('user:1', 4)
       expect(await status()).toBe(200)
+    })
+
+    it('block refuses a client by key', async () => {
+      const url = await start({ limit: 5, key: () => 'user:1', ban: { threshold: 3, duration: '1m' } })
+      const status = async () => (await fetch(url)).status
+      expect(await status()).toBe(200)
+      await points.block('user:1', '1h')
+      const refused = await fetch(url)
+      expect([refused.status, Number(refused.headers.get('retry-after')) > 3500]).toEqual([429, true])
     })
 
     it('blockCache answers a blocked client without asking the store again', async () => {

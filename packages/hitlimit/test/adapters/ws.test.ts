@@ -91,6 +91,18 @@ describe('ws: limitMessages', () => {
     expect(await client.replies(2)).toEqual(['1', '2'])
   })
 
+  it('block drops the messages of a key until reset', async () => {
+    server = await serveWs({ limit: 5, key: () => 'user:1', ban: { threshold: 3, duration: '1m' } })
+    const client = await connect(server.url)
+    await server.controls.block('user:1', '1h')
+    client.send('1')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(server.seen).toEqual([])
+    await server.controls.reset('user:1')
+    client.send('2')
+    expect(await client.replies(1)).toEqual(['2'])
+  })
+
   it('key, tier and limit get the socket and the upgrade request; trustProxy reads its headers', async () => {
     server = await serveWs({ limit: (_socket: any, request: any) => Number(request.headers['x-limit']), trustProxy: 1 })
     const from = async (ip: string, limit: number) => {

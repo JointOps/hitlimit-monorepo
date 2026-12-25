@@ -379,6 +379,12 @@ class Limiters {
     return limiter.controls[method](keyOrRequest, points, { tier })
   }
 
+  block(keyOrRequest: string | Request, duration: string | number | undefined, { route = '' }: { route?: string } = {}): Promise<void> {
+    const limiter = this.limiters.find(l => l.route === route)
+    if (!limiter) return Promise.reject(new ConfigError(`block(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls.block(keyOrRequest, duration)
+  }
+
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
@@ -485,6 +491,14 @@ export class HitLimitGuard implements CanActivate {
     return this.limiters.points('reward', keyOrRequest, points, options)
   }
 
+  /**
+   * Refuses the key on the module counter (or `route`'s) for `duration` (default `ban.duration`),
+   * until `reset`. Needs the `ban` option. See {@link LimiterControls.block}.
+   */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { route?: string }): Promise<void> {
+    return this.limiters.block(keyOrRequest, duration, options)
+  }
+
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
     const check = this.limiters.checkFor(context.getHandler(), context.getClass(), this.reflector)
     const http = context.switchToHttp()
@@ -568,6 +582,14 @@ export class HitLimitService implements OnModuleInit {
   /** Gives points back on the module counter (or `route`'s). See {@link LimiterControls.reward}. */
   reward(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
     return this.limiters.points('reward', keyOrRequest, points, options)
+  }
+
+  /**
+   * Refuses the key on the module counter (or `route`'s) for `duration` (default `ban.duration`),
+   * until `reset`. Needs the `ban` option. See {@link LimiterControls.block}.
+   */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { route?: string }): Promise<void> {
+    return this.limiters.block(keyOrRequest, duration, options)
   }
 }
 

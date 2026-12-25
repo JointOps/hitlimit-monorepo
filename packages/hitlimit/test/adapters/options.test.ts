@@ -24,8 +24,8 @@ import { HitLimit, HitLimitGuard, HitLimitModule, HitLimitService } from '../../
 import { memoryStore } from '../../src/stores/memory.js'
 
 let stop: (() => unknown) | undefined
-/** `penalty` and `reward` of the limiter the last adapter started, with string keys. */
-let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>>
+/** `penalty`, `reward` and `block` of the limiter the last adapter started, with string keys. */
+let points: Record<'penalty' | 'reward', (key: string, n?: number) => Promise<void>> & { block: (key: string, duration?: string | number) => Promise<void> }
 const keep = <T>(limiter: T): T => { points = limiter as any; return limiter }
 afterEach(async () => { await stop?.(); stop = undefined })
 
@@ -82,7 +82,8 @@ const adapters: Array<[string, (options: any) => Promise<string>]> = [
     const service = app.get(HitLimitService)
     points = {
       penalty: (key, n) => service.penalty(key, n, { route: 'Root.index' }),
-      reward: (key, n) => service.reward(key, n, { route: 'Root.index' })
+      reward: (key, n) => service.reward(key, n, { route: 'Root.index' }),
+      block: (key, duration) => service.block(key, duration, { route: 'Root.index' })
     }
     stop = () => app.close()
     return `http://127.0.0.1:${app.getHttpServer().address().port}/`
@@ -133,6 +134,15 @@ for (const [name, start] of adapters) {
       expect([await status(), await status()]).toEqual([200, 429])
       await points.reward('user:1', 4)
       expect(await status()).toBe(200)
+    })
+
+    it('block refuses a client by key', async () => {
+      const url = await start({ limit: 5, key: () => 'user:1', ban: { threshold: 3, duration: '1m' } })
+      const status = async () => (await fetch(url)).status
+      expect(await status()).toBe(200)
+      await points.block('user:1', '1h')
+      const refused = await fetch(url)
+      expect([refused.status, Number(refused.headers.get('retry-after')) > 3500]).toEqual([429, true])
     })
 
     it('blockCache answers a blocked client without asking the store again', async () => {
@@ -202,6 +212,14 @@ describe('Web: 2.1 options', () => {
     expect(bans[1]).toEqual(['b', undefined, undefined])
   })
 
+  it('block takes the request and the context', async () => {
+    type C = { user: string }
+    const limiter = webLimit<C>({ limit: 3, key: (_r, c) => c.user, ban: { threshold: 3, duration: '1m' } })
+    await limiter.block(from('1.1.1.1'), '1h', { context: { user: 'a' } })
+    expect((await limiter.check(from('1.1.1.1'), { user: 'a' }))!.status).toBe(429)
+    expect(await limiter.check(from('1.1.1.1'), { user: 'b' })).toBeNull()
+  })
+
   it('addresses in a list use trustProxy, and are refused without it (the header can be forged)', async () => {
     const handler = withHitLimit({ blockList: ['9.9.9.9'], trustProxy: 1 }, () => new Response('ok'))
     expect((await handler(from('9.9.9.9'))).status).toBe(403)
@@ -221,6 +239,7 @@ describe('NestJS: penalty and reward', () => {
     expect((await service.get(request))!.remaining).toBe(3)
     await service.reward(request, 1)
     expect((await service.get(request))!.remaining).toBe(4)
+    await expect(service.block('a', '1m', { route: 'No.such' })).rejects.toThrow("block(): no limiter for route 'No.such'")
     await expect(service.penalty('a', 1, { route: 'No.such' })).rejects.toThrow("penalty(): no limiter for route 'No.such'")
   })
 })

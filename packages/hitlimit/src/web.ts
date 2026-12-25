@@ -110,6 +110,8 @@ export interface WebHitLimiter<TContext = unknown, TRequest extends Request = Re
   penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions & { context?: TContext }): Promise<void>
   /** Gives points back; see `LimiterControls.reward`. */
   reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions & { context?: TContext }): Promise<void>
+  /** Refuses the key for `duration` (default `ban.duration`), until `reset`. Needs the `ban` option; see `LimiterControls.block`. */
+  block(keyOrRequest: string | TRequest, duration?: string | number, options?: { context?: TContext }): Promise<void>
   /**
    * With `skipSuccessfulRequests` or `skipFailedRequests`: tell the limiter how a request that
    * `check()` / `limit()` let through ended. With a `status`, it is refunded when the option says
@@ -455,6 +457,8 @@ export function createHitLimit<TContext = unknown, TRequest extends Request = Re
       controls.penalty(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: options.context as TContext }, points, options),
     reward: (keyOrRequest: string | TRequest, points?: number, options: PointsOptions & { context?: TContext } = {}) =>
       controls.reward(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: options.context as TContext }, points, options),
+    block: (keyOrRequest: string | TRequest, duration?: string | number, options: { context?: TContext } = {}) =>
+      controls.block(typeof keyOrRequest === 'string' ? keyOrRequest : { request: keyOrRequest, context: options.context as TContext }, duration),
     refund: refunds.refund
   } as WebHitLimiter<TContext, TRequest>
 }

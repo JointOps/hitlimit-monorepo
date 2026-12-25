@@ -97,6 +97,10 @@ const info = await fetch.get('203.0.113.7')   // null: nothing stored`}</code></
 
   <p>New in 2.1, in the same places as <code>get</code> and <code>reset</code>: <code>penalty(keyOrRequest, points?)</code> uses up points of a client's limit without a request, <code>reward(keyOrRequest, points?)</code> gives them back. See <a href="/docs/configuration/points">Penalty and Reward</a>.</p>
 
+  <h3 id="block">block()</h3>
+
+  <p>New in 2.1, in the same places: <code>block(keyOrRequest, duration?)</code> refuses every request of a client until the block ends or <code>reset</code> lifts it. It needs the <code>ban</code> option. See <a href="/docs/configuration/bans#block">Block a key by hand</a>. With Bun.serve and a request, pass the server in the third argument: <code>&#123; server &#125;</code>.</p>
+
   <h3 id="consume">Limit without a request</h3>
 
   <p>A background job or a queue worker has a key but no request. <code>consume(key, options?)</code> counts that key as a request resolving to it would be counted, and answers <code>&#123; allowed, info &#125;</code>; requests and <code>consume</code> share one count. It is on every limiter above (Elysia: <code>plugin.hitlimit.consume(key)</code>).</p>

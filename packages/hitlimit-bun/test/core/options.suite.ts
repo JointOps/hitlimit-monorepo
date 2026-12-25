@@ -8,6 +8,7 @@ import { checkLimit } from '../../src/core/limiter.js'
 import { limiterControls } from '../../src/core/controls.js'
 import { simpleCounter } from '../../src/core/strategy.js'
 import { settleResult } from '../../src/core/refund.js'
+import { ipv6Subnet } from '../../src/core/client-ip.js'
 import { memoryStore } from '../../src/stores/memory.js'
 
 export interface OptionsTestApi {
@@ -383,6 +384,102 @@ export function describeOptions(t: OptionsTestApi): void {
       let error: any
       try { await down.reward('u') } catch (e) { error = e }
       expect(error?.message).toBe('down')
+    })
+  })
+
+  describe('block', () => {
+    const ban = { threshold: 3, duration: '10m' }
+    const strategies: Array<[string, HitLimitOptions<Req>]> = [
+      ['fixed window', {}],
+      ['sliding window', { algorithm: 'sliding-window' }],
+      ['token bucket', { algorithm: 'token-bucket' }],
+      ['leaky bucket', { algorithm: 'leaky-bucket' }],
+      ['limits', { limit: undefined, window: undefined, limits: [{ limit: 5, window: '1s' }, { limit: 50, window: '1h' }] }],
+      ['queue', { queue: true }],
+      ['fallback', { fallback: memoryStore() }],
+      ['blockCache', { blockCache: true }]
+    ]
+    for (const [name, options] of strategies) {
+      it(`refuses the key until the block ends: ${name}`, async () => {
+        const l = make({ limit: 5, window: '1m', ban, ...options })
+        await l.block('u', '1h')
+        const refused = await l.check({ user: 'u' })
+        expect([refused.allowed, refused.status, refused.info.banned, refused.info.banExpiresAt, refused.info.resetIn]).toEqual([false, 429, true, START + 3_600_000, 3600])
+        expect((await l.consume('u')).allowed).toBe(false)
+        expect(await l.allowed(1, { user: 'v' })).toEqual([true])
+        at(3_599_999)
+        expect(await l.allowed(1, { user: 'u' })).toEqual([false])
+        at(3_600_000)
+        expect(await l.allowed(1, { user: 'u' })).toEqual([true])
+      })
+    }
+
+    it('lasts ban.duration by default, and takes a number of ms', async () => {
+      const l = make({ limit: 5, ban })
+      await l.block('u')
+      expect((await l.get('u'))!.banExpiresAt).toBe(START + 600_000)
+      await l.block('u', 1500)
+      expect((await l.get('u'))!.banExpiresAt).toBe(START + 1500)
+    })
+
+    it('reset lifts it, also with blockCache', async () => {
+      const l = make({ limit: 5, ban, blockCache: true })
+      await l.block('u', '1h')
+      expect(await l.allowed(2, { user: 'u' })).toEqual([false, false])
+      await l.reset('u')
+      expect(await l.allowed(1, { user: 'u' })).toEqual([true])
+    })
+
+    it('a shorter block replaces a longer one, also with blockCache', async () => {
+      const l = make({ limit: 5, ban, blockCache: true })
+      await l.block('u', '1h')
+      expect(await l.allowed(1, { user: 'u' })).toEqual([false])
+      await l.block('u', '1s')
+      at(1000)
+      expect(await l.allowed(1, { user: 'u' })).toEqual([true])
+    })
+
+    it('uses the key requests are counted under: a request, a group, an IPv6 network', async () => {
+      const grouped = make({ limit: 5, ban, group: 'api' })
+      await grouped.block({ user: 'u' })
+      expect(await grouped.allowed(1, { user: 'u' })).toEqual([false])
+      await grouped.block('w')
+      expect(await grouped.allowed(1, { user: 'w' })).toEqual([false])
+      const byAddress = make({ limit: 5, ban, key: undefined })
+      await byAddress.block('2001:db8::1')
+      expect(await byAddress.allowed(1, { ip: ipv6Subnet('2001:db8::2', 56) })).toEqual([false])
+    })
+
+    it('is not a ban the client earned: no onBan, and the next ban is not longer', async () => {
+      const bans: number[] = []
+      const l = make({ limit: 1, window: '1h', ban: { threshold: 1, duration: '1m', backoff: 2, maxDuration: '1h' }, onBan: (info) => { bans.push(info.duration) } })
+      await l.block('u', '1s')
+      expect(bans).toEqual([])
+      at(1000)
+      expect(await l.allowed(2, { user: 'u' })).toEqual([true, false])
+      expect(bans).toEqual([60_000])
+    })
+
+    it('allowList comes first', async () => {
+      const l = make({ limit: 5, ban, allowList: ['u'] })
+      await l.block('u')
+      expect(await l.allowed(1, { user: 'u' })).toEqual([true])
+    })
+
+    it('is refused without ban, with a wrong duration, and on a store without ban()', async () => {
+      await rejectsConfig(make({ limit: 5 }).block('u', '1h'), 'block() needs the ban option')
+      const l = make({ limit: 5, ban })
+      for (const bad of ['soon', 0, -1, NaN, null as any]) await rejectsConfig(l.block('u', bad), 'block(): duration')
+      const { hit, reset, hitWithBan } = memoryStore()
+      const bare: HitLimitStore = { hit, reset, hitWithBan }
+      await rejectsConfig(make({ limit: 5, ban }, bare).block('u'), 'block() needs a store with ban()')
+    })
+
+    it('a store failure rejects', async () => {
+      const down = Object.assign(memoryStore(), { ban: () => Promise.reject(new Error('down')) })
+      let error: any
+      try { await make({ limit: 5, ban }, down).block('u') } catch (e) { error = e }
+      expect(error.message).toBe('down')
     })
   })
 

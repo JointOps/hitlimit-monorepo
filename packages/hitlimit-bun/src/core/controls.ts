@@ -6,7 +6,7 @@ import { banEnd, resetKey, ruleKey } from './strategy.js'
 import { givePoints, takePoints } from './points.js'
 import { ipv6Subnet } from './client-ip.js'
 import { checkKey, listedResult } from './limiter.js'
-import { allowOnStoreError, isCount } from './config.js'
+import { allowOnStoreError, isCount, windowOf } from './config.js'
 import { logDenied, logStoreError } from './log.js'
 
 // limiter.get(keyOrRequest) and limiter.reset(keyOrRequest): read a client's state without
@@ -44,7 +44,7 @@ export interface ConsumeResult {
   info: HitLimitInfo | null
 }
 
-/** `get`, `reset` and `consume` on every limiter the adapters return. */
+/** `get`, `reset`, `consume`, `penalty`, `reward` and `block` on every limiter the adapters return. */
 export interface LimiterControls<TRequest> {
   /**
    * The client's current state, without counting anything: `limit`, `remaining`, `resetIn`,
@@ -92,6 +92,17 @@ export interface LimiterControls<TRequest> {
   penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
   /** Gives `points` (default 1) back to the key, never below nothing used. Otherwise like `penalty`. */
   reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+  /**
+   * Refuses every request of the key for `duration` (`'1h'` or ms; default: `ban.duration`),
+   * whatever its count, as an ordinary ban does. `reset` lifts it. A new block replaces the
+   * one before, also when it ends sooner. It does not call `onBan` and does not make the
+   * client's next ban longer.
+   *
+   * Needs the `ban` option, because requests only look for bans with it: a `ConfigError`
+   * otherwise. Requests that never reach the store (`skip`, `allowList`, a limit of
+   * `Infinity`) are not refused. Rejects when the store fails.
+   */
+  block(keyOrRequest: string | TRequest, duration?: string | number): Promise<void>
 }
 
 /** Options for {@link LimiterControls.penalty} and {@link LimiterControls.reward}. */
@@ -173,6 +184,15 @@ export function limiterControls<TRequest>(
   return {
     penalty: (keyOrRequest, count = 1, options = {}) => points('penalty()', takePoints, keyOrRequest, count, options),
     reward: (keyOrRequest, count = 1, options = {}) => points('reward()', givePoints, keyOrRequest, count, options),
+    async block(keyOrRequest, duration) {
+      if (!config.ban) throw new ConfigError("block() needs the ban option: without it requests do not look for bans. Add ban: { threshold, duration }, with a threshold no client reaches (1_000_000) to ban only by hand.")
+      if (typeof config.store.ban !== 'function') throw new ConfigError('block() needs a store with ban(). Built-in stores have it; add it to your custom store.')
+      const durationMs = duration === undefined ? config.ban.durationMs : windowOf(duration, 'block(): duration')
+      const { key } = await target(keyOrRequest)
+      await config.store.ban(key, durationMs)
+      // A remembered block could outlast this one
+      config.blockCache?.delete(key)
+    },
     async get(keyOrRequest) {
       const algorithm = config.algorithm ?? 'fixed-window'
       // The token bucket and the store's own sliding window are read without peek

@@ -170,8 +170,8 @@ interface BanInfo &#123;
 
   <h2 id="limiter-controls">LimiterControls</h2>
 
-  <p data-runtime-content="node">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code> and <code>reward</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters; NestJS has <code>HitLimitService</code> instead, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
-  <p data-runtime-content="bun">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code> and <code>reward</code> methods every limiter has (exported as a type from the Hono adapter, <code>@joint-ops/hitlimit-bun/hono</code>; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context) and Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>). See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="node">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters; NestJS has <code>HitLimitService</code> instead, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="bun">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> methods every limiter has (exported as a type from the Hono adapter, <code>@joint-ops/hitlimit-bun/hono</code>; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context) and Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>). See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
 
   <div class="code-block">
     <pre><code>{`interface LimiterControls<TRequest> {
@@ -184,6 +184,8 @@ interface BanInfo &#123;
   // Uses up points (default 1) without a request, or gives them back
   penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
   reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+  // Refuses the key for duration (default ban.duration) until reset; needs the ban option
+  block(keyOrRequest: string | TRequest, duration?: string | number): Promise<void>
 }
 
 interface PointsOptions {
