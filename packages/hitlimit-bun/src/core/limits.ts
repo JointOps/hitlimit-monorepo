@@ -32,35 +32,46 @@ function checkedLimit(value: unknown): number {
   throw new ConfigError(`The limit function must return a number of at least 0, or Infinity for no limit (got ${typeof value === 'string' ? `'${value}'` : String(value)})`)
 }
 
-/** The limits for one request. Calls the limit functions that apply to it, once each. */
-export async function limitsFor<TRequest>(
+/**
+ * The limits for one request. Calls the limit functions that apply to it, once each. A promise
+ * only when there is one to call: every `await` on the way costs time on each request.
+ */
+export function limitsFor<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest,
   tierName: string | undefined
-): Promise<RequestLimits> {
+): RequestLimits | Promise<RequestLimits> {
   if (config.limits) {
-    if (!config.limits.some(rule => rule.limitFn !== undefined)) return { limit: config.limit, windowMs: config.windowMs, rules: config.limits }
+    if (config.limits.some(rule => rule.limitFn !== undefined)) return callLimits(config, req, undefined)
+    return { limit: config.limit, windowMs: config.windowMs, rules: config.limits }
+  }
+  const tier = tierName !== undefined && config.tiers ? config.tiers[tierName] : undefined
+  if (tier) {
+    if (typeof tier.limit === 'function') return callLimits(config, req, tier)
+    return { limit: tier.limit, windowMs: tierWindow(config, tier), rules: null }
+  }
+  return config.limitFn ? callLimits(config, req, undefined) : { limit: config.limit, windowMs: config.windowMs, rules: null }
+}
+
+type LimitCall = (req: unknown) => number | Promise<number>
+type ResolvedTier = NonNullable<ResolvedConfig<any>['tiers']>[string]
+
+// resolveConfig has turned tier windows into ms (a hand-built config may not have)
+const tierWindow = (config: ResolvedConfig<any>, tier: ResolvedTier): number =>
+  tier.window === undefined ? config.windowMs : typeof tier.window === 'number' ? tier.window : parseWindow(tier.window)
+
+async function callLimits<TRequest>(config: ResolvedConfig<TRequest>, req: TRequest, tier: ResolvedTier | undefined): Promise<RequestLimits> {
+  if (config.limits) {
     const rules = await Promise.all(config.limits.map(async rule =>
       rule.limitFn === undefined ? rule : { limit: checkedLimit(await rule.limitFn(req)), windowMs: rule.windowMs, name: rule.name }))
     // Infinity: the rule does not limit this request
     const limiting = rules.filter(rule => rule.limit !== Infinity)
     return { limit: Infinity, windowMs: config.windowMs, rules: limiting.length === 0 ? null : limiting }
   }
-  const tier = tierName !== undefined && config.tiers ? config.tiers[tierName] : undefined
-  if (tier) {
-    return {
-      limit: typeof tier.limit === 'function' ? checkedLimit(await tier.limit(req)) : tier.limit,
-      // resolveConfig has turned tier windows into ms (a hand-built config may not have)
-      windowMs: tier.window === undefined ? config.windowMs : typeof tier.window === 'number' ? tier.window : parseWindow(tier.window),
-      rules: null
-    }
-  }
-  if (config.limitFn) {
-    const { fn, burst } = config.limitFn
-    const limit = checkedLimit(await fn(req))
-    // The bucket holds `burst` and refills at limit per window (see `burst` in config.ts)
-    if (burst !== undefined && limit > 0 && limit !== Infinity) return { limit: burst, windowMs: burst * config.windowMs / limit, rules: null }
-    return { limit, windowMs: config.windowMs, rules: null }
-  }
-  return { limit: config.limit, windowMs: config.windowMs, rules: null }
+  if (tier) return { limit: checkedLimit(await (tier.limit as LimitCall)(req)), windowMs: tierWindow(config, tier), rules: null }
+  const { fn, burst } = config.limitFn!
+  const limit = checkedLimit(await fn(req))
+  // The bucket holds `burst` and refills at limit per window (see `burst` in config.ts)
+  if (burst !== undefined && limit > 0 && limit !== Infinity) return { limit: burst, windowMs: burst * config.windowMs / limit, rules: null }
+  return { limit, windowMs: config.windowMs, rules: null }
 }

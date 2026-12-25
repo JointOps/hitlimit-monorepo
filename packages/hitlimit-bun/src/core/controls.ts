@@ -156,7 +156,7 @@ export function limiterControls<TRequest>(
     return { key, groupId, tierName, req: typeof keyOrRequest === 'string' ? undefined : keyOrRequest }
   }
   // What a target is checked against. A string has no request for a limit function to read
-  const limitsOf = (t: Target<TRequest>, method: string): Promise<RequestLimits> => {
+  const limitsOf = (t: Target<TRequest>, method: string): RequestLimits | Promise<RequestLimits> => {
     if (t.req === undefined) requireStaticLimit(config, method)
     return limitsFor(config, t.req as TRequest, t.tierName)
   }

@@ -56,7 +56,8 @@ export async function checkLimitFast<TRequest>(
   if (config.tier && config.tiers) {
     tierName = await config.tier(req)
   }
-  const { limit, windowMs } = await limitsFor(config, req, tierName)
+  const pending = limitsFor(config, req, tierName)
+  const { limit, windowMs } = isThenable(pending) ? await pending : pending
 
   if (limit === Infinity) {
     return { allowed: true, limit, remaining: Infinity, resetIn: 0, resetAt: 0 }
@@ -185,7 +186,9 @@ async function check<TRequest>(
   if (config.tier && config.tiers) {
     tierName = await config.tier(req)
   }
-  return countKey(config, req, key, groupId, tierName, await limitsFor(config, req, tierName), abort)
+  const limits = limitsFor(config, req, tierName)
+  // `return await`: returning the promise itself from an async function takes two more turns
+  return await countKey(config, req, key, groupId, tierName, isThenable(limits) ? await limits : limits, abort)
 }
 
 /** The answer for a request on `allowList` (nothing counted, no headers) or `blockList`. */
@@ -198,7 +201,7 @@ export function listedResult(config: ResolvedConfig<any>, listed: 'allow' | 'blo
   return { allowed: false, status, info, headers: {}, body: typeof body === 'function' ? body(info) : { ...body } }
 }
 
-async function countKey<TRequest>(
+function countKey<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest,
   key: string,
@@ -208,31 +211,44 @@ async function countKey<TRequest>(
   abort: AbortHook | undefined,
   cost?: number
 ): Promise<HitLimitResult> {
-  const { limit, windowMs } = limits
+  const { limit } = limits
   // Infinity limit skips store entirely (no violations possible)
   if (limit === Infinity && limits.rules === null) {
-    return {
+    return Promise.resolve({
       allowed: true,
       info: { limit, remaining: Infinity, resetIn: 0, resetAt: 0, key, tier: tierName, group: groupId },
       headers: {},
       body: {}
-    }
+    })
   }
+  return config.blockCache
+    ? countCached(config, config.blockCache, req, key, groupId, tierName, limits, abort, cost)
+    : countOnStore(config, req, key, groupId, tierName, limits, abort, cost)
+}
 
-  if (config.blockCache) {
-    // A key known to be blocked is answered without the store
-    const units = cost ?? (typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : config.cost ?? 1)
-    const known = config.blockCache.find(key, limit, windowMs, units)
-    if (known !== undefined) {
-      const info: HitLimitInfo = { ...cachedInfo(known, limit), key, tier: tierName, group: groupId }
-      if (config.cost !== undefined && config.cost !== 1) info.cost = units
-      return { allowed: false, status: 429, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
-    }
-    const result = await countOnStore(config, req, key, groupId, tierName, limits, abort, units)
-    if (!result.allowed) remember(config, result, limit, windowMs, units)
-    return result
+/** blockCache: a key known to be blocked is answered without the store. */
+async function countCached<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  cache: NonNullable<ResolvedConfig<TRequest>['blockCache']>,
+  req: TRequest,
+  key: string,
+  groupId: string | undefined,
+  tierName: string | undefined,
+  limits: RequestLimits,
+  abort: AbortHook | undefined,
+  cost?: number
+): Promise<HitLimitResult> {
+  const { limit, windowMs } = limits
+  const units = cost ?? (typeof config.cost === 'function' ? normalizeCost(await config.cost(req)) : config.cost ?? 1)
+  const known = cache.find(key, limit, windowMs, units)
+  if (known !== undefined) {
+    const info: HitLimitInfo = { ...cachedInfo(known, limit), key, tier: tierName, group: groupId }
+    if (config.cost !== undefined && config.cost !== 1) info.cost = units
+    return { allowed: false, status: 429, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
   }
-  return countOnStore(config, req, key, groupId, tierName, limits, abort, cost)
+  const result = await countOnStore(config, req, key, groupId, tierName, limits, abort, units)
+  if (!result.allowed) remember(config, result, limit, windowMs, units)
+  return result
 }
 
 async function countOnStore<TRequest>(
