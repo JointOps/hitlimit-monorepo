@@ -42,10 +42,16 @@ describe('etcdStore', () => {
   it('100,000 keys share a handful of leases, and every key has one', async () => {
     if (!await reachable(host, port)) return
     const client = new Etcd3({ hosts: url.origin })
-    const leaseCount = async () => (await client.leaseClient.leaseLeases()).leases.length
+    // This store's own: other test files create leases on the same server meanwhile
+    const leases = client.leaseClient
+    const grant = leases.leaseGrant.bind(leases)
+    let granted = 0
+    leases.leaseGrant = (...args: Parameters<typeof grant>) => {
+      granted++
+      return grant(...args)
+    }
     const keyPrefix = `many${Date.now()}:`
     try {
-      const before = await leaseCount()
       const store = etcdStore({ client, keyPrefix, timeout: 30_000 })
       const KEYS = 100_000
       let next = 0
@@ -58,7 +64,8 @@ describe('etcdStore', () => {
       }))
       expect(errors).toEqual([])
       expect(await client.getAll().prefix(keyPrefix).count()).toBe(KEYS)
-      expect(await leaseCount() - before).toBeLessThanOrEqual(5)
+      expect(granted).toBeGreaterThan(0)
+      expect(granted).toBeLessThanOrEqual(5)
       const { kvs } = await client.getAll().prefix(keyPrefix).limit(1000).exec()
       expect(kvs.filter(kv => String(kv.lease) === '0')).toEqual([])
     } finally {
