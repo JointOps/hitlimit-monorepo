@@ -1,7 +1,7 @@
 ---
 import '../landing/landing.css';
-import Seo from '../components/Seo.astro';
-import SpeedInsights from '@vercel/speed-insights/astro';
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { GLYPH } from '../landing/glyph';
 import { RUNTIME_STORAGE_KEY } from '../config/navigation';
 import { bench, pairing, formatOpsMeasured, formatRatio, environmentText, methodText, BENCH_PAGE, type Runtime } from '../data/benchmarks';
 
@@ -31,14 +31,17 @@ const stores: Item[] = [
 ].map((s) => ({ ...s, href: `/docs/stores/${s.href}` }));
 const storeCount = (r: Runtime) => stores.filter((s) => !s.only || s.only === r).length;
 
-const options = [
-  { name: 'Four algorithms', href: '/docs/configuration/algorithm', text: 'Fixed window, sliding window, token bucket and leaky bucket. Switch with one option.' },
-  { name: 'Limits per plan', href: '/docs/configuration/tiered', text: 'Give free and paid users different limits, chosen on each request.' },
-  { name: 'Bans', href: '/docs/configuration/bans', text: 'Shut out clients who keep hitting the limit, for longer each time if you like.' },
-  { name: 'Queueing', href: '/docs/configuration/queue', text: 'Hold a request for a moment instead of refusing it.' },
-  { name: 'Fallback', href: '/docs/configuration/fallback', text: 'Keep counting in memory while your store is unreachable.' },
-  { name: 'WebSocket messages', href: '/docs/adapters/websocket', text: 'Limit what a client sends after it connects.' },
+// What 2.1 added, as written in CHANGELOG.md
+type News = { name: string; code: string; text: string; href: string; bunHref?: string; bunCode?: string };
+const news: News[] = [
+  { name: 'Block a client by hand', code: "limiter.block('user:42', '1h')", text: 'Refused everywhere that shares the store, until the hour is up or you lift it.', href: '/docs/configuration/bans#block' },
+  { name: 'Longer bans for repeat offenders', code: "ban: { threshold: 5, duration: '10m', backoff: 2 }", text: 'Each further ban lasts twice as long as the one before.', href: '/docs/configuration/bans#backoff' },
+  { name: 'WebSocket messages', code: "limitMessages(wss, { limit: 20, window: '10s' })", bunCode: "limitMessages({ limit: 20, window: '10s' }, handlers)", text: 'Limit what a client sends after it connects.', href: '/docs/adapters/websocket' },
+  { name: 'Leaky bucket', code: "algorithm: 'leaky-bucket'", text: 'With a queue, a burst leaves as an even stream.', href: '/docs/configuration/algorithm#leaky-bucket' },
+  { name: 'Count without a request', code: "await limiter.consume('user:42')", text: 'For jobs, queues and server actions, in the same count.', href: '/docs/api/hitlimit#consume', bunHref: '/docs/bun/api/hitlimit#consume' },
+  { name: 'Allow and block lists', code: "allowList: ['10.0.0.0/8']", text: 'By address, range, key or your own function.', href: '/docs/configuration/lists' },
 ];
+const newStores = new Set(['Drizzle', 'Prisma', 'DynamoDB', 'etcd', 'Memcached', 'Cluster', 'Multi-region']);
 
 // Every figure comes from src/data/benchmarks.json, generated from the raw results
 const specs: Record<Runtime, [framework: string, competitor: string, label: string][]> = {
@@ -67,86 +70,88 @@ const speed = (r: Runtime) => specs[r].flatMap(([framework, competitor, label]) 
 const runtimes: Runtime[] = ['node', 'bun'];
 ---
 
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <Seo
-      title="hitlimit: Rate Limiting Middleware for Node.js and Bun"
-      description="Rate limiting middleware for Express, Fastify, Hono, NestJS, Koa, h3, Next.js route handlers, Bun.serve and Elysia. MIT, 18 stores, reproducible benchmarks."
-      keywords="rate limiter, node.js rate limit, bun rate limiter, express rate limit, express-rate-limit alternative, nestjs throttler alternative, hono rate limit, redis rate limit"
-      themeColor="#0b5d4a"
-    />
-    <link rel="preload" href="/fonts/gabarito-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <!-- Same runtime as the docs: Node.js unless the reader picked Bun before. Set before
-         the page paints, so only one runtime's content is ever shown. -->
-    <script is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
-      (function () {
-        var stored = null;
-        try { stored = localStorage.getItem(storageKey); } catch (e) {}
-        document.documentElement.dataset.runtime = stored === 'bun' ? 'bun' : 'node';
-      })();
-    </script>
-  </head>
-  <body>
-    <header class="top">
-      <a class="brand" href="/">hitlimit</a>
-      <nav aria-label="Main">
-        <a href="/docs">Docs</a>
-        <a href="/docs/benchmarks">Benchmarks</a>
-        <a href="https://github.com/JointOps/hitlimit-monorepo">GitHub</a>
-      </nav>
-    </header>
+<BaseLayout
+  title="hitlimit: Rate Limiting Middleware for Node.js and Bun"
+  description="Rate limiting middleware for Express, Fastify, Hono, NestJS, Koa, h3, Next.js route handlers, Bun.serve and Elysia. MIT, 18 stores, reproducible benchmarks."
+  keywords="rate limiter, node.js rate limit, bun rate limiter, express rate limit, express-rate-limit alternative, nestjs throttler alternative, hono rate limit, redis rate limit"
+>
+  <!-- Same runtime as the docs: Node.js unless the reader picked Bun before. Set before
+       the page paints, so only one runtime's content is ever shown. -->
+  <script slot="head" is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem(storageKey); } catch (e) {}
+      document.documentElement.dataset.runtime = stored === 'bun' ? 'bun' : 'node';
+    })();
+  </script>
 
-    <main>
-      <section class="hero">
-        <div class="pitch">
-          <h1>100 requests fit. Number 101 doesn’t.</h1>
-          <p class="lead">
-            hitlimit is a rate limiter for
-            <span data-runtime-inline="node">Express, Fastify, NestJS, Hono, Koa and any other Node.js server.</span>
-            <span data-runtime-inline="bun">Bun.serve, Elysia and Hono.</span>
+  <div class="landing">
+    <section class="hero">
+      <div class="pitch">
+        <a class="release" href="#new"><b>2.1</b> New release: 7 stores, WebSocket limits, longer bans</a>
+        <h1>100 requests fit. <span class="gradient-text">Number 101 doesn’t.</span></h1>
+        <p class="lead">
+          hitlimit is a rate limiter for
+          <span data-runtime-inline="node">Express, Fastify, NestJS, Hono, Koa and any other Node.js server.</span>
+          <span data-runtime-inline="bun">Bun.serve, Elysia and Hono.</span>
+        </p>
+        <div class="install">
+          <div class="switch" role="group" aria-label="Runtime">
+            <button type="button" data-runtime-switch="node" aria-pressed="true">Node.js</button>
+            <button type="button" data-runtime-switch="bun" aria-pressed="false">Bun</button>
+          </div>
+          <div class="command">
+            <code data-runtime-content="node">npm i @joint-ops/hitlimit</code>
+            <code data-runtime-content="bun">bun add @joint-ops/hitlimit-bun</code>
+            <button type="button" id="copy" aria-live="polite">Copy</button>
+          </div>
+        </div>
+        <a class="go" href="/docs/quick-start" data-runtime-content="node">Read the quick start</a>
+        <a class="go" href="/docs/bun/quick-start" data-runtime-content="bun">Read the quick start</a>
+      </div>
+
+      <div class="demo">
+        <div class="stage">
+          <div id="flat" aria-hidden="true">{GLYPH.map((lit) => <i class:list={{ lit }}></i>)}</div>
+          <canvas id="board" aria-hidden="true"></canvas>
+        </div>
+        <div class="panel">
+          <p class="count">
+            <b id="answer" data-refused="false">Try it</b>
+            <span><span id="allowed">0</span> allowed, <span id="refused">0</span> refused, <span id="left">100</span> left. <span id="next">The board is empty.</span></span>
           </p>
-          <div class="install">
-            <div class="switch" role="group" aria-label="Runtime">
-              <button type="button" data-runtime-switch="node" aria-pressed="true">Node.js</button>
-              <button type="button" data-runtime-switch="bun" aria-pressed="false">Bun</button>
-            </div>
-            <div class="command">
-              <code data-runtime-content="node">npm i @joint-ops/hitlimit</code>
-              <code data-runtime-content="bun">bun add @joint-ops/hitlimit-bun</code>
-              <button type="button" id="copy" aria-live="polite">Copy</button>
-            </div>
+          <div class="send">
+            <button type="button" data-send="1">Send 1</button>
+            <button type="button" data-send="101">Send 101</button>
           </div>
-          <a class="go" href="/docs/quick-start" data-runtime-content="node">Read the quick start</a>
-          <a class="go" href="/docs/bun/quick-start" data-runtime-content="bun">Read the quick start</a>
+          <fieldset>
+            <legend>Algorithm</legend>
+            <label><input type="radio" name="algorithm" value="fixed-window" checked /><span>Fixed window</span></label>
+            <label><input type="radio" name="algorithm" value="sliding-window" /><span>Sliding window</span></label>
+            <label><input type="radio" name="algorithm" value="token-bucket" /><span>Token bucket</span></label>
+          </fieldset>
+          <p class="truth">This is hitlimit itself, running in your browser at 100 requests per 10 seconds.</p>
         </div>
+      </div>
+    </section>
 
-        <div class="demo">
-          <div class="stage">
-            <div id="flat" aria-hidden="true">{Array.from({ length: 100 }, () => <i></i>)}</div>
-            <canvas id="board" aria-hidden="true"></canvas>
-          </div>
-          <div class="panel">
-            <p class="count">
-              <b id="answer" data-refused="false">Try it</b>
-              <span><span id="allowed">0</span> allowed, <span id="refused">0</span> refused, <span id="left">100</span> left. <span id="next">The board is empty.</span></span>
-            </p>
-            <div class="send">
-              <button type="button" data-send="1">Send 1</button>
-              <button type="button" data-send="101">Send 101</button>
-            </div>
-            <fieldset>
-              <legend>Algorithm</legend>
-              <label><input type="radio" name="algorithm" value="fixed-window" checked /><span>Fixed window</span></label>
-              <label><input type="radio" name="algorithm" value="sliding-window" /><span>Sliding window</span></label>
-              <label><input type="radio" name="algorithm" value="token-bucket" /><span>Token bucket</span></label>
-            </fieldset>
-            <p class="truth">This is hitlimit itself, running in your browser at 100 requests per 10 seconds.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="setup">
+    <section class="new section-divider" id="new">
+      <h2>New in 2.1</h2>
+      <ul>
+        {news.map((n) => (
+          <li>
+            <code data-runtime-content={n.bunCode && 'node'}>{n.code}</code>
+            {n.bunCode && <code data-runtime-content="bun">{n.bunCode}</code>}
+            <h3>
+              <a href={n.href} data-runtime-inline={n.bunHref && 'node'}>{n.name}</a>
+              {n.bunHref && <a href={n.bunHref} data-runtime-inline="bun">{n.name}</a>}
+            </h3>
+            <p>{n.text}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+      <section class="setup section-divider">
         <div>
           <h2>Set a limit and a window</h2>
           <p>Say windows the way you would out loud: <code>'30s'</code>, <code>'15m'</code>, <code>'1d'</code>. The options are the same in every framework.</p>
@@ -168,13 +173,13 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <
   .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
       </section>
 
-      <section class="speed">
+      <section class="speed section-divider">
         <h2>Measured against what you use now</h2>
         {runtimes.map((r) => (
           <ul data-runtime-content={r}>
             {speed(r).map((s) => (
               <li>
-                <strong>{s.result}</strong>
+                <strong class="gradient-text">{s.result}</strong>
                 <span class="who">{s.words} {s.competitor} <small>{s.label === 'no framework' ? 'with no framework' : `on ${s.label}`}</small></span>
                 <span class="ops">{s.mine} against {s.theirs} calls a second</span>
               </li>
@@ -188,23 +193,16 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <
         </p>
       </section>
 
-      <section class="more">
-        <h2>When one number is not enough</h2>
-        <dl>
-          {options.map((o) => <div><dt><a href={o.href}>{o.name}</a></dt><dd>{o.text}</dd></div>)}
-        </dl>
-      </section>
-
-      <section class="stores">
+      <section class="stores section-divider">
         <h2>
           <span data-runtime-inline="node">{storeCount('node')}</span><span data-runtime-inline="bun">{storeCount('bun')}</span> places to keep the count
         </h2>
         <ul class="links">
-          {stores.map((s) => <li data-runtime-content={s.only}><a href={s.href}>{s.name}</a></li>)}
+          {stores.map((s) => <li data-runtime-content={s.only}><a href={s.href}>{s.name}</a>{newStores.has(s.name) && <small>new</small>}</li>)}
         </ul>
       </section>
 
-      <section class="honest">
+      <section class="honest section-divider">
         <h2>Before you rely on it</h2>
         <p>hitlimit is young and its community is small. It is MIT licensed and brings no third-party runtime dependencies.</p>
         <ul class="links">
@@ -214,9 +212,7 @@ app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <
           <li><a href="https://discord.gg/fTF4qjaMFT">Ask on Discord</a></li>
         </ul>
       </section>
-    </main>
+  </div>
+</BaseLayout>
 
-    <script>import '../landing/main';</script>
-    <SpeedInsights />
-  </body>
-</html>
+<script>import '../landing/main';</script>

@@ -4,10 +4,13 @@
  * when nothing moves, when it is off screen and when the tab is hidden.
  */
 import {
-  CircleGeometry, Color, DirectionalLight, ExtrudeGeometry, Group, HemisphereLight,
-  InstancedMesh, MathUtils, Matrix4, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, Path,
-  PCFShadowMap, PerspectiveCamera, Scene, Shape, SphereGeometry, Vector3, WebGLRenderer,
+  AdditiveBlending, CanvasTexture, CircleGeometry, Color, DirectionalLight, ExtrudeGeometry,
+  Float32BufferAttribute, Group, HemisphereLight, InstancedMesh, MathUtils, Matrix4, Mesh,
+  MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, Path, PCFShadowMap,
+  PerspectiveCamera, PlaneGeometry, RingGeometry, Scene, Shape, SphereGeometry, Vector3,
+  WebGLRenderer,
 } from 'three'
+import { GLYPH } from './glyph'
 
 const SIDE = 10
 const GAP = 1
@@ -38,8 +41,8 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
   const table = new Group()
   scene.add(table)
 
-  scene.add(new HemisphereLight(0xffffff, 0x0b5d4a, 1.25))
-  const sun = new DirectionalLight(0xffedd0, 2.5)
+  scene.add(new HemisphereLight(0xcfd8ff, 0x0a0a12, 0.9))
+  const sun = new DirectionalLight(0xeaf4ff, 1.9)
   sun.position.set(-7, 14, 5)
   sun.castShadow = true
   sun.shadow.mapSize.set(1024, 1024)
@@ -47,9 +50,11 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
   sun.shadow.normalBias = 0.03
   sun.shadow.radius = 4
   scene.add(sun)
-  const rim = new DirectionalLight(0x9fffe0, 0.7)
-  rim.position.set(9, 4, -9)
-  scene.add(rim)
+  const cyan = new DirectionalLight(0x00e5ff, 1.6)
+  cyan.position.set(-10, 3, -6)
+  const purple = new DirectionalLight(0xa855f7, 2.4)
+  purple.position.set(10, 3, -2)
+  scene.add(cyan, purple)
 
   // The board: one extruded plate with 100 real holes
   const half = (SIDE * GAP) / 2 + 0.55
@@ -69,24 +74,69 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
   }
   const geometry = new ExtrudeGeometry(plate, { depth: DEPTH, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 2, curveSegments: 14 })
   geometry.rotateX(-Math.PI / 2).translate(0, TOP - DEPTH - 0.05, 0)
-  const board = new Mesh(geometry, new MeshStandardMaterial({ color: 0x12916f, roughness: 0.7 }))
+  const board = new Mesh(geometry, new MeshStandardMaterial({ color: 0x11141d, roughness: 0.42, metalness: 0.35 }))
   board.castShadow = board.receiveShadow = true
   table.add(board)
   // What you see through an empty well
-  const dark = new InstancedMesh(new CircleGeometry(HOLE + 0.03, 20).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: 0x04382c, roughness: 1 }), wells.length)
+  const dark = new InstancedMesh(new CircleGeometry(HOLE + 0.03, 20).rotateX(-Math.PI / 2), new MeshStandardMaterial({ color: 0x020305, roughness: 1 }), wells.length)
   const m = new Matrix4()
   wells.forEach((w, i) => dark.setMatrixAt(i, m.makeTranslation(w.x, TOP - DEPTH, w.z)))
   table.add(dark)
 
+  // The docs' accent gradient, cyan to purple, from the top left to the bottom right corner
+  const from = new Color(0x00e5ff)
+  const to = new Color(0xa855f7)
+  const accent = (x: number, z: number) => from.clone().lerp(to, MathUtils.clamp((x + z) / (4 * half) + 0.5, 0, 1))
+
+  // A lit band around the edge of the plate
+  const band = new ExtrudeGeometry(plate, { depth: 0.07, bevelEnabled: true, bevelSize: 0.09, bevelThickness: 0.01, bevelSegments: 1, curveSegments: 14 })
+  band.rotateX(-Math.PI / 2).translate(0, TOP - 0.36, 0)
+  const at = band.attributes.position
+  const tint: number[] = []
+  for (let i = 0; i < at.count; i++) tint.push(...accent(at.getX(i), at.getZ(i)).toArray())
+  band.setAttribute('color', new Float32BufferAttribute(tint, 3))
+  table.add(new Mesh(band, new MeshBasicMaterial({ vertexColors: true })))
+
+  // A thin ring around each well, bright where the release number is drawn
+  const rings = new InstancedMesh(new RingGeometry(HOLE + 0.01, HOLE + 0.05, 28).rotateX(-Math.PI / 2), new MeshBasicMaterial(), wells.length)
+  const grey = new Color(0x232838)
+  wells.forEach((w, i) => { rings.setMatrixAt(i, m.makeTranslation(w.x, TOP + 0.012, w.z)); rings.setColorAt(i, GLYPH[i] ? accent(w.x, w.z) : grey) })
+  table.add(rings)
+
+  // The light a ball throws on the plate; red for a moment where one is refused
+  const soft = document.createElement('canvas')
+  soft.width = soft.height = 64
+  const pen = soft.getContext('2d')!
+  const fade = pen.createRadialGradient(32, 32, 4, 32, 32, 32)
+  fade.addColorStop(0, 'rgba(255,255,255,.75)')
+  fade.addColorStop(0.45, 'rgba(255,255,255,.2)')
+  fade.addColorStop(1, 'rgba(255,255,255,0)')
+  pen.fillStyle = fade
+  pen.fillRect(0, 0, 64, 64)
+  const glow = new InstancedMesh(new PlaneGeometry(2.5, 2.5).rotateX(-Math.PI / 2), new MeshBasicMaterial({ map: new CanvasTexture(soft), blending: AdditiveBlending, transparent: true, depthWrite: false }), wells.length)
+  const black = new Color(0)
+  const alarm = new Color(0xff2d4b)
+  const mix = new Color()
+  const lit = wells.map((w, i) => (GLYPH[i] ? accent(w.x, w.z) : black))
+  const level = new Float32Array(wells.length)
+  const flash = new Float32Array(wells.length)
+  wells.forEach((w, i) => { glow.setMatrixAt(i, m.makeTranslation(w.x, TOP + 0.02, w.z)); glow.setColorAt(i, black) })
+  table.add(glow)
+
   const TOTAL = wells.length + SPARE
-  const balls = new InstancedMesh(new SphereGeometry(R, 28, 20), new MeshPhysicalMaterial({ roughness: 0.32, clearcoat: 1, clearcoatRoughness: 0.12 }), TOTAL)
+  const material = new MeshPhysicalMaterial({ roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.15 })
+  // Each ball glows in its own colour (three.js has one emissive colour per material)
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += vColor.rgb * 0.6;')
+  }
+  const balls = new InstancedMesh(new SphereGeometry(R, 28, 20), material, TOTAL)
   balls.castShadow = balls.receiveShadow = true
   balls.frustumCulled = false
-  const ivory = new Color(0xfff0cc)
-  const red = new Color(0xff3a1c)
+  const slate = new Color(0x2b3146)
+  const red = new Color(0xff2d4b)
   const hidden = new Matrix4().makeScale(0, 0, 0)
   for (let i = 0; i < TOTAL; i++) {
-    balls.setColorAt(i, i < wells.length ? ivory : red)
+    balls.setColorAt(i, i >= wells.length ? red : GLYPH[i] ? accent(wells[i].x, wells[i].z) : slate)
     balls.setMatrixAt(i, hidden)
   }
   table.add(balls)
@@ -134,6 +184,7 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
         else { b.state = 'rest'; b.vy = 0; b.delay = -1 }
       } else if (b.state === 'air' && i >= wells.length && b.y <= REST + R * 1.7) {
         // Off a full well and over the side
+        flash[b.well] = 1
         const a = Math.random() * 1.9 - 0.5
         b.state = 'bounce'; b.vy = 11 + Math.random() * 2
         b.vx = Math.cos(a) * 5.5; b.vz = Math.sin(a) * 5.5
@@ -143,10 +194,20 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
       if (b.y < -12) { b.state = 'idle'; balls.setMatrixAt(i, hidden) } else balls.setMatrixAt(i, m.makeTranslation(b.x, b.y, b.z))
     }
     balls.instanceMatrix.needsUpdate = true
+    for (let i = 0; i < wells.length; i++) {
+      const b = state[i]
+      const goal = b.y <= REST + 0.5 && b.y > TOP - DEPTH && b.state !== 'idle' ? 1 : 0
+      if (level[i] === goal && flash[i] === 0) continue
+      moving = true
+      level[i] += Math.sign(goal - level[i]) * Math.min(Math.abs(goal - level[i]), dt * 5)
+      flash[i] = Math.max(0, flash[i] - dt * 1.4)
+      glow.setColorAt(i, mix.copy(lit[i]).multiplyScalar(level[i] * 0.8).lerp(alarm, flash[i]))
+      glow.instanceColor!.needsUpdate = true
+    }
     const dx = goalX - tiltX
     const dz = goalZ - tiltZ
     if (Math.abs(dx) + Math.abs(dz) > 0.0005) { moving = true; tiltX += dx * Math.min(1, dt * 5); tiltZ += dz * Math.min(1, dt * 5) }
-    table.rotation.set(tiltX, Math.PI / 5, tiltZ)
+    table.rotation.set(tiltX, Math.PI / 11, tiltZ)
     return moving
   }
 
@@ -197,7 +258,8 @@ export function createBoard(canvas: HTMLCanvasElement, onReady: () => void): Boa
     },
     refuse(delay) {
       const b = state[wells.length + (spare++ % SPARE)]
-      const w = wells[33 + Math.floor(Math.random() * 34)]
+      b.well = 33 + Math.floor(Math.random() * 34)
+      const w = wells[b.well]
       aim(b, w.x, w.z, REST + R * 1.7)
       b.delay = delay
       wake()

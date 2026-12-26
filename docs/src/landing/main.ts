@@ -4,6 +4,7 @@
  */
 import type { Board } from './board'
 import type { Algorithm, Limiter } from './demo'
+import { GLYPH } from './glyph'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -35,8 +36,10 @@ copy.addEventListener('click', async () => {
 /* ── the board ── */
 const LIMIT = 100
 const flat = [...document.querySelectorAll<HTMLElement>('#flat i')]
-// Wells fill in a scattered order (37 and 100 share no factor, so every well comes up once)
-const order = Array.from({ length: LIMIT }, (_, i) => (i * 37 + 11) % LIMIT)
+// The wells that spell 2.1 fill first, each group in a scattered order (37 and 100 share
+// no factor, so every well comes up once)
+const scattered = Array.from({ length: LIMIT }, (_, i) => (i * 37 + 11) % LIMIT)
+const order = [...scattered.filter((w) => GLYPH[w]), ...scattered.filter((w) => !GLYPH[w])]
 let filled = 0
 let board: Board | undefined
 let algorithm: Algorithm = 'fixed-window'
@@ -50,8 +53,8 @@ const loadLimiter = async () => (limiter = (await import('./demo')).limiterFor(a
 
 function setFilled(next: number, pace = 0) {
   let n = 0
-  while (filled < next) { const w = order[filled++]; flat[w].className = 'on'; board?.drop(w, pace * n++) }
-  while (filled > next) { const w = order[--filled]; flat[w].className = ''; board?.release(w, n++ * 0.004) }
+  while (filled < next) { const w = order[filled++]; flat[w].classList.add('on'); board?.drop(w, pace * n++) }
+  while (filled > next) { const w = order[--filled]; flat[w].classList.remove('on'); board?.release(w, n++ * 0.004) }
 }
 
 function say(resetIn: number, remaining: number) {
