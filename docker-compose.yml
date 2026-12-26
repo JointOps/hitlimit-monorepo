@@ -36,7 +36,8 @@ services:
         trap 'exit 0' TERM INT
         while true; do sleep 1; done
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p 7000 cluster info | grep -q cluster_state:ok"]
+      # Every node: they learn that the cluster is complete one after the other
+      test: ["CMD-SHELL", "for port in 7000 7001 7002; do redis-cli -p $$port cluster info | grep -q cluster_state:ok || exit 1; done"]
       interval: 2s
       timeout: 3s
       retries: 30
