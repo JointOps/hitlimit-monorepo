@@ -1,0 +1,136 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
+
+// The samples are plain text, coloured at build by integrations/highlight-code.mjs.
+// Each one was run as written against the built package before it was put here.
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const D1 = "import pg from 'pg'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })\nconst db = drizzle(pool)\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n}))";
+const D2 = "import pg from 'pg'\nimport { drizzle } from 'drizzle-orm/node-postgres'\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { drizzleStore } from '@joint-ops/hitlimit-bun/stores/drizzle'\n\nconst pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })\nconst db = drizzle(pool)\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n})";
+const D3 = "import mysql from 'mysql2/promise'\nimport { drizzle } from 'drizzle-orm/mysql2'\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'\n\nconst pool = mysql.createPool(process.env.DATABASE_URL)\nconst db = drizzle(pool)\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n}))";
+const D4 = "import mysql from 'mysql2/promise'\nimport { drizzle } from 'drizzle-orm/mysql2'\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { drizzleStore } from '@joint-ops/hitlimit-bun/stores/drizzle'\n\nconst pool = mysql.createPool(process.env.DATABASE_URL)\nconst db = drizzle(pool)\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n})";
+const D5 = "import Database from 'better-sqlite3'\nimport { drizzle } from 'drizzle-orm/better-sqlite3'\nimport { hitlimit } from '@joint-ops/hitlimit'\nimport { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'\n\nconst db = drizzle(new Database('app.db'))\n\napp.use(hitlimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n}))";
+const D6 = "import { Database } from 'bun:sqlite'\nimport { drizzle } from 'drizzle-orm/bun-sqlite'\nimport { createHitLimit } from '@joint-ops/hitlimit-bun'\nimport { drizzleStore } from '@joint-ops/hitlimit-bun/stores/drizzle'\n\nconst db = drizzle(new Database('app.db'))\n\nconst limiter = createHitLimit({\n  limit: 100,\n  window: '1m',\n  store: drizzleStore({ db })\n})";
+const T1 = "await db.transaction(async (tx) => {\n  const store = drizzleStore({ db: tx })\n  await store.hit('user:1', 60_000, 10)\n  // your own statements on tx\n})";
+const T1M = "await db.transaction(async (tx) => {\n  const store = drizzleStore({ db: tx, skipTableCreation: true })\n  await store.hit('user:1', 60_000, 10)\n})";
+const installNode = "npm install drizzle-orm pg\n# MySQL: npm install drizzle-orm mysql2\n# SQLite: npm install drizzle-orm better-sqlite3";
+const installBun = "bun add drizzle-orm pg\n# MySQL: bun add drizzle-orm mysql2\n# SQLite: bun add drizzle-orm (bun:sqlite is part of Bun)";
+---
+
+<DocsLayout
+  title="Drizzle Rate Limiting Store | hitlimit"
+  description="Rate limiting in the database your Drizzle ORM client already uses: Postgres, MySQL or SQLite, through raw SQL on your drizzle() database."
+  keywords="drizzle rate limit, drizzle orm rate limiter, drizzle rate limiting, drizzle postgres rate limit, drizzle mysql rate limit, drizzle sqlite rate limit, drizzle transaction rate limit, node drizzle rate limit, bun drizzle rate limit, sql rate limit"
+>
+  <h1>Drizzle Store</h1>
+
+  <p><strong>New in 2.1.</strong> hitlimit 2.0.0 does not have this store.</p>
+
+  <p>The Drizzle store counts in your app's Postgres, MySQL or SQLite database, through the Drizzle database you already have. It sends raw SQL through Drizzle (<code>db.execute</code>; on SQLite <code>db.all</code> and <code>db.run</code>): it does not use your schema models, and you add nothing to your Drizzle schema. The store creates its own tables, and it never closes <code>db</code>.</p>
+
+  <h2 id="installation">Installation</h2>
+
+  <p>The store needs <code>drizzle-orm</code> (<code>&gt;=0.44.0</code>, an optional peer dependency; tested with 0.45.4) and the driver of your database. An app that uses Drizzle has both already.</p>
+
+  <RuntimeCodeTabs node={esc(installNode)} bun={esc(installBun)} />
+
+  <h2 id="usage">Usage</h2>
+
+  <p>Pass the database that <code>drizzle(...)</code> returns. The store reads from it which database it is.</p>
+
+  <h3 id="postgres">Postgres</h3>
+
+  <RuntimeCodeTabs node={esc(D1)} bun={esc(D2)} />
+
+  <p><span data-runtime-inline="bun">On Bun this store is tested with <code>pg</code> through <code>drizzle-orm/node-postgres</code>, as above. <code>drizzle-orm/bun-sql</code> is not tested.</span></p>
+
+  <h3 id="mysql">MySQL</h3>
+
+  <RuntimeCodeTabs node={esc(D3)} bun={esc(D4)} />
+
+  <h3 id="sqlite">SQLite</h3>
+
+  <RuntimeCodeTabs node={esc(D5)} bun={esc(D6)} />
+
+  <h2 id="options">Options</h2>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>db</code></td><td>Drizzle database</td><td>-</td><td>Required. What <code>drizzle(...)</code> returns, or on Postgres and MySQL the <code>tx</code> of your own <code>db.transaction()</code> (see <a href="#transactions">below</a>). Never closed by the store. Anything else throws a <code>ConfigError</code>.</td></tr>
+      <tr><td><code>dialect</code></td><td><code>'postgres' | 'mysql' | 'sqlite'</code></td><td>detected</td><td>Read from <code>db</code>. Needed only when it cannot be detected: a <code>ConfigError</code> says so. A value that contradicts <code>db</code> throws a <code>ConfigError</code>.</td></tr>
+      <tr><td><code>tablePrefix</code></td><td>string</td><td>'hitlimit'</td><td>Prefix of the table names.</td></tr>
+      <tr><td><code>skipTableCreation</code></td><td>boolean</td><td>false</td><td>Do not create the tables: you create them yourself (see <a href="#tables">Tables</a>).</td></tr>
+      <tr><td><code>cleanupInterval</code></td><td>number</td><td>60000</td><td>Interval (ms) for deleting expired rows.</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="tables">Tables</h2>
+
+  <p>The store creates its tables on first use, unless you pass <code>skipTableCreation: true</code>. With the default prefix:</p>
+
+  <table class="options-table">
+    <thead>
+      <tr><th>Database</th><th>Tables</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Postgres</td><td><code>hitlimit_hits</code>, <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code>, <code>hitlimit_sliding</code></td></tr>
+      <tr><td>MySQL</td><td><code>hitlimit_hits</code>, <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code></td></tr>
+      <tr><td>SQLite</td><td><code>hitlimit</code> (the counters: the prefix itself, not <code>hitlimit_hits</code>), <code>hitlimit_bans</code>, <code>hitlimit_violations</code>, <code>hitlimit_buckets</code>, <code>hitlimit_sliding</code></td></tr>
+    </tbody>
+  </table>
+
+  <p>These are the tables of hitlimit's own store for that database. To create them yourself, run the <code>CREATE TABLE</code> statements shown on the <a href="/docs/stores/postgres#schema">Postgres</a>, <a href="/docs/stores/mysql#schema">MySQL</a> or <a href="/docs/stores/sqlite#schema">SQLite</a> store page, with your prefix in place of <code>hitlimit</code>, and pass <code>skipTableCreation: true</code>.</p>
+
+  <h2 id="transactions">Inside your own transaction</h2>
+
+  <p>On Postgres and MySQL, <code>db</code> may be the <code>tx</code> of your own transaction. The store's writes are then part of it:</p>
+
+  <div class="code-block">
+    <pre><code set:html={esc(T1)} /></pre>
+  </div>
+
+  <ul>
+    <li>Your commit or rollback decides. Nothing the store wrote is visible to other connections before you commit, and your rollback undoes it.</li>
+    <li>Parallel calls of the store on one transaction each count once.</li>
+    <li>On Postgres, a statement of the store that the database refuses leaves your transaction usable.</li>
+    <li>A lock conflict (a deadlock) is not retried: it is thrown at once as a <code>StoreError</code> with the database's error as its <code>cause</code>. Retry your transaction.</li>
+    <li>A store made from a transaction has no cleanup timer.</li>
+    <li><strong>MySQL:</strong> pass <code>skipTableCreation: true</code>, and have the tables created beforehand by a store on the database. MySQL commits the open transaction on <code>CREATE TABLE</code>, so without the option <code>drizzleStore()</code> throws a <code>ConfigError</code>.</li>
+    <li><strong>SQLite:</strong> a Drizzle SQLite transaction cannot be passed (a <code>ConfigError</code>). Pass the database.</li>
+  </ul>
+
+  <p>On MySQL:</p>
+
+  <div class="code-block">
+    <pre><code set:html={esc(T1M)} /></pre>
+  </div>
+
+  <h2 id="limits">Limits and caveats</h2>
+
+  <ul>
+    <li><strong>Raw SQL:</strong> the store's tables are not in your Drizzle schema, and the store does not read your schema.</li>
+    <li><strong>Tested drivers:</strong> <span data-runtime-inline="node"><code>drizzle-orm/node-postgres</code> (a <code>pg</code> Pool and a single Client), <code>drizzle-orm/mysql2</code> (a pool and a single connection) and <code>drizzle-orm/better-sqlite3</code>.</span><span data-runtime-inline="bun"><code>drizzle-orm/node-postgres</code> (a <code>pg</code> Pool and a single Client), <code>drizzle-orm/mysql2</code> (a pool and a single connection) and <code>drizzle-orm/bun-sqlite</code>.</span> No other Drizzle driver is tested.</li>
+    <li><strong>Asynchronous SQLite drivers</strong> are refused with a <code>ConfigError</code> (tested with <code>drizzle-orm/sqlite-proxy</code>).</li>
+    <li><strong>Tested versions:</strong> drizzle-orm 0.45.4, PostgreSQL 16, MySQL 8.4.</li>
+    <li><strong>MySQL keys:</strong> at most 1020 bytes of UTF-8, compared byte for byte. A longer key is a <code>StoreError</code>.</li>
+    <li><strong>Sliding window on MySQL:</strong> the store has no <code>hitSliding</code> on MySQL (it has on Postgres and SQLite). <a href="/docs/configuration/algorithm"><code>algorithm: 'sliding-window'</code></a> still works there: hitlimit builds it from <code>hit</code> and <code>peek</code>, as it does with the MySQL store.</li>
+    <li><strong>Postgres query logs:</strong> each statement is sent with a trailing comment, <code>/* $1 $2 ... */</code>, that carries its parameters.</li>
+    <li><strong>One connection without a pool</strong> (a <code>pg</code> Client, a mysql2 connection, a SQLite database): the store's own calls run one at a time on it.</li>
+    <li><strong>Benchmarks:</strong> none has been run for this store.</li>
+  </ul>
+</DocsLayout>
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+  .kw { color: #c792ea; } .str { color: #a6e22e; } .num { color: #fd971f; } .fn { color: #66d9ef; } .cm { color: #71717a; }
+</style>

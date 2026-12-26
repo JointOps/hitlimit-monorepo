@@ -6,6 +6,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from '../../src/core/config.js'
 import { checkLimit } from '../../src/core/limiter.js'
 import { simpleCounter } from '../../src/core/strategy.js'
+import { limiterControls } from '../../src/core/controls.js'
 import { settleResult } from '../../src/core/refund.js'
 import { signalHook, waiting, wasDropped } from '../../src/core/queue.js'
 import { memoryStore } from '../../src/stores/memory.js'
@@ -112,6 +113,19 @@ export function describeQueue(t: QueueTestApi): void {
       expect(count()).toBe(1)
       expect(waiting(config)).toBe(0)
       expect(t.timerCount()).toBe(baseTimers)
+    })
+
+    it('consume(key) waits in the same line as the requests', async () => {
+      const config = make({ limit: 2, window: '1s', queue: true })
+      expect(await burst(config, 2)).toEqual([true, true])
+      let result: { allowed: boolean } | undefined
+      limiterControls(config).consume('k').then(r => { result = r })
+      await t.advance(500)
+      expect(result).toBeUndefined()
+      expect(waiting(config, 'k')).toBe(1)
+      await t.advance(500)
+      expect(result!.allowed).toBe(true)
+      expect(count()).toBe(1)
     })
 
     it('token bucket: waits the time a token takes, not a whole second', async () => {

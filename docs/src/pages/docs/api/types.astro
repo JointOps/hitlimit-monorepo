@@ -18,7 +18,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <div class="code-block">
     <pre><code><span class="kw">interface</span> HitLimitOptions&lt;TRequest = <span class="kw">any</span>&gt; &#123;
   <span class="cm">/** Maximum requests per window */</span>
-  limit?: <span class="kw">number</span>
+  limit?: <span class="kw">number</span> | LimitFunction&lt;TRequest&gt;
 
   <span class="cm">/** Time window (e.g., '1m', '1h', 60000) */</span>
   window?: <span class="kw">string</span> | <span class="kw">number</span>
@@ -27,7 +27,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   key?: (req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;
 
   <span class="cm">/** Tiered rate limits by tier name */</span>
-  tiers?: Record&lt;<span class="kw">string</span>, &#123; limit: <span class="kw">number</span>; window?: <span class="kw">string</span> | <span class="kw">number</span> &#125;&gt;
+  tiers?: Record&lt;<span class="kw">string</span>, &#123; limit: <span class="kw">number</span> | LimitFunction&lt;TRequest&gt;; window?: <span class="kw">string</span> | <span class="kw">number</span> &#125;&gt;
 
   <span class="cm">/** Resolve tier name per request */</span>
   tier?: (req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;
@@ -51,7 +51,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   logger?: HitLimitLogger
 
   <span class="cm">/** Ban configuration */</span>
-  ban?: &#123; threshold: <span class="kw">number</span>; duration: <span class="kw">string</span> | <span class="kw">number</span> &#125;
+  ban?: BanConfig
 
   <span class="cm">/** Group identifier for shared rate limits */</span>
   group?: <span class="kw">string</span> | ((req: TRequest) => <span class="kw">string</span> | Promise&lt;<span class="kw">string</span>&gt;)
@@ -66,12 +66,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   cost?: <span class="kw">number</span> | ((req: TRequest) => <span class="kw">number</span> | Promise&lt;<span class="kw">number</span>&gt;)
 
   <span class="cm">/** Several limits on one route; use instead of limit / window / tiers */</span>
-  limits?: LimitRule[]
+  limits?: LimitRule&lt;TRequest&gt;[]
 
   <span class="cm">/** How requests are counted (default 'fixed-window') */</span>
-  algorithm?: <span class="str">'fixed-window'</span> | <span class="str">'sliding-window'</span> | <span class="str">'token-bucket'</span>
+  algorithm?: <span class="str">'fixed-window'</span> | <span class="str">'sliding-window'</span> | <span class="str">'token-bucket'</span> | <span class="str">'leaky-bucket'</span>
 
-  <span class="cm">/** algorithm: 'token-bucket' only: the bucket size (default: limit) */</span>
+  <span class="cm">/** algorithm: 'token-bucket' or 'leaky-bucket' only: the bucket size (default: limit) */</span>
   burst?: <span class="kw">number</span>
 
   <span class="cm">/** Count only failed responses: successful ones are refunded once sent (default false) */</span>
@@ -91,6 +91,21 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <span class="cm">/** With fallback: how long a failing store is skipped before it is tried again (default '1s') */</span>
   fallbackRetry?: <span class="kw">string</span> | <span class="kw">number</span>
+
+  <span class="cm">/** Never limited: IP addresses, CIDR ranges, keys, or a function */</span>
+  allowList?: ListOption&lt;TRequest&gt;
+
+  <span class="cm">/** Always refused, without counting: written as in allowList */</span>
+  blockList?: ListOption&lt;TRequest&gt;
+
+  <span class="cm">/** The answer for blockList (default: 403 with &#123; hitlimit: true, message: 'Forbidden' &#125;) */</span>
+  blockResponse?: BlockResponse
+
+  <span class="cm">/** Answer blocked keys from this process's memory until the block ends (default: off) */</span>
+  blockCache?: <span class="kw">boolean</span> | &#123; maxKeys?: <span class="kw">number</span> &#125;
+
+  <span class="cm">/** Called once per ban; needs ban. The request is undefined when consume(key) caused it */</span>
+  onBan?: (info: BanInfo, req: TRequest | <span class="kw">undefined</span>) => <span class="kw">unknown</span>
 &#125;
 
 <span class="kw">interface</span> QueueOptions &#123;
@@ -100,10 +115,32 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
 <span class="kw">type</span> TrustProxy = <span class="kw">boolean</span> | <span class="kw">number</span> | <span class="str">'cloudflare'</span> | <span class="str">'vercel'</span> | <span class="str">'fly'</span> | <span class="str">'aws'</span>
 
-<span class="kw">interface</span> LimitRule &#123;
-  limit: <span class="kw">number</span>
+<span class="kw">interface</span> LimitRule&lt;TRequest&gt; &#123;
+  limit: <span class="kw">number</span> | LimitFunction&lt;TRequest&gt;
   window: <span class="kw">string</span> | <span class="kw">number</span>
   name?: <span class="kw">string</span>  <span class="cm">// default: the window as written, e.g. '1s'</span>
+&#125;
+
+type LimitFunction&lt;TRequest&gt; = (req: TRequest) =&gt; number | Promise&lt;number&gt;
+
+type ListOption&lt;TRequest&gt; = readonly string[] | ((req: TRequest, key: string) =&gt; boolean | Promise&lt;boolean&gt;)
+
+interface BlockResponse &#123;
+  status?: number  // 400 to 599, default 403
+  body?: object | ((info: HitLimitInfo) =&gt; object)
+&#125;
+
+interface BanConfig &#123;
+  threshold: number
+  duration: string | number
+  backoff?: number               // above 1: each further ban is this many times longer; needs maxDuration
+  maxDuration?: string | number  // with backoff: the longest a ban may last
+&#125;
+
+interface BanInfo &#123;
+  key: string
+  duration: number   // ms
+  expiresAt: number  // ms timestamp
 &#125;</code></pre>
   </div>
 
@@ -125,11 +162,16 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <code>queue</code>: see <a href="/docs/configuration/queue">Request Queueing</a>. <code>fallback</code> and <code>fallbackRetry</code>:
     see <a href="/docs/configuration/fallback">Fallback Store</a>.
   </p>
+  <p>
+    New in 2.1: a <code>limit</code> that is a function (<a href="/docs/configuration/tiered#limit-function">A limit per request</a>),
+    <code>allowList</code>, <code>blockList</code> and <code>blockResponse</code> (<a href="/docs/configuration/lists">Allow and Block Lists</a>),
+    <code>onBan</code>, <code>blockCache</code>, <code>backoff</code> and <code>maxDuration</code> (<a href="/docs/configuration/bans">Bans</a>).
+  </p>
 
   <h2 id="limiter-controls">LimiterControls</h2>
 
-  <p data-runtime-content="node">The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters; NestJS has <code>HitLimitService</code> instead, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
-  <p data-runtime-content="bun">The <code>get</code> and <code>reset</code> methods every limiter has (exported as a type from the Hono adapter, <code>@joint-ops/hitlimit-bun/hono</code>; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context) and Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>). See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="node">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> methods every limiter has (exported as a type from <code>@joint-ops/hitlimit</code> and its Fastify, Hono, Node.js HTTP, Koa and h3 adapters; NestJS has <code>HitLimitService</code> instead, and the Web adapter has the methods on <code>WebHitLimiter</code>, which also take the context). See <a href="/docs/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
+  <p data-runtime-content="bun">The <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> methods every limiter has (exported as a type from the Hono adapter, <code>@joint-ops/hitlimit-bun/hono</code>; Elysia has <code>ElysiaLimiterControls</code> (it takes the handler context) and Bun.serve <code>BunLimiterControls</code>, which also takes the <code>server</code>). See <a href="/docs/bun/api/hitlimit#get-reset">get() and reset()</a> for where each adapter exposes them.</p>
 
   <div class="code-block">
     <pre><code>{`interface LimiterControls<TRequest> {
@@ -137,8 +179,31 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   get(keyOrRequest: string | TRequest): Promise<HitLimitInfo | null>
   // Clears counter, windows, rules, bucket and (built-in stores) ban and violations
   reset(keyOrRequest: string | TRequest): Promise<void> | void
+  // Counts the key as a request resolving to it would be counted, without a request
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  // Uses up points (default 1) without a request, or gives them back
+  penalty(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+  reward(keyOrRequest: string | TRequest, points?: number, options?: PointsOptions): Promise<void>
+  // Refuses the key for duration (default ban.duration) until reset; needs the ban option
+  block(keyOrRequest: string | TRequest, duration?: string | number): Promise<void>
+}
+
+interface PointsOptions {
+  tier?: string                                // with tiers and a string key: the tier whose limit applies
+}
+
+interface ConsumeOptions {
+  cost?: number                                // whole number >= 1; default: the limiter's numeric cost, else 1
+  onStoreError?: (error: Error, key: string) => 'allow' | 'deny' | Promise<'allow' | 'deny'>
+}
+
+interface ConsumeResult {
+  allowed: boolean
+  info: HitLimitInfo | null                    // null when the store failed
 }`}</code></pre>
   </div>
+
+  <p><code>ConsumeOptions</code> and <code>ConsumeResult</code> are exported as types from every adapter entry of both packages. See <a data-runtime-inline="node" href="/docs/api/hitlimit#consume">Limit without a request</a><a data-runtime-inline="bun" href="/docs/bun/api/hitlimit#consume">Limit without a request</a>.</p>
 
   <h2 id="logger">HitLimitLogger</h2>
 
@@ -265,7 +330,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 
   <p><code>hitBucket</code> is the token bucket: it takes <code>cost</code> tokens from a bucket of <code>capacity</code> that starts full and refills at <code>refillPerMs</code> tokens per millisecond. A denied request takes nothing, <code>cost: 0</code> reads, a negative cost puts tokens back, and a cost above <code>capacity</code> is always denied with <code>retryAfterMs</code> equal to a full refill. Every built-in store has it; see <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.</p>
 
-  <p><code>hitSliding</code> is the sliding window in one atomic call; without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit</code> and <code>peek</code>. Every built-in store except MySQL has it; see <a href="/docs/stores/custom#sliding-window">Custom Stores</a>. <code>banExpiresAt</code> says when a ban ends (<code>null</code> when the key is not banned); hitlimit calls it instead of <code>isBanned</code>, so a banned request's <code>Retry-After</code> is the time left. A store with only <code>isBanned</code> gets the full ban duration.</p>
+  <p><code>hitSliding</code> is the sliding window in one atomic call; without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit</code> and <code>peek</code>. Every built-in store except MySQL has it (the Drizzle and Prisma stores have it on Postgres and SQLite, not on MySQL); see <a href="/docs/stores/custom#sliding-window">Custom Stores</a>. <code>banExpiresAt</code> says when a ban ends (<code>null</code> when the key is not banned); hitlimit calls it instead of <code>isBanned</code>, so a banned request's <code>Retry-After</code> is the time left. A store with only <code>isBanned</code> gets the full ban duration.</p>
 
   <h2 id="store-options">Store Options</h2>
 
@@ -331,6 +396,100 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   tablePrefix?: <span class="kw">string</span>          <span class="cm">// default: 'hitlimit'; letters, digits and _ only, else ConfigError</span>
   cleanupInterval?: <span class="kw">number</span>      <span class="cm">// ms, default: 60000</span>
   skipTableCreation?: <span class="kw">boolean</span>   <span class="cm">// default: false</span>
+&#125;</code></pre>
+  </div>
+
+  <h3>DrizzleStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/drizzle">Drizzle store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface DrizzleStoreOptions &#123;
+  db: any                       // a Drizzle database, or the tx of your own transaction (Postgres, MySQL)
+  dialect?: 'postgres' | 'mysql' | 'sqlite'   // read from db when left out
+  tablePrefix?: string          // default: 'hitlimit'
+  cleanupInterval?: number      // ms, default: 60000
+  skipTableCreation?: boolean   // default: false
+&#125;</code></pre>
+  </div>
+
+  <h3>PrismaStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/prisma">Prisma store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface PrismaStoreOptions &#123;
+  client: any                   // a PrismaClient, or the transaction client of your own $transaction()
+  dialect: 'postgres' | 'mysql' | 'sqlite'    // required
+  tablePrefix?: string          // default: 'hitlimit'; a valid SQL identifier, else ConfigError
+  cleanupInterval?: number      // ms, default: 60000
+  skipTableCreation?: boolean   // default: false
+&#125;</code></pre>
+  </div>
+
+  <h3>DynamoStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/dynamo">DynamoDB store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface DynamoStoreOptions &#123;
+  client: DynamoDBClient        // from @aws-sdk/client-dynamodb v3
+  tableName: string             // string partition key named pk, TTL on expiresAt
+  createTable?: boolean         // default: false
+  keyPrefix?: string            // default: 'hitlimit:'
+  timeout?: number              // ms, default: 2000
+&#125;</code></pre>
+  </div>
+
+  <h3>EtcdStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/etcd">etcd store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface EtcdStoreOptions &#123;
+  client: Etcd3                 // from etcd3
+  keyPrefix?: string            // default: 'hitlimit:'
+  timeout?: number              // ms, default: 2000
+&#125;</code></pre>
+  </div>
+
+  <h3>MemcachedStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/memcached">Memcached store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface MemcachedStoreOptions &#123;
+  client: MemcacheClient        // from memcache-client, connected to one server
+  keyPrefix?: string            // default: 'hitlimit:'
+  timeout?: number              // ms, default: 2000
+&#125;</code></pre>
+  </div>
+
+  <h3>ClusterStoreOptions and ClusterPrimaryOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/cluster">Cluster store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface ClusterStoreOptions &#123;
+  timeout?: number              // ms to wait for the primary, default: 1000
+  keyPrefix?: string            // default: ''
+&#125;
+
+interface ClusterPrimaryOptions &#123;
+  maxKeys?: number              // default: 100,000
+  pm2?: Pm2                     // the pm2 module, to answer the instances of PM2 apps
+&#125;</code></pre>
+  </div>
+
+  <h3>MultiRegionStoreOptions</h3>
+
+  <p>New in 2.1. See <a href="/docs/stores/multi-region">Multi-region store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>interface MultiRegionStoreOptions &#123;
+  stores: HitLimitStore[]       // two or more
+  wait?: 'first' | 'all'        // default: 'first'
+  logger?: HitLimitLogger       // default: console.warn for a failed region
 &#125;</code></pre>
   </div>
 

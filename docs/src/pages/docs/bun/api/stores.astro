@@ -20,8 +20,8 @@ const storeRows = bench.stores.map((s) => {
 
 <DocsLayout
   title="Bun Store API Reference | hitlimit"
-  description="Store functions in @joint-ops/hitlimit-bun: memory, bun:sqlite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash."
-  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun kividb store api, bun postgres store api, bun mongodb store api, bun mysql store api, bun upstash store api, hitlimit store interface"
+  description="Store functions in @joint-ops/hitlimit-bun: memory, bun:sqlite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash, and the Drizzle and Prisma stores."
+  keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun kividb store api, bun postgres store api, bun mongodb store api, bun mysql store api, bun drizzle store api, bun prisma store api, bun upstash store api, hitlimit store interface"
 >
   <h1>Stores API (Bun)</h1>
 
@@ -836,6 +836,253 @@ const storeRows = bench.stores.map((s) => {
 &#125;)</code></pre>
   </div>
 
+  <h2 id="drizzle-store">drizzleStore()</h2>
+
+  <p>
+    New in 2.1. Counts in your app's Postgres, MySQL or SQLite database through the Drizzle database you already have, in the tables of the Postgres, MySQL or SQLite store. It sends raw SQL through Drizzle and does not use your schema models. Requires <code>drizzle-orm</code> (optional peer dependency, <code>&gt;=0.44.0</code>). The store does not close <code>db</code> on <code>shutdown()</code>.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">drizzleStore</span>(options: DrizzleStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> &#123; drizzleStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/drizzle'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>db</code></td>
+        <td>Drizzle database</td>
+        <td>—</td>
+        <td><strong>Required.</strong> What <code>drizzle(...)</code> returns, or on Postgres and MySQL the <code>tx</code> of your own <code>db.transaction()</code>. Caller-owned.</td>
+      </tr>
+      <tr>
+        <td><code>dialect</code></td>
+        <td><code>'postgres' | 'mysql' | 'sqlite'</code></td>
+        <td>detected</td>
+        <td>Read from <code>db</code>. Needed only when it cannot be detected; a value that contradicts <code>db</code> throws a <code>ConfigError</code>.</td>
+      </tr>
+      <tr>
+        <td><code>tablePrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix of the table names.</td>
+      </tr>
+      <tr>
+        <td><code>skipTableCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Do not create the tables: you create them yourself. Required when <code>db</code> is a MySQL transaction.</td>
+      </tr>
+      <tr>
+        <td><code>cleanupInterval</code></td>
+        <td><code>number</code></td>
+        <td><code>60000</code></td>
+        <td>Interval (ms) for deleting expired rows.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">drizzle.ts</span>
+    </div>
+    <pre><code>import pg from 'pg'
+import &#123; drizzle &#125; from 'drizzle-orm/node-postgres'
+import &#123; createHitLimit &#125; from '@joint-ops/hitlimit-bun'
+import &#123; drizzleStore &#125; from '@joint-ops/hitlimit-bun/stores/drizzle'
+
+const pool = new pg.Pool(&#123; connectionString: process.env.DATABASE_URL &#125;)
+const db = drizzle(pool)
+
+const limiter = createHitLimit(&#123;
+  limit: 100,
+  window: '1m',
+  store: drizzleStore(&#123; db &#125;)
+&#125;)</code></pre>
+  </div>
+
+  <p>MySQL and SQLite samples, the tables, transactions and the limits: <a href="/docs/stores/drizzle">Drizzle store</a>.</p>
+
+  <h2 id="prisma-store">prismaStore()</h2>
+
+  <p>
+    New in 2.1. Counts in your app's Postgres, MySQL or SQLite database through the PrismaClient you already have, in the same tables. It sends raw SQL with <code>$queryRawUnsafe</code> and <code>$executeRawUnsafe</code>, uses no model, and adds nothing to your Prisma schema. Requires <code>@prisma/client</code> (optional peer dependency, <code>&gt;=7.0.0</code>) with a driver adapter. The store never connects or disconnects the client.
+  </p>
+
+  <h3>Signature</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">function</span> <span class="fn">prismaStore</span>(options: PrismaStoreOptions): HitLimitStore</code></pre>
+  </div>
+
+  <h3>Import</h3>
+
+  <div class="code-block">
+    <pre><code><span class="kw">import</span> &#123; prismaStore &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/stores/prisma'</span></code></pre>
+  </div>
+
+  <h3>Options</h3>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Option</th>
+        <th>Type</th>
+        <th>Default</th>
+        <th>Description</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><code>client</code></td>
+        <td>PrismaClient</td>
+        <td>—</td>
+        <td><strong>Required.</strong> Your PrismaClient, or the transaction client of your own <code>prisma.$transaction()</code>. Caller-owned.</td>
+      </tr>
+      <tr>
+        <td><code>dialect</code></td>
+        <td><code>'postgres' | 'mysql' | 'sqlite'</code></td>
+        <td>—</td>
+        <td><strong>Required.</strong> The database the client is for. A missing or unknown value throws a <code>ConfigError</code>.</td>
+      </tr>
+      <tr>
+        <td><code>tablePrefix</code></td>
+        <td><code>string</code></td>
+        <td><code>'hitlimit'</code></td>
+        <td>Prefix of the table names. Must be a valid SQL identifier; the store throws a <code>ConfigError</code> otherwise.</td>
+      </tr>
+      <tr>
+        <td><code>skipTableCreation</code></td>
+        <td><code>boolean</code></td>
+        <td><code>false</code></td>
+        <td>Do not create the tables: you create them yourself. With it, a missing table is a <code>StoreError</code> that names the table and the option. Required when <code>client</code> is a MySQL transaction client.</td>
+      </tr>
+      <tr>
+        <td><code>cleanupInterval</code></td>
+        <td><code>number</code></td>
+        <td><code>60000</code></td>
+        <td>Interval (ms) for deleting expired rows.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Usage</h3>
+
+  <div class="code-block">
+    <div class="code-header">
+      <div class="code-dots">
+        <span class="dot red"></span>
+        <span class="dot yellow"></span>
+        <span class="dot green"></span>
+      </div>
+      <span class="code-filename">prisma.ts</span>
+    </div>
+    <pre><code>import &#123; PrismaPg &#125; from '@prisma/adapter-pg'
+import &#123; PrismaClient &#125; from './generated/prisma/client' // your generated client
+import &#123; createHitLimit &#125; from '@joint-ops/hitlimit-bun'
+import &#123; prismaStore &#125; from '@joint-ops/hitlimit-bun/stores/prisma'
+
+const prisma = new PrismaClient(&#123;
+  adapter: new PrismaPg(&#123; connectionString: process.env.DATABASE_URL &#125;)
+&#125;)
+
+const limiter = createHitLimit(&#123;
+  limit: 100,
+  window: '1m',
+  store: prismaStore(&#123; client: prisma, dialect: 'postgres' &#125;)
+&#125;)</code></pre>
+  </div>
+
+  <p>MySQL and SQLite samples, the tables, transactions and the limits: <a href="/docs/stores/prisma">Prisma store</a>.</p>
+
+  <h2 id="dynamo-store">dynamoStore()</h2>
+  <p>New in 2.1. Counts in a DynamoDB table. See <a href="/docs/stores/dynamo">DynamoDB store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { dynamoStore } from '@joint-ops/hitlimit-bun/stores/dynamo'
+
+const store = dynamoStore({
+  client,                     // Required: a DynamoDBClient (AWS SDK v3), never closed by the store
+  tableName: 'rate-limits',   // Required: partition key 'pk', TTL on 'expiresAt'
+  createTable: false,         // Create the table when it does not exist
+  keyPrefix: 'hitlimit:',
+  timeout: 2000               // ms per call
+})`}</code></pre>
+  </div>
+
+  <h2 id="etcd-store">etcdStore()</h2>
+  <p>New in 2.1. Counts in etcd. See <a href="/docs/stores/etcd">etcd store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { etcdStore } from '@joint-ops/hitlimit-bun/stores/etcd'
+
+const store = etcdStore({
+  client,                     // Required: an Etcd3 client, never closed by the store
+  keyPrefix: 'hitlimit:',
+  timeout: 2000
+})`}</code></pre>
+  </div>
+
+  <h2 id="memcached-store">memcachedStore()</h2>
+  <p>New in 2.1. Counts on one Memcached server. See <a href="/docs/stores/memcached">Memcached store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { memcachedStore } from '@joint-ops/hitlimit-bun/stores/memcached'
+
+const store = memcachedStore({
+  client,                     // Required: a MemcacheClient (memcache-client) with one server
+  keyPrefix: 'hitlimit:',
+  timeout: 2000
+})`}</code></pre>
+  </div>
+
+  <h2 id="cluster-store">clusterStore() and clusterPrimary()</h2>
+  <p>New in 2.1. The worker processes of one machine count together in one process. See <a href="/docs/stores/cluster">Cluster store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { clusterPrimary, clusterStore } from '@joint-ops/hitlimit-bun/stores/cluster'
+
+clusterPrimary({ maxKeys: 100_000 })                   // once, in the primary process
+const store = clusterStore({ timeout: 1000, keyPrefix: '' }) // in each worker`}</code></pre>
+  </div>
+
+  <h2 id="multi-region-store">multiRegionStore()</h2>
+  <p>New in 2.1. Counts in several stores at once, one per region. See <a href="/docs/stores/multi-region">Multi-region store</a>.</p>
+
+  <div class="code-block">
+    <pre><code>{`import { multiRegionStore } from '@joint-ops/hitlimit-bun/stores/multi-region'
+
+const store = multiRegionStore({
+  stores: [storeEu, storeUs], // Required: two or more stores
+  wait: 'first',              // or 'all': wait for every region, strictest answer
+  logger                      // Default: console.warn when a region fails
+})`}</code></pre>
+  </div>
+
   <h2 id="upstash-store">upstashStore()</h2>
 
   <p>
@@ -929,7 +1176,7 @@ const storeRows = bench.stores.map((s) => {
   </p>
 
   <p>
-    <code>hitSliding()</code> is optional: every built-in store except MySQL has it (the Redis family
+    <code>hitSliding()</code> is optional: every built-in store except MySQL (and the Drizzle and Prisma stores on MySQL) has it (the Redis family
     and Upstash in one Lua script, Postgres in one upsert, MongoDB in one pipeline update, all on the
     server's clock). Without it, <code>algorithm: 'sliding-window'</code> is built from <code>hit()</code>
     and <code>peek()</code>. See <a href="/docs/stores/custom#sliding-window">Custom Stores</a> for the rules.
@@ -1034,6 +1281,8 @@ const storeRows = bench.stores.map((s) => {
   </table>
 
   <BenchmarkNote variant="compact" />
+
+  <p>The stores added in 2.1 (Drizzle, Prisma, DynamoDB, etcd, Memcached, cluster and multi-region) are not in this table: no benchmark has been run for them.</p>
 
   <p>
     Memory and SQLite stores run synchronously on Bun's main thread, avoiding

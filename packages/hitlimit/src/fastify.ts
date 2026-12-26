@@ -3,11 +3,12 @@ import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify'
 import type { HitLimitOptions, HitLimitInfo, ResponseConfig, ResponseFormatter, StoreResult } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
-import { limiterControls, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
@@ -15,7 +16,7 @@ import { memoryStore } from './stores/memory.js'
 
 type HookDone = (err?: Error) => void
 
-export type { LimiterControls }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -79,7 +80,7 @@ async function hitlimitPlugin(
   const { name, ...options } = pluginOptions
   const store = options.store ?? memoryStore()
   const defaultKey = defaultKeyFor(options)
-  const config = resolveConfig(options, store, defaultKey)
+  const config = resolveConfig(options, store, defaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
   const controls = limiterControls(config)
@@ -271,8 +272,8 @@ async function hitlimitPlugin(
       }
 
       if (!result.allowed) {
-        reply.status(429).send(result.body)
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        reply.status(result.status ?? 429).send(result.body)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return
       }
       if (receipts !== null) receipts.keep(request, result)

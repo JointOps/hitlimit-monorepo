@@ -14,13 +14,18 @@ import { checkStandardHeaders } from './headers.js'
 import { parseIpv6Subnet, parseTrustProxy } from './client-ip.js'
 import { requireCapabilities, type StoreCapabilities } from './capabilities.js'
 import { fallbackStore, resolveFallbackOption } from './fallback.js'
+import { resolveLists } from './lists.js'
+import { resolveBlockCache } from './block-cache.js'
 
-const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket']
+const ALGORITHMS: ReadonlyArray<Algorithm> = ['fixed-window', 'sliding-window', 'token-bucket', 'leaky-bucket']
 
 const show = (value: unknown) => typeof value === 'string' ? `'${value}'` : String(value)
-const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
+export const isCount = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 1
 
-function windowOf(window: string | number, where: string): number {
+/** The `onStoreError` used when none is given. consume() tells it apart from one that takes a request. */
+export const allowOnStoreError = (): 'allow' => 'allow'
+
+export function windowOf(window: string | number, where: string): number {
   let ms: number
   try {
     ms = parseWindow(window)
@@ -56,8 +61,8 @@ function resolveLimits(options: HitLimitOptions<any>): ResolvedLimitRule[] | nul
     if (rule === null || typeof rule !== 'object') {
       throw new ConfigError(`limits[${i}] must be an object like { limit: 100, window: '1m' }`)
     }
-    if (!isCount(rule.limit)) {
-      throw new ConfigError(`limits[${i}].limit must be a whole number of at least 1 (got ${show(rule.limit)})`)
+    if (typeof rule.limit !== 'function' && !isCount(rule.limit)) {
+      throw new ConfigError(`limits[${i}].limit must be a whole number of at least 1, or a function (req) => number (got ${show(rule.limit)})`)
     }
     const windowMs = windowOf(rule.window, `limits[${i}].window`)
     if (windows.has(windowMs)) {
@@ -72,7 +77,9 @@ function resolveLimits(options: HitLimitOptions<any>): ResolvedLimitRule[] | nul
       throw new ConfigError(`limits has two rules named '${name}'. Give each rule its own name.`)
     }
     names.add(name)
-    rules.push({ limit: rule.limit, windowMs, name })
+    rules.push(typeof rule.limit === 'function'
+      ? { limit: Infinity, limitFn: rule.limit, windowMs, name }
+      : { limit: rule.limit, windowMs, name })
   })
   return rules
 }
@@ -95,7 +102,9 @@ function checkCost(cost: unknown, limits: Array<[number, string]>): void {
 export function resolveConfig<TRequest>(
   options: HitLimitOptions<TRequest>,
   defaultStore: HitLimitStore,
-  defaultKey: KeyGenerator<TRequest>
+  defaultKey: KeyGenerator<TRequest>,
+  /** The client's own address (not grouped into its IPv6 network), for address entries of the lists */
+  clientAddress: (req: TRequest) => string | undefined = () => undefined
 ): ResolvedConfig<TRequest> {
   // Wrong values fail here, at start-up, with a message that says what to write
   checkStandardHeaders(options.headers?.standard)
@@ -113,18 +122,25 @@ export function resolveConfig<TRequest>(
     if (fallback !== null) requireCapabilities(fallback.store, needs, `${feature} (on the fallback store)`)
   }
   const queue = resolveQueue(options.queue)
-  const algorithm = options.algorithm ?? 'fixed-window'
-  if (!ALGORITHMS.includes(algorithm)) {
-    throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket' (got ${show(algorithm)})`)
+  const chosen = options.algorithm ?? 'fixed-window'
+  if (!ALGORITHMS.includes(chosen)) {
+    throw new ConfigError(`algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket', or 'leaky-bucket' (got ${show(chosen)})`)
   }
+  // A leaky bucket decides like a token bucket. It differs with `queue` only: see `leaky` in core/strategy.ts
+  const leaky = chosen === 'leaky-bucket'
+  const algorithm = leaky ? 'token-bucket' : chosen
   const limits = resolveLimits(options)
 
-  let limit = options.limit ?? 100
-  let windowMs = windowOf(options.window ?? '1m', 'window')
-  const tiers = resolveTiers(options.tiers, algorithm)
+  const lists = resolveLists(options, clientAddress)
 
-  if (algorithm === 'token-bucket' && !limits && !isCount(limit) && !(tiers && limit === Infinity)) {
-    throw new ConfigError(`algorithm: 'token-bucket' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
+  // A limit function is called per request (core/limits.ts); until then there is no number
+  const limitFn = typeof options.limit === 'function' ? options.limit : null
+  let limit = typeof options.limit === 'function' ? Infinity : options.limit ?? 100
+  let windowMs = windowOf(options.window ?? '1m', 'window')
+  const tiers = resolveTiers(options.tiers, chosen)
+
+  if (algorithm === 'token-bucket' && !limits && limitFn === null && !isCount(limit) && !(tiers && limit === Infinity)) {
+    throw new ConfigError(`algorithm: '${chosen}' needs limit to be a whole number of at least 1: the bucket size and the tokens added per window (got ${show(limit)})`)
   }
   if (algorithm !== 'token-bucket' && !isLimit(limit)) {
     throw new ConfigError(`limit must be a whole number (0 blocks every request), or Infinity for no limit (got ${show(limit)})`)
@@ -136,13 +152,16 @@ export function resolveConfig<TRequest>(
     ? limits.map(rule => [rule.limit, ` (rule '${rule.name}')`])
     : [[limit, '']]
   if (!limits && tiers) {
-    for (const name in tiers) if (tiers[name].limit > 0) applicable.push([tiers[name].limit, ` (tier '${name}')`])
+    for (const name in tiers) {
+      const own = tiers[name].limit
+      if (typeof own === 'number' && own > 0) applicable.push([own, ` (tier '${name}')`])
+    }
   }
   if (applicable[0][0] === 0) applicable.shift()
 
   if (options.burst !== undefined) {
     if (algorithm !== 'token-bucket') {
-      throw new ConfigError("burst only applies to algorithm: 'token-bucket'. Add algorithm: 'token-bucket', or remove burst.")
+      throw new ConfigError("burst only applies to algorithm: 'token-bucket' or 'leaky-bucket'. Add algorithm: 'token-bucket', or remove burst.")
     }
     if (!isCount(options.burst)) {
       throw new ConfigError(`burst must be a whole number of at least 1 (got ${show(options.burst)})`)
@@ -155,9 +174,11 @@ export function resolveConfig<TRequest>(
     }
     // The bucket holds `burst` tokens and still refills at limit per window, so it takes
     // burst * window / limit to refill completely. Headers report that bucket.
-    windowMs = options.burst * windowMs / limit
-    limit = options.burst
-    applicable[0] = [limit, ' (burst)']
+    if (limitFn === null) {
+      windowMs = options.burst * windowMs / limit
+      limit = options.burst
+    }
+    applicable[0] = [options.burst, ' (burst)']
   }
 
   checkCost(options.cost, applicable)
@@ -176,9 +197,15 @@ export function resolveConfig<TRequest>(
       )
     }
   }
-  if (algorithm === 'token-bucket') need({ bucket: true }, "algorithm: 'token-bucket'")
+  if (algorithm === 'token-bucket') need({ bucket: true }, `algorithm: '${chosen}'`)
 
   const refundWhen = resolveRefundWhen(options)
+  if (refundWhen !== null && leaky && queue !== null) {
+    throw new ConfigError(
+      `${options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests'} cannot be used with algorithm: 'leaky-bucket' and queue: ` +
+      "giving a request back would let the next ones leave early. Use algorithm: 'token-bucket', or remove one of them."
+    )
+  }
   if (refundWhen !== null && algorithm !== 'token-bucket') {
     // Token buckets give tokens back through hitBucket, already required above
     need({ cost: true }, options.skipSuccessfulRequests ? 'skipSuccessfulRequests' : 'skipFailedRequests')
@@ -191,9 +218,20 @@ export function resolveConfig<TRequest>(
   const hasBanMethods = typeof store.isBanned === 'function' && typeof store.recordViolation === 'function' && typeof store.ban === 'function'
   const plainWindow = !(usesCost || limits || algorithm !== 'fixed-window' || queue !== null)
   if (options.ban && !hasBanMethods && !(plainWindow && typeof store.hitWithBan === 'function')) {
-    const feature = plainWindow ? '' : ` with ${usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${algorithm}'`}`
+    const feature = plainWindow ? '' : ` with ${usesCost ? 'cost' : limits ? 'limits' : queue !== null && algorithm === 'fixed-window' ? 'queue' : `algorithm: '${chosen}'`}`
     throw new ConfigError(`ban${feature} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
   }
+
+  const ban = resolveBan(options.ban)
+  if (options.onBan !== undefined) {
+    if (typeof options.onBan !== 'function') throw new ConfigError(`onBan must be a function (info, req) => void (got ${show(options.onBan)})`)
+    if (ban === null) throw new ConfigError('onBan only applies with ban. Add ban: { threshold, duration }, or remove onBan.')
+  }
+  // Both set the ban themselves (core/ban.ts), so hitWithBan alone is not enough
+  if ((ban?.levels !== undefined || options.onBan) && !hasBanMethods) {
+    throw new ConfigError(`${options.onBan ? 'onBan' : 'ban.backoff'} needs a store with isBanned(), recordViolation() and ban(). Built-in stores have them; add them to your custom store.`)
+  }
+  const blockCache = resolveBlockCache(options)
 
   // A static cost is applied on the adapters' fast path, whose 429 body is built from a
   // short info object; a formatter still gets `info.cost` there.
@@ -223,17 +261,22 @@ export function resolveConfig<TRequest>(
       retryAfter: options.headers?.retryAfter ?? true
     },
     store,
-    onStoreError: options.onStoreError ?? (() => 'allow'),
+    onStoreError: options.onStoreError ?? allowOnStoreError,
     skip: options.skip,
     logger: options.logger,
-    ban: resolveBan(options.ban),
+    ban,
+    onBan: options.onBan ?? null,
+    blockCache,
     group: options.group ?? null,
     cost: options.cost ?? 1,
     algorithm,
+    leaky,
     limits,
     refundWhen,
     queue,
-    fallback: fallbackState
+    fallback: fallbackState,
+    limitFn: limitFn === null ? null : options.burst === undefined ? { fn: limitFn } : { fn: limitFn, burst: options.burst },
+    lists
   }
 }
 
@@ -256,9 +299,11 @@ function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm
     if (tier === null || typeof tier !== 'object') {
       throw new ConfigError(`tiers.${name} must be an object like { limit: 100, window: '1m' } (got ${show(tier)})`)
     }
-    if (algorithm === 'token-bucket') {
+    if (typeof tier.limit === 'function') {
+      // Called per request (core/limits.ts)
+    } else if (algorithm === 'token-bucket' || algorithm === 'leaky-bucket') {
       if (!isCount(tier.limit) && tier.limit !== Infinity) {
-        throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: 'token-bucket' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
+        throw new ConfigError(`tiers.${name}.limit must be a whole number of at least 1 with algorithm: '${algorithm}' (the bucket size), or Infinity for no limit (got ${show(tier.limit)})`)
       }
     } else if (!isLimit(tier.limit)) {
       throw new ConfigError(`tiers.${name}.limit must be a whole number (0 blocks every request of the tier), or Infinity for no limit (got ${show(tier.limit)})`)
@@ -270,8 +315,10 @@ function resolveTiers(tiers: HitLimitOptions<any>['tiers'], algorithm: Algorithm
   return resolved
 }
 
+const MAX_BAN_LEVELS = 32
+
 /** The `ban` option, checked: null when off. */
-function resolveBan(ban: HitLimitOptions<any>['ban']): { threshold: number; durationMs: number } | null {
+function resolveBan(ban: HitLimitOptions<any>['ban']): ResolvedConfig['ban'] {
   if (!ban) return null
   if (typeof ban !== 'object') {
     throw new ConfigError(`ban must be an object like { threshold: 5, duration: '15m' } (got ${show(ban)})`)
@@ -279,7 +326,27 @@ function resolveBan(ban: HitLimitOptions<any>['ban']): { threshold: number; dura
   if (!isCount(ban.threshold)) {
     throw new ConfigError(`ban.threshold must be a whole number of at least 1: how many blocked requests lead to a ban (got ${show(ban.threshold)})`)
   }
-  return { threshold: ban.threshold, durationMs: windowOf(ban.duration, 'ban.duration') }
+  const durationMs = windowOf(ban.duration, 'ban.duration')
+  const { backoff } = ban
+  if (backoff === undefined) {
+    if (ban.maxDuration !== undefined) throw new ConfigError('ban.maxDuration only applies with ban.backoff. Add backoff, for example 2, or remove maxDuration.')
+    return { threshold: ban.threshold, durationMs }
+  }
+  if (typeof backoff !== 'number' || !(backoff > 1) || backoff === Infinity) {
+    throw new ConfigError(`ban.backoff must be a number above 1: how many times longer each further ban lasts (got ${show(backoff)})`)
+  }
+  if (ban.maxDuration === undefined) {
+    throw new ConfigError("ban.backoff needs ban.maxDuration, the longest a ban may last, for example maxDuration: '1d'")
+  }
+  const maxDurationMs = windowOf(ban.maxDuration, 'ban.maxDuration')
+  if (maxDurationMs < durationMs) throw new ConfigError('ban.maxDuration must be at least ban.duration')
+  // How many bans it takes to reach maxDuration; each is one read when a key is banned
+  let levels = 1
+  for (let ms = durationMs; ms < maxDurationMs && levels <= MAX_BAN_LEVELS; ms *= backoff) levels++
+  if (levels > MAX_BAN_LEVELS) {
+    throw new ConfigError(`ban.backoff: ${backoff} takes more than ${MAX_BAN_LEVELS} bans to get from ban.duration to ban.maxDuration. Use a larger backoff or a shorter maxDuration.`)
+  }
+  return { threshold: ban.threshold, durationMs, backoff, maxDurationMs, levels }
 }
 
 /** The `queue` option: null when off, else the wait budget and the queue length per key. */

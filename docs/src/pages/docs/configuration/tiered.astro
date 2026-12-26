@@ -142,6 +142,36 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   </div>
   </div>
 
+  <h2 id="limit-function">A limit per request</h2>
+
+  <p>New in 2.1. When limits are not a fixed set of tiers, <code>limit</code> can be a function of the request. It may return a promise, and also works as the <code>limit</code> of a tier or of a rule in <a href="/docs/configuration/limits"><code>limits</code></a>:</p>
+
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  window: '1m',
+  key: (req) => req.user?.id ?? req.ip,
+  limit: async (req) => req.user ? await quotaOf(req.user) : 20
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  window: '1m',
+  key: (req) => req.headers.get('x-api-key') ?? 'anonymous',
+  limit: async (req) => await quotaOf(req.headers.get('x-api-key'))
+}, handler)`}</code></pre>
+  </div>
+  </div>
+
+  <ul>
+    <li>It is called once per request, after <code>skip</code> and <code>key</code>. <code>0</code> blocks the request, <code>Infinity</code> is no limit, fractions are rounded down.</li>
+    <li>If it throws, or returns <code>NaN</code>, a negative number or something that is not a number, <code>onStoreError</code> decides (default: allow).</li>
+    <li>With <code>algorithm: 'token-bucket'</code> it sets the refill rate, and the bucket size too unless <code>burst</code> is set.</li>
+    <li><code>get</code>, <code>consume</code>, <code>penalty</code> and <code>reward</code> need the limit: with a string key there is no request to ask, so they throw a <code>ConfigError</code>. Pass the request.</li>
+  </ul>
+
   <h2 id="unknown-tier">Unknown Tier Fallback</h2>
 
   <p>If <code>tier</code> returns a name that isn't in <code>tiers</code>, hitlimit falls back to the top-level <code>limit</code> and <code>window</code>. Always define a default tier (e.g. <code>'free'</code>) or set a top-level <code>limit</code> as a safety net:</p>

@@ -244,6 +244,14 @@ export const UPSTASH_SCRIPTS = {
 } satisfies Record<string, Script>
 
 type Arg = string | number
+interface Reply { result?: unknown; error?: string }
+interface Queued { args: Arg[]; resolve: (reply: Reply) => void; reject: (error: unknown) => void }
+
+// The most commands one HTTP request carries. The server works through a pipeline one
+// command at a time and answers when all are done, while separate requests run side by
+// side: measured with 16 and 64 calls in flight on Node and Bun, a few small requests are
+// faster than one large one and than one request per command.
+const MAX_BATCH = 4
 
 function env(name: string): string | undefined {
   const value = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name]
@@ -257,6 +265,7 @@ export class UpstashStore implements HitLimitStore {
   private headers: Record<string, string>
   private timeout: number
   private prefix: string
+  private queue: Queued[] = []
 
   constructor(options: UpstashStoreOptions = {}) {
     const url = options.url ?? env('UPSTASH_REDIS_REST_URL')
@@ -295,14 +304,51 @@ export class UpstashStore implements HitLimitStore {
     this.prefix = prefix
   }
 
-  /** POST one command and return the parsed JSON body (`{ result }` or `{ error }`). */
-  private async send(body: Arg[]): Promise<unknown> {
+  /**
+   * Queue one command. Commands issued in the same turn leave together as one HTTP request.
+   * The wait is a microtask, never a timer: it adds no delay, and on Cloudflare Workers a
+   * batch can only hold commands of the request that is running, which may not share I/O
+   * with another one.
+   */
+  private send(args: Arg[]): Promise<Reply> {
+    return new Promise((resolve, reject) => {
+      if (this.queue.push({ args, resolve, reject }) === 1) queueMicrotask(() => this.flush())
+    })
+  }
+
+  private flush(): void {
+    const queue = this.queue
+    this.queue = []
+    for (let i = 0; i < queue.length; i += MAX_BATCH) void this.sendBatch(queue.slice(i, i + MAX_BATCH))
+  }
+
+  /** One command is a plain request; more are a pipeline, answered with one reply each, in order. */
+  private async sendBatch(batch: Queued[]): Promise<void> {
+    try {
+      if (batch.length === 1) {
+        batch[0].resolve(await this.post(this.endpoint, batch[0].args) as Reply)
+        return
+      }
+      const replies = await this.post(this.endpoint + '/pipeline', batch.map(queued => queued.args))
+      if (Array.isArray(replies) && replies.length === batch.length) {
+        for (let i = 0; i < batch.length; i++) batch[i].resolve(replies[i])
+        return
+      }
+      const error = (replies as Reply | null)?.error
+      throw new Error(`upstashStore: ${error ?? `${this.origin} answered ${batch.length} commands with something other than ${batch.length} replies. Check that the url option is the Upstash REST URL.`}`)
+    } catch (error) {
+      for (const queued of batch) queued.reject(error)
+    }
+  }
+
+  /** POST a body and return the parsed JSON answer. */
+  private async post(url: string, body: unknown): Promise<unknown> {
     const controller = this.timeout > 0 ? new AbortController() : undefined
     const timer = controller ? setTimeout(() => controller.abort(), this.timeout) : undefined
     try {
       let response: Response
       try {
-        response = await fetch(this.endpoint, {
+        response = await fetch(url, {
           method: 'POST',
           headers: this.headers,
           body: JSON.stringify(body),
@@ -337,14 +383,14 @@ export class UpstashStore implements HitLimitStore {
   }
 
   private async command<T>(args: Arg[]): Promise<T> {
-    const json = await this.send(args) as { result?: T; error?: string }
+    const json = await this.send(args)
     if (json.error !== undefined) throw new Error(`upstashStore: ${json.error}`)
     return json.result as T
   }
 
   /** EVALSHA, and EVAL when the server does not have the script cached yet (NOSCRIPT). */
   private async script<T>(script: Script, keys: string[], args: Arg[]): Promise<T> {
-    const json = await this.send(['EVALSHA', script.sha, keys.length, ...keys, ...args]) as { result?: T; error?: string }
+    const json = await this.send(['EVALSHA', script.sha, keys.length, ...keys, ...args])
     if (json.error === undefined) return json.result as T
     if (!json.error.includes('NOSCRIPT')) throw new Error(`upstashStore: ${json.error}`)
     return this.command<T>(['EVAL', script.lua, keys.length, ...keys, ...args])

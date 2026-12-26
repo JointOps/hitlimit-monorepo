@@ -33,6 +33,10 @@ export interface RunOptions {
     fn: (key: string) => any
     isSync: boolean
   }
+  /** Calls per run (default 50,000). Lowered for slow stores so a file stays within minutes. */
+  iterations?: number
+  /** Scenarios measured one call at a time only, on a store that is otherwise also measured concurrently */
+  serialOnly?: string[]
   cleanup?: () => void | Promise<void>
 }
 
@@ -52,7 +56,7 @@ const MAX_BATCH_SIZE = 1000
 // Stores that answer over a socket. One-at-a-time timing of these measures the
 // network round-trip; real servers issue the calls concurrently, so they are
 // also measured with this many calls in flight.
-const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'kividb', 'postgres', 'mongodb', 'mysql', 'redis-cluster', 'upstash'])
+const NETWORK_STORES = new Set(['redis', 'valkey', 'dragonfly', 'kividb', 'postgres', 'mongodb', 'mysql', 'redis-cluster', 'upstash', 'memcached', 'dynamodb', 'etcd'])
 const CONCURRENCY_LEVELS = [16, 64]
 
 function now(): number {
@@ -326,17 +330,18 @@ export async function run(opts: RunOptions): Promise<void> {
   console.log('─'.repeat(50))
 
   const measureConcurrency = !isSync && NETWORK_STORES.has(store)
+  const config: BenchmarkConfig = { ...CONFIG, ...(opts.iterations && !SMOKE ? { iterations: opts.iterations } : {}) }
 
   for (let s = 0; s < scenarios.length; s++) {
     const scenario = scenarios[s]
     if (s > 0) await sleep(500)
 
-    const result = await measureSerial(fn, isSync, scenario.keys)
-    if (measureConcurrency) {
+    const result = await measureSerial(fn, isSync, scenario.keys, config)
+    if (measureConcurrency && !opts.serialOnly?.includes(scenario.name)) {
       result.concurrent = {}
       for (const level of CONCURRENCY_LEVELS) {
         await sleep(200)
-        result.concurrent[level] = await measureConcurrent(fn, scenario.keys, level)
+        result.concurrent[level] = await measureConcurrent(fn, scenario.keys, level, config)
       }
     }
     scenarioResults[scenario.name] = { description: scenario.description, ...result }
@@ -345,14 +350,14 @@ export async function run(opts: RunOptions): Promise<void> {
 
   if (opts.customKey) {
     await sleep(500)
-    const result = await measureSerial(opts.customKey.fn, opts.customKey.isSync, customKeyScenario.keys)
+    const result = await measureSerial(opts.customKey.fn, opts.customKey.isSync, customKeyScenario.keys, config)
     scenarioResults[customKeyScenario.name] = { description: customKeyScenario.description, ...result }
     report(customKeyScenario.name, result)
   }
 
   if (opts.blocked) {
     await sleep(500)
-    const result = await measureBlocked(opts.blocked.fn, opts.blocked.isSync, `${library}/${store}/${framework}`)
+    const result = await measureBlocked(opts.blocked.fn, opts.blocked.isSync, `${library}/${store}/${framework}`, config)
     scenarioResults[blockedScenario.name] = { description: blockedScenario.description, ...result }
     report(blockedScenario.name, result)
   }
@@ -361,7 +366,7 @@ export async function run(opts: RunOptions): Promise<void> {
     benchmark: { framework, library, store, runtime },
     environment,
     versions: recordedVersions(versions),
-    config: { ...CONFIG, ...(SMOKE ? { smoke: true } : {}), targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE, ...(measureConcurrency ? { concurrencyLevels: CONCURRENCY_LEVELS } : {}) },
+    config: { ...config, ...(SMOKE ? { smoke: true } : {}), targetBatchNs: TARGET_BATCH_NS, maxBatchSize: MAX_BATCH_SIZE, ...(measureConcurrency ? { concurrencyLevels: CONCURRENCY_LEVELS } : {}) },
     date: new Date().toISOString(),
     scenarios: scenarioResults
   }

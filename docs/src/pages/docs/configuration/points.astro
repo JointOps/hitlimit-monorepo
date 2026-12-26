@@ -1,0 +1,83 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Penalty and Reward Points | hitlimit"
+  description="Take points off a client without a request, or give them back, with penalty() and reward() on every limiter: for failed logins, abuse signals and refunds."
+  keywords="rate limit penalty, rate limit reward, rate limiter points, failed login penalty, brute force points, refund rate limit"
+>
+  <h1>Penalty and Reward</h1>
+
+  <p>New in 2.1. <code>penalty()</code> uses up part of a client's limit without a request, <code>reward()</code> gives it back. Both take the request or the key, and a number of points (default 1).</p>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`const limiter = hitlimit({ limit: 100, window: '15m' })
+app.use(limiter)
+
+app.post('/login', async (req, res) => {
+  if (!await checkPassword(req.body)) {
+    await limiter.penalty(req, 10)   // a wrong password costs 10 more
+    return res.sendStatus(401)
+  }
+  await limiter.reward(req, 5)
+  res.json({ ok: true })
+})
+
+await limiter.penalty('203.0.113.7', 50) // by key, from anywhere`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`const limiter = createHitLimit({ limit: 100, window: '15m' })
+
+async function login(req, server) {
+  const blocked = await limiter.check(req, server)
+  if (blocked) return blocked
+  if (!await checkPassword(req)) {
+    await limiter.penalty(req, 10, { server }) // a wrong password costs 10 more
+    return new Response('Wrong password', { status: 401 })
+  }
+  return new Response('Welcome')
+}
+
+await limiter.penalty('203.0.113.7', 50) // by key, from anywhere`}</code></pre>
+  </div>
+  </div>
+  <p>They are found wherever <code>get</code> and <code>reset</code> are for your adapter: <a data-runtime-inline="node" href="/docs/api/hitlimit#get-reset">hitlimit() API</a><a data-runtime-inline="bun" href="/docs/bun/api/hitlimit#get-reset">hitlimit() API</a>.</p>
+
+  <h2 id="behaviour">What they do</h2>
+  <table class="options-table">
+    <thead><tr><th>Algorithm</th><th>`penalty`</th><th>`reward`</th></tr></thead>
+    <tbody>
+      <tr><td>Fixed window</td><td>Counts the points, also past the limit</td><td>Takes them off the running window, never below 0</td></tr>
+      <tr><td>Sliding window, token bucket</td><td>Uses up at most what is left: the key ends exactly at its limit</td><td>Gives back up to a full limit</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>A penalty blocks nothing by itself; the next request may be blocked. It is not a violation and does not count towards a <code>ban</code>.</li>
+    <li>With <a href="/docs/configuration/limits"><code>limits</code></a> they apply to every rule.</li>
+    <li>A penalty starts a window when the key has none. A reward on an unknown key does nothing.</li>
+    <li>When the store fails they reject: nothing is being decided, so <code>onStoreError</code> is not asked. With <code>fallback</code> they go to the fallback store.</li>
+  </ul>
+
+  <h2 id="tiers">Tiers and limit functions</h2>
+  <p>The limit has to be known. With <code>tiers</code>, pass the request, or a string and the tier: <code>limiter.penalty('user:42', 5, &#123; tier: 'pro' &#125;)</code>. With a <a href="/docs/configuration/tiered#limit-function"><code>limit</code> function</a>, pass the request. A string alone is a <code>ConfigError</code> in both cases.</p>
+
+  <h2 id="custom-stores">Custom stores</h2>
+  <p>A custom store needs <code>supportsCost</code>, and <code>peek</code> for the sliding window. Without them the call is rejected with a <code>ConfigError</code>.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

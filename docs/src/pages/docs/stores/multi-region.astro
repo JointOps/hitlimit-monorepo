@@ -1,0 +1,106 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Multi-Region Rate Limiting Store | hitlimit"
+  description="One rate limit across several regions: every request counts in every region, answered by the nearest store, and a region that fails is skipped."
+  keywords="multi region rate limit, global rate limit, geo distributed rate limiting, multi region redis rate limit, high availability rate limiter"
+>
+  <h1>Multi-Region Store</h1>
+
+  <p>New in 2.1. For an app that runs in several regions with a store near each. The multi-region store wraps two or more stores and counts every request in all of them, so a client has one limit wherever it connects. By default the nearest store answers, so requests do not wait for the far ones.</p>
+
+  <h2 id="usage">Usage</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`import { multiRegionStore } from '@joint-ops/hitlimit/stores/multi-region'
+import { redisStore } from '@joint-ops/hitlimit/stores/redis'
+
+const store = multiRegionStore({
+  stores: [
+    redisStore({ url: process.env.REDIS_EU }),
+    redisStore({ url: process.env.REDIS_US })
+  ]
+})
+
+app.use(hitlimit({ limit: 100, window: '1m', store }))`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { multiRegionStore } from '@joint-ops/hitlimit-bun/stores/multi-region'
+import { redisStore } from '@joint-ops/hitlimit-bun/stores/redis'
+
+const store = multiRegionStore({
+  stores: [
+    redisStore({ url: process.env.REDIS_EU }),
+    redisStore({ url: process.env.REDIS_US })
+  ]
+})
+
+Bun.serve({ fetch: hitlimit({ limit: 100, window: '1m', store }, handler) })`}</code></pre>
+  </div>
+  </div>
+  <p>Deploy the same configuration in every region. Members can be any stores, also of different kinds, and their order does not matter.</p>
+
+  <h2 id="options">Options</h2>
+  <table class="options-table">
+    <thead><tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td><code>stores</code></td><td>HitLimitStore[]</td><td>-</td><td><strong>Required.</strong> Two or more stores, one per region</td></tr>
+      <tr><td><code>wait</code></td><td>'first' | 'all'</td><td>'first'</td><td>Whom a request waits for, see below</td></tr>
+      <tr><td><code>logger</code></td><td>HitLimitLogger</td><td><code>console.warn</code></td><td>Told when a region fails (<code>warn</code>) and when it answers again (<code>info</code>)</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="wait">wait: first or all</h2>
+  <table class="options-table">
+    <thead><tr><th></th><th>`first`</th><th>`all`</th></tr></thead>
+    <tbody>
+      <tr><td>Answer</td><td>The first store that responds, normally the nearest. The others count in the background</td><td>The strictest of all answers</td></tr>
+      <tr><td>Speed</td><td>The nearest store</td><td>The slowest store</td></tr>
+      <tr><td>Accuracy</td><td>A client that uses two regions at once can get slightly more than <code>limit</code>: about the number of requests in flight between the regions</td><td>Never more than <code>limit</code> while all regions are up. Requests that reach the regions in a different order at the edge of the limit can be denied slightly early</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="failures">When a region fails</h2>
+  <ul>
+    <li>It is skipped, and the failure is logged once per outage, not per request.</li>
+    <li>The hits it missed are <strong>not replayed</strong>. When it is back, its counts are low until the window ends.</li>
+    <li>When every region fails, the call fails with a <code>StoreError</code>, and <code>onStoreError</code> or <code>fallback</code> applies.</li>
+    <li>With <code>wait: 'all'</code> a region that is slow to fail holds requests up for its own store's <code>timeout</code>.</li>
+  </ul>
+
+  <h2 id="behaviour">What reaches every region</h2>
+  <ul>
+    <li><code>reset</code>, bans, <code>penalty</code>, <code>reward</code> and refunds go to every region and wait for all of them, whatever <code>wait</code> is.</li>
+    <li>A reset or refund first waits for hits on that key that are still on their way to a region, so it cannot be overtaken by them.</li>
+    <li>With the sliding window or token bucket, a request that is denied is given back in regions that had room for it.</li>
+  </ul>
+
+  <h2 id="limits">Limits and caveats</h2>
+  <ul>
+    <li><strong>Start-up check.</strong> The store can do what every member can do. An option that one of them does not support is a <code>ConfigError</code> when the limiter is created, as for a single store.</li>
+    <li><strong><code>onBan</code> with <code>wait: 'first'</code></strong> is not guaranteed to run exactly once per ban, because each region counts violations itself.</li>
+    <li><strong>Every request is a call to every region,</strong> with the traffic and load that means for each store.</li>
+    <li><strong>Regions count on their own clocks,</strong> so window edges can differ slightly between them.</li>
+  </ul>
+
+  <h2 id="testing-status">Testing Status</h2>
+  <p>The tests run on <span data-runtime-inline="node">Node.js</span><span data-runtime-inline="bun">Bun</span> with two and three members of different kinds (memory, Redis and SQLite) on one machine, with one made slow and one made to fail. They have not been run between real regions.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

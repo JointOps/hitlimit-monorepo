@@ -96,7 +96,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   },
   {
     q: 'Does hitlimit support sliding window or token bucket rate limiting?',
-    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' or algorithm: 'token-bucket' (with an optional burst). Both work on every built-in store. There is no leaky bucket.",
+    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' algorithm: 'token-bucket' (with an optional burst) or algorithm: 'leaky-bucket'. All of them work on every built-in store.",
   },
   {
     q: 'Does hitlimit work with Redis Cluster?',
@@ -146,7 +146,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
       </tr>
       <tr>
         <td>Tests</td>
-        <td><span data-runtime-inline="node">About 1,050 test cases</span><span data-runtime-inline="bun">About 900 test cases</span></td>
+        <td><span data-runtime-inline="node">About 1,400 test cases</span><span data-runtime-inline="bun">About 1,240 test cases</span></td>
         <td><a data-runtime-inline="node" href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a><a data-runtime-inline="bun" href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
       </tr>
       <tr>
@@ -166,7 +166,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
       </tr>
       <tr>
         <td>Algorithm</td>
-        <td>Fixed window (default), sliding window, token bucket</td>
+        <td>Fixed window (default), sliding window, token bucket, leaky bucket</td>
         <td><a href="/docs/configuration/algorithm">Algorithms</a></td>
       </tr>
     </tbody>
@@ -185,31 +185,34 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   <p data-runtime-content="node">
     The <code>dependencies</code> field of <code>@joint-ops/hitlimit</code> has a single entry,
     <code>@joint-ops/hitlimit-types</code>: the type definitions, published from the same repository, with no
-    dependencies of its own. Every framework package (Fastify, Hono, NestJS, Koa, h3), database driver
-    (<code>ioredis</code>, <code>better-sqlite3</code>, <code>pg</code>, <code>mongodb</code>, <code>mysql2</code>) and
-    logger (<code>pino</code>, <code>winston</code>) is a peer dependency marked optional in
-    <code>peerDependenciesMeta</code>: 14 of them, all optional. You install only the ones you use.
+    dependencies of its own. Every framework package (Fastify, Hono, NestJS, Koa, h3, <code>ws</code>), database driver
+    (<code>ioredis</code>, <code>better-sqlite3</code>, <code>pg</code>, <code>mongodb</code>, <code>mysql2</code>,
+    <code>@aws-sdk/client-dynamodb</code>, <code>etcd3</code>, <code>memcache-client</code>), ORM client
+    (<code>drizzle-orm</code>, <code>@prisma/client</code>), logger (<code>pino</code>, <code>winston</code>) and
+    <code>pm2</code> is a peer dependency marked optional in
+    <code>peerDependenciesMeta</code>: 21 of them, all optional. You install only the ones you use.
   </p>
   <p data-runtime-content="bun">
     The <code>dependencies</code> field of <code>@joint-ops/hitlimit-bun</code> has a single entry,
     <code>@joint-ops/hitlimit-types</code>: the type definitions, published from the same repository, with no
-    dependencies of its own. It has six peer dependencies
+    dependencies of its own. It has eleven peer dependencies
     (<code>elysia</code>, <code>hono</code>, <code>ioredis</code>, <code>mongodb</code>, <code>mysql2</code>,
-    <code>pg</code>), all marked optional in <code>peerDependenciesMeta</code>. You install only the ones you use.
+    <code>pg</code>, <code>drizzle-orm</code>, <code>@prisma/client</code>, <code>@aws-sdk/client-dynamodb</code>,
+    <code>etcd3</code>, <code>memcache-client</code>), all marked optional in <code>peerDependenciesMeta</code>. You install only the ones you use.
     Its SQLite store uses <code>bun:sqlite</code>, which is built into Bun.
   </p>
 
   <h2 id="tests">3. Tests</h2>
 
   <p>
-    <span data-runtime-inline="node">The package has about 1,050 test cases (vitest, 74 test files under <code>packages/hitlimit/test</code>).</span><span data-runtime-inline="bun">The package has about 900 test cases (<code>bun test</code>, 65 test files under <code>packages/hitlimit-bun/test</code>).</span> They cover
+    <span data-runtime-inline="node">The package has about 1,400 test cases (vitest, 89 test files under <code>packages/hitlimit/test</code>).</span><span data-runtime-inline="bun">The package has about 1,240 test cases (<code>bun test</code>, 80 test files under <code>packages/hitlimit-bun/test</code>).</span> They cover
     each adapter, the core limiter, headers, error handling, concurrency, tiers, the algorithms, queueing, the fallback
     store, loggers and every store.
   </p>
   <p>
     The store tests run against real servers, not mocks. <code>docker-compose.yml</code> starts Redis, an
-    Upstash-compatible REST proxy in front of it, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL
-    (<code>pnpm docker:up</code>), and a three-master Redis Cluster under the <code>cluster</code> profile.<span data-runtime-inline="node"> The Cloudflare
+    Upstash-compatible REST proxy in front of it, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL, Memcached,
+    DynamoDB Local and etcd (<code>pnpm docker:up</code>), and a three-master Redis Cluster under the <code>cluster</code> profile.<span data-runtime-inline="node"> The Cloudflare
     Durable Objects store runs in workerd through Miniflare.</span> One thing to know before you read a
     green run as proof: when a database is not reachable, its tests return early and pass. Start the databases first
     if you want the store tests to mean something.
@@ -217,8 +220,8 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   <p>
     CI (<a href={blob('.github/workflows/ci.yml')} target="_blank" rel="noopener noreferrer"><code>.github/workflows/ci.yml</code></a>)
     runs the suite on <span data-runtime-inline="node">Node.js 18, 20 and 22</span><span data-runtime-inline="bun">Bun latest and canary</span>, with Redis, the
-    Upstash-compatible proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB and MySQL service containers and the
-    Redis Cluster. Check the repository's Actions tab for the current status.
+    Upstash-compatible proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL, Memcached, DynamoDB Local and etcd
+    containers and the Redis Cluster. Check the repository's Actions tab for the current status.
   </p>
 
   <h2 id="benchmarks">4. Benchmarks you can re-run</h2>
@@ -310,7 +313,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
     <li>Store failure: fail open by default in hitlimit, fail closed in express-rate-limit (above).</li>
     <li>Stores are not interchangeable: each library has its own store interface.</li>
     <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code> keep their names (<a href="/docs/configuration/skip-responses">Count Only Failed or Successful Requests</a>); <code>resetKey(key)</code> becomes <code>reset(key)</code> on the middleware.</li>
-    <li>express-rate-limit options with no hitlimit equivalent: a <code>limit</code> function (hitlimit uses named <a href="/docs/configuration/tiered">tiers</a> instead).</li>
+    <li>A <code>limit</code> function works as it is, and gets the request only (<a href="/docs/configuration/tiered#limit-function">A limit per request</a>).</li>
   </ul>
   </div>
 
@@ -318,8 +321,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
 
   <ul>
     <li>
-      <strong>No leaky bucket.</strong> The fixed window (the default), sliding window and token bucket are built in. With the
-      fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
+      <strong>The default algorithm allows double bursts at window edges.</strong> With the fixed window a client can use its full limit at the end of one window and again at the start of the next; choose
       <code>algorithm: 'sliding-window'</code> if that matters. (<a href="/docs/configuration/algorithm">Algorithms</a>)
     </li>
     <li><strong>Redis Cluster is tested on Redis 7 only.</strong> Valkey, DragonflyDB and KiviDB cluster modes and Redis Sentinel setups have not been tested. (<a href="/docs/stores/redis#cluster">Redis Cluster</a>)</li>
@@ -334,7 +336,8 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
     </li>
     <li data-runtime-content="node"><strong>Edge runtimes are mostly not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers. The Upstash and Cloudflare Durable Objects stores are tested in workerd through Miniflare, not on Cloudflare or against Upstash's hosted service; the other network store drivers have not been tested on edge platforms.</li>
     <li data-runtime-content="bun"><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
-    <li><strong>The memory store is per process.</strong> Counts reset on restart and are not shared between instances. (<a href="/docs/stores/memory">Memory Store</a>)</li>
+    <li><strong>DynamoDB, etcd, Memcached and multi-region are tested locally only.</strong> DynamoDB on its emulator, etcd and Memcached on a single node, several regions on one machine. The first three count on the app servers' clocks. (<a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/multi-region">Multi-region</a>)</li>
+    <li><strong>The memory store is per process.</strong> Counts reset on restart and are not shared between instances; the <a href="/docs/stores/cluster">cluster store</a> shares them between the processes of one machine. (<a href="/docs/stores/memory">Memory Store</a>)</li>
     <li data-runtime-content="node"><strong>Koa</strong> is tested on Koa 3; the peer range allows Koa 2 and up.</li>
     <li><strong>Benchmark coverage is incomplete.</strong> See the list of stores not measured in the current run, above.</li>
     <li><strong>Upgrading from 1.x resets Redis counters.</strong> The Redis-family key names changed in 2.0, so counts and bans start over and 1.x and 2.0 instances count separately during a rolling deploy. (<a href="/docs/guides/migrating-to-2">Migrating from 1.x to 2.0</a>)</li>
@@ -343,7 +346,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   <h2 id="when-not">When not to choose hitlimit</h2>
 
   <ul>
-    <li>You need a leaky bucket or a store hitlimit does not have (Memcached, DynamoDB, Prisma). rate-limiter-flexible offers those stores; see the <a href="/docs/comparison">comparison</a>.</li>
+    <li>You need to write a key's count by hand (rate-limiter-flexible's <code>set</code>); see the <a href="/docs/comparison">comparison</a>.</li>
     <li>You run a Valkey, DragonflyDB or KiviDB cluster, or Redis behind Sentinel, and cannot test it yourself first.</li>
     <li>Your organisation needs a long track record, a large community or commercial support before adopting a dependency. hitlimit does not have those yet.</li>
     <li>Your current limiter works and is not a measurable cost in your requests. The benchmark differences are limiter-only microbenchmarks; switching has a cost of its own.</li>

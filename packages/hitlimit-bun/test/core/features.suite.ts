@@ -107,7 +107,7 @@ export function describeFeatures(t: FeaturesTestApi): void {
     })
 
     it('unknown algorithm lists the valid ones', () => {
-      configError(() => make({ algorithm: 'leaky-bucket' as any }), "algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket' (got 'leaky-bucket')")
+      configError(() => make({ algorithm: 'round-robin' as any }), "algorithm must be 'fixed-window', 'sliding-window' or 'token-bucket', or 'leaky-bucket' (got 'round-robin')")
     })
 
     it('sliding window and token bucket check the store', () => {

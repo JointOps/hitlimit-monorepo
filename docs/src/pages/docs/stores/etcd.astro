@@ -1,0 +1,101 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="etcd Rate Limit Store | hitlimit"
+  description="Rate limit across servers with etcd: transactions on key revisions, exact counts under concurrency and shared leases for cleanup."
+  keywords="etcd rate limit, etcd rate limiter, etcd3 rate limiting, kubernetes rate limit, distributed rate limit etcd"
+>
+  <h1>etcd Store</h1>
+
+  <p>New in 2.1. The etcd store counts in an etcd key-value store through an <code>etcd3</code> client you already have. Each change is a transaction that applies only if the key has not changed since it was read, so counts are exact with any number of processes.</p>
+
+  <h2 id="installation">Installation</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`npm install etcd3`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`bun add etcd3`}</code></pre>
+  </div>
+  </div>
+
+  <h2 id="usage">Usage</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit'
+import { etcdStore } from '@joint-ops/hitlimit/stores/etcd'
+import { Etcd3 } from 'etcd3'
+
+const client = new Etcd3({ hosts: 'http://127.0.0.1:2379' })
+
+app.use(hitlimit({
+  limit: 100,
+  window: '1m',
+  store: etcdStore({ client })
+}))`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { etcdStore } from '@joint-ops/hitlimit-bun/stores/etcd'
+import { Etcd3 } from 'etcd3'
+
+const client = new Etcd3({ hosts: 'http://127.0.0.1:2379' })
+
+Bun.serve({
+  fetch: hitlimit({
+    limit: 100,
+    window: '1m',
+    store: etcdStore({ client })
+  }, () => new Response('Hello'))
+})`}</code></pre>
+  </div>
+  </div>
+  <p>The store never closes your client.</p>
+
+  <h2 id="options">Options</h2>
+  <table class="options-table">
+    <thead><tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td><code>client</code></td><td>Etcd3</td><td>-</td><td><strong>Required.</strong> A client from the <code>etcd3</code> package</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Prefix of every key</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a call may take before it fails with a <code>StoreError</code>, which <code>onStoreError</code> or <code>fallback</code> then handles</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="how-it-works">How it works</h2>
+  <ul>
+    <li><strong>Counting:</strong> read the key, then write it in a transaction that compares its revision. Requests for one key that arrive together in one process are applied in order and stored with one write.</li>
+    <li><strong>Cleanup:</strong> every key has a lease. Keys that expire at about the same time share one, so many clients do not mean many leases. The end time is also stored in the value and checked on every read: a lease that is revoked late never counts as a live key.</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>), the token bucket (<code>hitBucket</code>), <code>penalty</code> and <code>reward</code>, like the other built-in stores.</li>
+  </ul>
+
+  <h2 id="limits">Limits and caveats</h2>
+  <ul>
+    <li><strong>The app's clock.</strong> This store cannot read the server's clock while counting, so windows, bans and refills follow the clock of the process that handles the request. When two app servers' clocks differ, window edges shift by that difference: keep them synchronized (NTP).</li>
+    <li><strong>etcd is built for configuration, not for high write rates.</strong> Every counted request ends in a write that etcd puts through its consensus log and keeps as a revision until compaction. Use it when etcd is what you have and traffic is moderate, and make sure automatic compaction is on.</li>
+    <li><strong>Several processes writing one key</strong> retry on conflict, up to 50 times with a short random pause, then fail with a <code>StoreError</code> rather than count wrongly.</li>
+  </ul>
+
+  <h2 id="testing-status">Testing Status</h2>
+  <p>The store's tests run on <span data-runtime-inline="node">Node.js</span><span data-runtime-inline="bun">Bun</span> against a single etcd 3.6 node. A multi-node etcd cluster has not been tested. The <code>etcd3</code> client was tested at 1.1.2.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

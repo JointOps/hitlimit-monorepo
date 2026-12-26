@@ -92,7 +92,7 @@ Without `trustProxy`, Express, NestJS and Fastify key on `req.ip`, so their own 
 
 ## New in 2.0
 
-Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()`, IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
+Sliding-window and token-bucket algorithms, request `cost`, several `limits`, `queue`, the `fallback` store, `trustProxy`, `ipv6Subnet`, `limiter.get()` / `.reset()` (and `.consume(key)` since 2.1), IETF header drafts, the Koa, h3 / Nuxt and Web adapters, and the Redis Cluster, Upstash, KiviDB and Cloudflare Durable Objects stores. All of it is shown under [Features](#features) and [Stores](#stores) below.
 
 **Upgrading from 1.x?** A few defaults changed (for example the Hono default key, IPv6 clients counted by /56 network, and the Redis key layout): read the [migration guide](https://hitlimit.jointops.dev/docs/guides/migrating-to-2) and the [changelog](https://github.com/JointOps/hitlimit-monorepo/blob/main/CHANGELOG.md).
 
@@ -181,8 +181,15 @@ Swap one option; the rest of your config stays the same. Drivers are optional pe
 | Postgres | `/stores/postgres` | `pg` | the database you already run |
 | MongoDB | `/stores/mongodb` | `mongodb` | MEAN / MERN stacks |
 | MySQL | `/stores/mysql` | `mysql2` | LAMP stacks, RDS |
+| Drizzle (new in 2.1) | `/stores/drizzle` | `drizzle-orm` + your driver | apps on Drizzle ORM: Postgres, MySQL or SQLite through your `db` |
+| Prisma (new in 2.1) | `/stores/prisma` | `@prisma/client` 7 + driver adapter | apps on Prisma: Postgres, MySQL or SQLite through your `PrismaClient` |
 | Upstash | `/stores/upstash` | none (`fetch`) | serverless and edge, over the REST API |
 | Cloudflare Durable Objects | `/stores/cloudflare` | none | Workers: exact counts, no external database |
+| DynamoDB (new in 2.1) | `/stores/dynamo` | `@aws-sdk/client-dynamodb` | AWS and Lambda, one table |
+| etcd (new in 2.1) | `/stores/etcd` | `etcd3` | etcd is what you have and traffic is moderate |
+| Memcached (new in 2.1) | `/stores/memcached` | `memcache-client` | one Memcached server; counts may be evicted |
+| Cluster (new in 2.1) | `/stores/cluster` | none (`pm2` for PM2) | one count for all worker processes of one machine |
+| Multi-region (new in 2.1) | `/stores/multi-region` | the regions' stores | one limit across regions, answered by the nearest store |
 
 Import paths start with `@joint-ops/hitlimit`. Every algorithm, `cost`, `limits` and bans work on every built-in store.
 
@@ -191,12 +198,20 @@ import { sqliteStore } from '@joint-ops/hitlimit/stores/sqlite'
 import { redisStore } from '@joint-ops/hitlimit/stores/redis'
 import { postgresStore } from '@joint-ops/hitlimit/stores/postgres'
 import { upstashStore } from '@joint-ops/hitlimit/stores/upstash'
+import { drizzleStore } from '@joint-ops/hitlimit/stores/drizzle'
+import { prismaStore } from '@joint-ops/hitlimit/stores/prisma'
+import { dynamoStore } from '@joint-ops/hitlimit/stores/dynamo'
+import { clusterStore } from '@joint-ops/hitlimit/stores/cluster'
 
 hitlimit({ store: sqliteStore({ path: './ratelimit.db' }) })
 hitlimit({ store: redisStore({ url: 'redis://localhost:6379' }) })
 hitlimit({ store: redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }] } }) })
 hitlimit({ store: postgresStore({ pool }) })                    // a pg.Pool
 hitlimit({ store: upstashStore() })                             // reads UPSTASH_REDIS_REST_URL / _TOKEN
+hitlimit({ store: drizzleStore({ db }) })                       // a drizzle() database
+hitlimit({ store: prismaStore({ client: prisma, dialect: 'postgres' }) })
+hitlimit({ store: dynamoStore({ client, tableName: 'rate-limits' }) })
+hitlimit({ store: clusterStore() })                             // clusterPrimary() in the primary
 ```
 
 Cloudflare Durable Objects need a binding and a re-exported class: see the [Cloudflare guide](https://hitlimit.jointops.dev/docs/stores/cloudflare). Every store's options: [stores docs](https://hitlimit.jointops.dev/docs/stores/overview).
@@ -209,6 +224,7 @@ Cloudflare Durable Objects need a binding and a re-exported class: see the [Clou
 // Algorithms, cost, several limits
 hitlimit({ limit: 100, window: '1m', algorithm: 'sliding-window' })
 hitlimit({ limit: 100, window: '1m', algorithm: 'token-bucket', burst: 20 })
+hitlimit({ limit: 10, window: '1s', algorithm: 'leaky-bucket', queue: true })  // new in 2.1: one request every 100 ms
 hitlimit({ limits: [{ limit: 5, window: '1s' }, { limit: 100, window: '1m' }] })
 hitlimit({ limit: 1000, window: '1h', cost: (req) => req.path === '/export' ? 50 : 1 })
 
@@ -217,6 +233,15 @@ hitlimit({ tiers: { free: { limit: 100, window: '1h' }, pro: { limit: 5000, wind
 hitlimit({ group: (req) => req.user.teamId })           // key becomes group:<teamId>:<client key>
 hitlimit({ key: (req) => req.headers['x-api-key'] || req.ip })
 hitlimit({ skip: (req) => req.path === '/health' })
+
+// New in 2.1: a limit per request, allow and block lists, longer repeat bans
+hitlimit({ limit: async (req) => (await getPlan(req.user)).limit, window: '1h' })
+hitlimit({ allowList: ['10.0.0.0/8'], blockList: ['198.51.100.0/24'] })
+hitlimit({
+  ban: { threshold: 5, duration: '10m', backoff: 2, maxDuration: '1d' },
+  onBan: ({ key, duration }) => console.warn(`${key} banned for ${duration} ms`),
+  blockCache: true                                      // blocked clients answered from memory
+})
 
 // Wait instead of 429; keep limiting while the store is down
 hitlimit({ limit: 10, window: '1s', queue: { maxWait: '2s', maxQueue: 20 } })
@@ -238,9 +263,34 @@ app.post('/login', limiter, login)
 
 await limiter.get(req)              // { limit, remaining, resetIn, ... } or null, without counting
 await limiter.reset('203.0.113.7')  // clears the count, ban and violations
+await limiter.penalty(req, 10)      // new in 2.1: use up 10 points; reward() gives them back
+await limiter.block('203.0.113.7', '1h')  // new in 2.1: refuse the client for an hour (needs the ban option)
 ```
 
 Fastify: `fastify.hitlimit.get(request)`; NestJS: inject `HitLimitService`.
+
+### WebSocket messages
+
+New in 2.1. `limitMessages` limits what a client sends after it connects, with the same options and stores; messages over the limit never reach your handler:
+
+```javascript
+import { limitMessages } from '@joint-ops/hitlimit/ws'   // Hono: from '@joint-ops/hitlimit/hono'
+
+limitMessages(wss, { limit: 20, window: '10s' })         // wss: a WebSocketServer from ws; onLimit: 'close' closes the socket
+```
+
+[WebSocket docs](https://hitlimit.jointops.dev/docs/adapters/websocket).
+
+### Limit without a request
+
+A server action, a background job or a queue worker has a key but no request. `consume(key)` counts it as a request resolving to that key would be counted, in the same count:
+
+```javascript
+const { allowed, info } = await limiter.consume(email)          // { allowed, info } (info: null if the store failed)
+await limiter.consume(`tenant:${id}`, { cost: recipients.length })
+```
+
+The top-level `limit` and `window` apply (not `tiers`); `key`, `skip` and a `cost` function are not called; no headers. The limiter's own `onStoreError` takes a request, so pass `consume(key, { onStoreError })` on a limiter that has one ([docs](https://hitlimit.jointops.dev/docs/api/hitlimit#consume)).
 
 Default 429 body (or pass `response` as an object or a function of `info`):
 
@@ -316,13 +366,13 @@ Store only (`store.hit()` called directly, no framework), 10,000 unique IPs, ops
 
 | Library | Works with | Stores built in |
 |---------|-----------|-----------------|
-| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 11 above |
+| **hitlimit** | Express, Fastify, Hono, NestJS, Koa, h3, Node.js `http`, Web `Request`/`Response` (and Bun via `@joint-ops/hitlimit-bun`) | the 18 above |
 | express-rate-limit | Express | memory; others as separate packages |
 | rate-limiter-flexible | any (you call `consume()`) | memory, Redis, Valkey, Upstash Redis, Memcached, MongoDB, MySQL, PostgreSQL, SQLite, DynamoDB, Prisma, Drizzle, etcd, Node cluster, PM2 |
 | @nestjs/throttler | NestJS | memory; community Redis and MongoDB packages |
 | hono-rate-limiter | Hono | memory, Redis, Unstorage |
 
-Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's Memcached, DynamoDB and cluster/PM2 stores, for example). Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
+Fair to say: those libraries have larger communities, and some cover things hitlimit does not (rate-limiter-flexible's `BurstyRateLimiter` and setting a key's count by hand, for example). Where hitlimit trails or ties in our benchmarks, the charts above show it. Details, versions checked and gaps: [comparison](https://hitlimit.jointops.dev/docs/comparison).
 
 ---
 

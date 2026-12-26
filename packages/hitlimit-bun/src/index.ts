@@ -1,21 +1,23 @@
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, refundControl, settle, statusOfError } from './core/refund.js'
-import { limiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions } from './core/controls.js'
+import { logDenied, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { createBlockedResponder, storeErrorResponse } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { rejectQueue, signalHook, wasDropped } from './core/queue.js'
 
-export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions } from '@joint-ops/hitlimit-types'
+export type { HitLimitOptions, HitLimitInfo, HitLimitResult, HitLimitStore, StoreResult, TierConfig, HeadersConfig, StandardHeadersMode, TrustProxy, ResolvedConfig, KeyGenerator, TierResolver, SkipFunction, StoreErrorHandler, ResponseFormatter, ResponseConfig, BanConfig, GroupIdResolver, Algorithm, CostFunction, LimitRule, QueueOptions, LimitFunction, ListOption, BlockResponse, BlockCacheOptions, BanInfo, BanHook } from '@joint-ops/hitlimit-types'
 export { DEFAULT_LIMIT, DEFAULT_WINDOW, DEFAULT_WINDOW_MS, DEFAULT_MESSAGE, HitLimitError, StoreError, ConfigError } from '@joint-ops/hitlimit-types'
 export { memoryStore } from './stores/memory.js'
 export { ipv6Subnet } from './core/client-ip.js'
 export { checkLimit }
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
 
 export interface BunHitLimitOptions extends HitLimitOptions<Request> {
   /**
@@ -52,6 +54,18 @@ type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Resp
 export interface BunLimiterControls {
   get(keyOrRequest: string | Request, server?: BunServer): Promise<HitLimitInfo | null>
   reset(keyOrRequest: string | Request, server?: BunServer): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, for code without a request
+   * (a job, a queue worker), and says whether it is within the limit. Requests and `consume`
+   * share one count. Same key rules as a string passed to `get`.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  /** Uses up points without a request, for example after a failed login; see `LimiterControls.penalty`. Pass `server` with a request when the default key is used. */
+  penalty(keyOrRequest: string | Request, points?: number, options?: PointsOptions & { server?: BunServer }): Promise<void>
+  /** Gives points back; see `LimiterControls.reward`. */
+  reward(keyOrRequest: string | Request, points?: number, options?: PointsOptions & { server?: BunServer }): Promise<void>
+  /** Refuses the key for `duration` (default `ban.duration`), until `reset`. Needs the `ban` option; see `LimiterControls.block`. */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { server?: BunServer }): Promise<void>
 }
 
 /** The fetch handler returned by {@link hitlimit}, with `get` and `reset`. */
@@ -65,7 +79,11 @@ function bunControls(config: ResolvedConfig<Request>, servers: WeakMap<Request, 
   }
   return {
     get: (keyOrRequest, server) => controls.get(withServer(keyOrRequest, server)),
-    reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server))
+    reset: (keyOrRequest, server) => controls.reset(withServer(keyOrRequest, server)),
+    consume: controls.consume,
+    penalty: (keyOrRequest, points, options) => controls.penalty(withServer(keyOrRequest, options?.server), points, options),
+    reward: (keyOrRequest, points, options) => controls.reward(withServer(keyOrRequest, options?.server), points, options),
+    block: (keyOrRequest, duration, options) => controls.block(withServer(keyOrRequest, options?.server), duration)
   }
 }
 
@@ -86,6 +104,13 @@ function addressKeyFor(options: BunHitLimitOptions): (req: Request, server: BunS
   }
   const resolve = clientIpResolver(options.trustProxy, readHeader)
   return withIpv6Subnet<AddressKey>(options.ipv6Subnet, (req, server) => resolve(req, server?.requestIP(req)?.address))
+}
+
+// The client's own address for allowList / blockList entries that are addresses
+function listAddressFor(options: BunHitLimitOptions, servers: WeakMap<Request, BunServer>): ((req: Request) => string) | undefined {
+  if (!listsNeedAddress(options)) return undefined
+  const address = addressKeyFor({ ...options, ipv6Subnet: false })
+  return (req) => address(req, servers.get(req))
 }
 
 export function hitlimit(
@@ -118,7 +143,7 @@ function buildFetch(
   }
 
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, options.key ?? defaultKey)
+  const config = resolveConfig(options, store, options.key ?? defaultKey, listAddressFor(options, servers))
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
 
@@ -270,9 +295,9 @@ function buildFetch(
       result = await checkLimit(config, req, queued ? signalHook(req.signal) : undefined)
 
       if (!result.allowed) {
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return new Response(JSON.stringify(result.body), {
-          status: 429,
+          status: result.status ?? 429,
           headers: { 'Content-Type': 'application/json', ...result.headers }
         })
       }
@@ -352,7 +377,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   }
 
   const store = options.store ?? memoryStore()
-  const config = resolveConfig(options, store, options.key ?? defaultKey)
+  const config = resolveConfig(options, store, options.key ?? defaultKey, listAddressFor(options, servers))
   rejectQueue(config, 'createHitLimit().check()', 'Use hitlimit(options, handler), which waits before calling the handler.')
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
@@ -361,7 +386,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
   const hasBan = !!config.ban
   const hasGroup = !!config.group
   const logger = config.logger
-  const { get, reset } = bunControls(config, servers)
+  const { get, reset, consume, penalty, reward, block } = bunControls(config, servers)
   // skipSuccessfulRequests / skipFailedRequests: check() keeps a receipt per request for refund()
   const refunds = refundControl<Request>(config)
   const refund = refunds.refund
@@ -431,7 +456,7 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       )
     }
 
-    if (!skipFn) return { check: afterSkip, get, reset, refund }
+    if (!skipFn) return { check: afterSkip, get, reset, consume, penalty, reward, block, refund }
 
     return {
       // Errors thrown by skip propagate to the caller (not through onStoreError)
@@ -443,6 +468,10 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
       },
       get,
       reset,
+      consume,
+      penalty,
+      reward,
+      block,
       refund
     }
   }
@@ -463,9 +492,9 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
         const result = await checkLimit(config, req)
 
         if (!result.allowed) {
-          logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+          logDenied(logger, result)
           return new Response(JSON.stringify(result.body), {
-            status: 429,
+            status: result.status ?? 429,
             headers: { 'Content-Type': 'application/json', ...result.headers }
           })
         }
@@ -484,6 +513,10 @@ export function createHitLimit(options: BunHitLimitOptions = {}): HitLimiter {
 
     get,
     reset,
+    consume,
+    penalty,
+    reward,
+    block,
     refund
   }
 }

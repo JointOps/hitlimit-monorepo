@@ -3,13 +3,53 @@ export interface BanConfig {
   threshold: number
   /** How long the ban lasts. Human-readable string ('1h', '30m') or milliseconds */
   duration: string | number
+  /**
+   * Makes each further ban of the same key this many times longer than the last: with
+   * `duration: '10m', backoff: 2, maxDuration: '1d'` the bans last 10, 20, 40 minutes, and so on.
+   * A number above 1. Needs `maxDuration`.
+   */
+  backoff?: number
+  /**
+   * With `backoff`: the longest a ban may last. Earlier bans are forgotten once this much time
+   * has passed since the key's last ban ended. At least `duration`.
+   */
+  maxDuration?: string | number
+}
+
+/** What `onBan` receives. */
+export interface BanInfo {
+  /** The banned key, as stored (`info.key`). */
+  key: string
+  /** How long the ban lasts, in ms. */
+  duration: number
+  /** When it ends (ms timestamp). */
+  expiresAt: number
+}
+
+/** See {@link HitLimitOptions.onBan}. */
+export type BanHook<TRequest = any> = (info: BanInfo, req: TRequest | undefined) => unknown
+
+/** See {@link HitLimitOptions.blockCache}. */
+export interface BlockCacheOptions {
+  /** Most keys remembered at once. When full, the oldest is dropped. Default `10000`. */
+  maxKeys?: number
 }
 
 export interface HitLimitOptions<TRequest = any> {
-  limit?: number
+  /**
+   * How many requests are allowed per `window`. Default `100`. `0` blocks every request, `Infinity` is no limit.
+   *
+   * A function `(req) => number | Promise<number>` decides per request, for example from the
+   * signed-in user's plan. It is called once, after `skip` and after the key is resolved, and
+   * may also be used on a tier and on a rule of `limits`. Fractions are rounded down. `NaN`, a
+   * negative number or anything else that is not a number is an error for that request, handled
+   * by `onStoreError`. With `algorithm: 'token-bucket'` it sets the refill rate, and the bucket
+   * size too unless `burst` is set.
+   */
+  limit?: number | LimitFunction<TRequest>
   window?: string | number
   key?: KeyGenerator<TRequest>
-  tiers?: Record<string, TierConfig>
+  tiers?: Record<string, TierConfig<TRequest>>
   tier?: TierResolver<TRequest>
   response?: ResponseConfig | ResponseFormatter
   headers?: HeadersConfig
@@ -86,7 +126,7 @@ export interface HitLimitOptions<TRequest = any> {
    * given in milliseconds is named like `'1000ms'`).
    * Needs a store with `peek` and `supportsCost` (every built-in store).
    */
-  limits?: LimitRule[]
+  limits?: LimitRule<TRequest>[]
   /**
    * How requests are counted. Default `'fixed-window'`.
    *
@@ -95,10 +135,13 @@ export interface HitLimitOptions<TRequest = any> {
    *   previous and current window), so a burst at a window boundary cannot double the limit.
    * - `'token-bucket'`: a bucket of `limit` tokens (or `burst`) that refills continuously,
    *   `limit` tokens per `window`. Allows short bursts while holding the average rate.
+   * - `'leaky-bucket'`: a bucket with room for `limit` requests (or `burst`) that drains evenly,
+   *   `limit` per `window`. On its own it decides exactly like `'token-bucket'`. With `queue`,
+   *   requests that arrive together go on one per drain interval instead of all at once.
    */
   algorithm?: Algorithm
   /**
-   * `algorithm: 'token-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
+   * `algorithm: 'token-bucket'` and `'leaky-bucket'` only: the bucket size, i.e. how many requests may arrive at once.
    * Default: `limit`. The refill rate stays `limit` per `window`. Cannot be combined with
    * `tiers` or `limits` (each tier's or rule's `limit` is its bucket size).
    */
@@ -186,6 +229,53 @@ export interface HitLimitOptions<TRequest = any> {
    * built-in store has both); other stores throw a `ConfigError` when the limiter is created.
    */
   queue?: boolean | QueueOptions
+  /**
+   * Requests that are never limited: not counted, no rate limit headers, as with `skip`.
+   *
+   * An array of IP addresses, CIDR ranges (`'10.0.0.0/8'`, `'2001:db8::/32'`) and other
+   * strings, or a function `(req, key) => boolean | Promise<boolean>`. Addresses and ranges
+   * match the client address (see `trustProxy`), even with a custom `key`; any other string
+   * must equal the key (what `key` returns, before a `group` prefix). A wrong range throws a
+   * `ConfigError` when the limiter is created. A request on both lists is blocked.
+   */
+  allowList?: ListOption<TRequest>
+  /**
+   * Requests that are always refused: answered at once with 403 (see `blockResponse`), without
+   * counting and without a store call. Entries are written as in `allowList`.
+   */
+  blockList?: ListOption<TRequest>
+  /** The answer for a request on `blockList`. Default: status 403 and `{ hitlimit: true, message: 'Forbidden' }`. */
+  blockResponse?: BlockResponse
+  /**
+   * Remember blocked keys in this process: until the block ends, their requests get the 429
+   * without a store call. Default: off. `true`, or `{ maxKeys }` (default 10,000 keys).
+   *
+   * With `ban`, only banned keys are remembered, because rejections before a ban count towards
+   * it. `reset`, `penalty` and `reward` on this limiter forget the key; a reset made by another
+   * process is only seen when the remembered block ends. Cannot be combined with `queue`,
+   * `limits`, `skipSuccessfulRequests` or `skipFailedRequests` (a `ConfigError`).
+   */
+  blockCache?: boolean | BlockCacheOptions
+  /**
+   * Called once when a key becomes banned, with the key, how long the ban lasts and when it
+   * ends, and the request (`undefined` when `consume(key)` caused it). Not awaited; an error in
+   * it is logged with `logger.warn` and never affects the response. Needs `ban`.
+   */
+  onBan?: BanHook<TRequest>
+}
+
+/** See {@link HitLimitOptions.limit}. */
+export type LimitFunction<TRequest = any> = (req: TRequest) => number | Promise<number>
+
+/** See {@link HitLimitOptions.allowList}. */
+export type ListOption<TRequest = any> = readonly string[] | ((req: TRequest, key: string) => boolean | Promise<boolean>)
+
+/** See {@link HitLimitOptions.blockResponse}. */
+export interface BlockResponse {
+  /** The HTTP status, 400 to 599. Default `403`. */
+  status?: number
+  /** The JSON body, or a function that builds it. */
+  body?: ResponseConfig | ResponseFormatter
 }
 
 /** See {@link HitLimitOptions.queue}. */
@@ -197,14 +287,14 @@ export interface QueueOptions {
 }
 
 /** See {@link HitLimitOptions.algorithm}. */
-export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket'
+export type Algorithm = 'fixed-window' | 'sliding-window' | 'token-bucket' | 'leaky-bucket'
 
 /** See {@link HitLimitOptions.cost}. */
 export type CostFunction<TRequest = any> = (req: TRequest) => number | Promise<number>
 
 /** One rule of {@link HitLimitOptions.limits}. */
-export interface LimitRule {
-  limit: number
+export interface LimitRule<TRequest = any> {
+  limit: number | LimitFunction<TRequest>
   window: string | number
   /** Names the rule in `info.policy` and the `'draft-8'` headers. Default: the window as written (`'1s'`). */
   name?: string
@@ -213,6 +303,8 @@ export interface LimitRule {
 /** A {@link LimitRule} with its window in milliseconds and its name filled in. */
 export interface ResolvedLimitRule {
   limit: number
+  /** The rule's `limit` when it is a function (`limit` is then filled in per request). */
+  limitFn?: LimitFunction
   windowMs: number
   name: string
 }
@@ -220,8 +312,8 @@ export interface ResolvedLimitRule {
 /** See {@link HitLimitOptions.trustProxy}. */
 export type TrustProxy = boolean | number | 'cloudflare' | 'vercel' | 'fly' | 'aws'
 
-export interface TierConfig {
-  limit: number
+export interface TierConfig<TRequest = any> {
+  limit: number | LimitFunction<TRequest>
   window?: string | number
 }
 
@@ -250,6 +342,8 @@ export interface HitLimitInfo {
 
 export interface HitLimitResult {
   allowed: boolean
+  /** The HTTP status for a denied request: 429, or the `blockResponse` status (403) for one on `blockList`. Not set when allowed, or when the store failed and `onStoreError` denied. */
+  status?: number
   info: HitLimitInfo
   headers: Record<string, string>
   body: Record<string, any>
@@ -471,7 +565,9 @@ export interface ResolvedConfig<TRequest = any> {
   onStoreError: StoreErrorHandler<TRequest>
   skip?: SkipFunction<TRequest>
   logger?: HitLimitLogger
-  ban: { threshold: number; durationMs: number } | null
+  /** With `backoff`: also how many steps lead up to `maxDurationMs`. */
+  ban: { threshold: number; durationMs: number; backoff?: number; maxDurationMs?: number; levels?: number } | null
+  onBan?: BanHook<TRequest> | null
   group: string | GroupIdResolver<TRequest> | null
   /** Request cost: a whole number ≥ 1 or a function. Missing means `1`. */
   cost?: number | CostFunction<TRequest>
@@ -485,10 +581,29 @@ export interface ResolvedConfig<TRequest = any> {
    * when neither option is set.
    */
   refundWhen?: ((status: number) => boolean) | null
+  /** `algorithm: 'leaky-bucket'`, which counts as `'token-bucket'` and spaces queued requests evenly */
+  leaky?: boolean
   /** From `queue`: how long a request may wait and how many may wait per key. Missing or null: no queue. */
   queue?: { maxWaitMs: number; maxQueue: number } | null
   /** With `fallback`: the store wrapper's state (`store` is then that wrapper). Missing or null: no fallback. */
   fallback?: { readonly usingFallback: boolean } | null
+  /** Put before the key (and after the group prefix): NestJS per-route counters. */
+  keyPrefix?: string
+  /** Set when `limit` is a function (`limit` is then `Infinity`), with `burst` when it is used. */
+  limitFn?: { fn: LimitFunction<TRequest>; burst?: number } | null
+  /** From `blockCache`. Missing or null: off. */
+  blockCache?: {
+    find(key: string, limit: number, windowMs: number, cost: number): { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean } | undefined
+    add(key: string, entry: { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean }): void
+    delete(key: string): void
+  } | null
+  /** From `allowList` / `blockList`. Missing or null: no lists. */
+  lists?: {
+    match(req: TRequest, key: string): 'allow' | 'block' | null | Promise<'allow' | 'block' | null>
+    matchKey(key: string): 'allow' | 'block' | null
+    status: number
+    body: ResponseConfig | ResponseFormatter
+  } | null
 }
 
 export type KeyGenerator<TRequest = any> = (req: TRequest) => string | Promise<string>

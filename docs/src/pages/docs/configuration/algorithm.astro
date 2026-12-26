@@ -3,9 +3,9 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 ---
 
 <DocsLayout
-  title="Rate Limiting Algorithms: Fixed Window, Sliding Window, Token Bucket | hitlimit"
-  description="Pick how hitlimit counts requests with one option: fixed window (default), sliding window (no double bursts at window edges) or token bucket (bursts allowed, average rate held), on every built-in store."
-  keywords="sliding window rate limit, token bucket rate limit, fixed window rate limit, rate limiting algorithm, burst rate limit, leaky bucket alternative, hitlimit algorithm option"
+  title="Rate Limiting Algorithms: Fixed Window, Sliding Window, Token and Leaky Bucket | hitlimit"
+  description="Pick how hitlimit counts requests with one option: fixed window (default), sliding window (no double bursts at window edges) token bucket (bursts allowed, average rate held) or leaky bucket (an even pace), on every built-in store."
+  keywords="sliding window rate limit, token bucket rate limit, fixed window rate limit, rate limiting algorithm, burst rate limit, leaky bucket rate limit, hitlimit algorithm option"
 >
   <h1>Algorithms</h1>
   <p><code>algorithm</code> chooses how requests are counted. The default, <code>'fixed-window'</code>, is what hitlimit has always done. Every algorithm works on every built-in store and with every adapter.</p>
@@ -26,6 +26,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td>The simplest, cheapest limit; a fresh quota every window</td><td><code>'fixed-window'</code> (default)</td><td><code>limit</code> requests, then wait for the window to end. A client can use its quota at the end of one window and again at the start of the next.</td></tr>
       <tr><td>No double bursts at window edges: "at most N in any minute"</td><td><code>'sliding-window'</code></td><td>Close to a true rolling window. After a burst, room comes back gradually instead of all at once.</td></tr>
       <tr><td>Short bursts are fine, but hold the average rate</td><td><code>'token-bucket'</code></td><td>Up to <code>burst</code> requests at once, then one request every <code>window / limit</code>.</td></tr>
+      <tr><td>An even flow to something downstream that cannot take bursts</td><td><code>'leaky-bucket'</code> with <a href="/docs/configuration/queue"><code>queue</code></a></td><td>Requests that arrive together wait and go on one every <code>window / limit</code>.</td></tr>
     </tbody>
   </table>
 
@@ -46,7 +47,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
   <ul>
     <li>A blocked request is not counted, so retrying while blocked never pushes the reset later.</li>
     <li><code>Retry-After</code> is the time until the estimate leaves room for this request. <code>RateLimit-Reset</code> on an allowed request is the end of the current clock window.</li>
-    <li>The store keeps, per key, the current and the previous window's counts and decides in one atomic step (<code>hitSliding</code>): memory, SQLite, the Redis family, Upstash, Cloudflare Durable Objects, Postgres and MongoDB. The Redis family, Upstash, Postgres and MongoDB place windows by the server's clock, so every app server agrees on where a window starts. MySQL builds it from two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window), read at once.</li>
+    <li>The store keeps, per key, the current and the previous window's counts and decides in one atomic step (<code>hitSliding</code>): memory, SQLite, the Redis family, Upstash, Cloudflare Durable Objects, Postgres and MongoDB, and the Drizzle and Prisma stores on Postgres and SQLite. The Redis family, Upstash, Postgres and MongoDB place windows by the server's clock, so every app server agrees on where a window starts. MySQL (the MySQL store, and the Drizzle and Prisma stores on MySQL) builds it from two counters (<code>key:N</code> and <code>key:N-1</code>, where <code>N</code> numbers the window), read at once.</li>
     <li>A custom store without <code>hitSliding</code> gets the same two-counter version, on <code>peek</code> and <code>supportsCost</code>; a custom store with neither (one written for 1.x) throws a <code>ConfigError</code> at start-up naming both ways. A store with <code>hitSliding</code> needs neither <code>peek</code> nor <code>supportsCost</code> for the sliding window.</li>
   </ul>
 
@@ -72,19 +73,39 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <li>Bucket state is kept apart from fixed-window counters, so switching an existing key to a bucket starts with a full bucket.</li>
   </ul>
 
+  <h2 id="leaky-bucket">Leaky bucket</h2>
+
+  <p>New in 2.1. Requests fill a bucket with room for <code>limit</code> (or <code>burst</code>), which drains evenly at <code>limit</code> per <code>window</code>. <strong>On its own, <code>'leaky-bucket'</code> allows and blocks exactly the same requests as <code>'token-bucket'</code>.</strong> The difference is what <a href="/docs/configuration/queue"><code>queue</code></a> does with them:</p>
+
+  <div class="code-block">
+    <pre><code><span class="fn">hitlimit</span>(&#123; limit: <span class="num">10</span>, window: <span class="str">'1s'</span>, algorithm: <span class="str">'leaky-bucket'</span>, queue: <span class="kw">true</span> &#125;)
+
+<span class="cm">// 10 requests arrive at the same moment</span>
+<span class="cm">// token bucket: all 10 go on at once</span>
+<span class="cm">// leaky bucket: one goes on at once, then one every 100 ms</span></code></pre>
+  </div>
+
+  <ul>
+    <li>A request goes on when the ones before it have drained. If that would take longer than <code>maxWait</code> (5 seconds by default), or <code>maxQueue</code> requests are already held back, it gets the 429 at once and takes no place. So with a slow rate, <code>maxWait</code> decides how many can wait, not the bucket size.</li>
+    <li>The pace comes from the bucket in the store, so processes that share a store share it, as evenly as their timers and the store's response time allow.</li>
+    <li>When a client leaves while its request is held back, its place passes unused.</li>
+    <li><code>skipSuccessfulRequests</code> and <code>skipFailedRequests</code> cannot be combined with <code>'leaky-bucket'</code> and <code>queue</code> together (a <code>ConfigError</code>): giving requests back would let the next ones leave early.</li>
+    <li>Headers, <code>burst</code> and what the store needs are the same as for the token bucket. A key's bucket is shared with it, so you can switch between the two.</li>
+  </ul>
+
   <h2 id="checks">Start-up checks</h2>
 
   <ul>
-    <li>Any other <code>algorithm</code> value throws a <code>ConfigError</code> listing the three valid ones.</li>
-    <li><code>burst</code> without <code>algorithm: 'token-bucket'</code>, a <code>burst</code> that is not a whole number of at least 1, and <code>burst</code> together with <code>tiers</code> or <code>limits</code> (where each tier's or rule's limit is its own bucket size) each throw a <code>ConfigError</code>.</li>
-    <li><code>'token-bucket'</code> needs <code>limit</code> to be a whole number of at least 1 (<code>Infinity</code> is only accepted together with <code>tiers</code>), and each tier's <code>limit</code> to be a whole number of at least 1 (the tier's bucket size) or <code>Infinity</code> (no limit).</li>
+    <li>Any other <code>algorithm</code> value throws a <code>ConfigError</code> listing the valid ones.</li>
+    <li><code>burst</code> without <code>algorithm: 'token-bucket'</code> or <code>'leaky-bucket'</code>, a <code>burst</code> that is not a whole number of at least 1, and <code>burst</code> together with <code>tiers</code> or <code>limits</code> (where each tier's or rule's limit is its own bucket size) each throw a <code>ConfigError</code>.</li>
+    <li><code>'token-bucket'</code> and <code>'leaky-bucket'</code> need <code>limit</code> to be a whole number of at least 1 (<code>Infinity</code> is only accepted together with <code>tiers</code>), and each tier's <code>limit</code> to be a whole number of at least 1 (the tier's bucket size) or <code>Infinity</code> (no limit).</li>
   </ul>
 
   <h2 id="combining">With other options</h2>
 
   <table class="headers-table">
     <thead>
-      <tr><th>Option</th><th><code>'sliding-window'</code></th><th><code>'token-bucket'</code></th></tr>
+      <tr><th>Option</th><th><code>'sliding-window'</code></th><th><code>'token-bucket'</code>, <code>'leaky-bucket'</code></th></tr>
     </thead>
     <tbody>
       <tr><td><a href="/docs/configuration/cost">cost</a></td><td>Yes</td><td>Yes: a request takes <code>cost</code> tokens</td></tr>

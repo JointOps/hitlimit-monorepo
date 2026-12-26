@@ -15,7 +15,7 @@ A clear description of what the bug is.
 - **hitlimit version**:
 - **Runtime**: Node.js X.X.X / Bun X.X.X
 - **Framework**: Express / Fastify / Hono / NestJS / Koa / h3 or Nuxt / Web (Next.js, Workers, ...) / Bun.serve / Elysia / None
-- **Store**: Memory / SQLite / Redis / Valkey / DragonflyDB / KiviDB / Postgres / MongoDB / MySQL / Upstash / Cloudflare Durable Objects
+- **Store**: Memory / SQLite / Redis / Valkey / DragonflyDB / KiviDB / Postgres / MongoDB / MySQL / Drizzle / Prisma / Upstash / Cloudflare Durable Objects
 - **OS**:
 
 ## To Reproduce
