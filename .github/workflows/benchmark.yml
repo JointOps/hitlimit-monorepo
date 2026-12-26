@@ -1,21 +1,37 @@
 name: Benchmarks
 
-# Manual only. Shared CI runners are noisy: use these numbers to spot large
-# regressions, not as the published figures.
+# Manual only. Shared CI runners are noisy and differ from one another: compare the
+# libraries within one job (they share its machine), never figures from two jobs, and
+# do not publish these as the official numbers.
 on:
   workflow_dispatch:
     inputs:
       suite:
-        description: 'quick = memory + SQLite; all = every store (starts databases with Docker, takes hours)'
+        description: 'quick = memory + SQLite; all = every store, one job each (MySQL takes about 3 hours)'
         type: choice
         options: [quick, all]
         default: quick
+      passes:
+        description: 'How many times to run each job, each on its own machine'
+        type: choice
+        options: ['1', '3']
+        default: '1'
+
+permissions:
+  contents: read
 
 jobs:
   benchmark:
-    name: Benchmarks (${{ inputs.suite }})
+    name: ${{ matrix.target }} (pass ${{ matrix.pass }})
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      # Leaves room for CI on pull requests
+      max-parallel: 14
+      matrix:
+        pass: ${{ fromJSON(inputs.passes == '3' && '[1,2,3]' || '[1]') }}
+        target: ${{ fromJSON(inputs.suite == 'all' && '["quick","redis","postgres","valkey","dragonfly","kividb","mongodb","mysql","redis-cluster","upstash","memcached","dynamodb","etcd"]' || '["quick"]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +58,20 @@ jobs:
         run: bun install && bun run build
 
       - name: Run benchmarks
-        run: npx tsx benchmarks/cli.ts ${{ inputs.suite }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$TARGET" = quick ]; then npx tsx benchmarks/cli.ts quick
+          else npx tsx benchmarks/cli.ts store "$TARGET"; fi
+
+      - name: Find the results folder
+        id: results
+        if: always()
+        run: echo "dir=benchmarks/results/v$(cat VERSION)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: benchmark-results
-          path: benchmarks/results/
+          name: benchmark-${{ matrix.target }}-pass-${{ matrix.pass }}
+          path: ${{ steps.results.outputs.dir }}
+          if-no-files-found: error
