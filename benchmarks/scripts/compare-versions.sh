@@ -80,6 +80,7 @@ for ((turn = 1; turn <= TURNS; turn++)); do
       else BENCH_VERSION=$label bun "$f"; fi
       name=$(echo "${f%.ts}" | tr / -).json
       mkdir -p "$OUT/$side-$turn"
+      [ -f "results/v$label/$name" ] || { echo "$f wrote no result: is $STORE reachable?" >&2; exit 1; }
       mv "results/v$label/$name" "$OUT/$side-$turn/$name"
     done
     rmdir "results/v$label"

@@ -64,7 +64,7 @@ services:
       POSTGRES_USER: hitlimit
       POSTGRES_PASSWORD: hitlimit
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hitlimit -d hitlimit_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hitlimit -d hitlimit_test"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -162,10 +162,13 @@ services:
       MYSQL_USER: hitlimit
       MYSQL_PASSWORD: hitlimit
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 5s
+      # A real login, over TCP. The temporary server the image sets itself up with has no TCP,
+      # and a new server refuses this user without TLS (as mysql2 connects) until it has
+      # logged in once with it, as this client does.
+      test: ["CMD", "mysql", "-h", "127.0.0.1", "-uhitlimit", "-phitlimit", "-e", "SELECT 1", "hitlimit_test"]
+      interval: 2s
       timeout: 3s
-      retries: 5
+      retries: 60
     profiles:
       - mysql
       - test

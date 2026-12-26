@@ -19,6 +19,9 @@ on:
       against:
         description: 'versions only: the published version to compare with'
         default: '2.0.0'
+      store:
+        description: 'all and versions only: just this store, e.g. mysql (empty: every store)'
+        default: ''
 
 permissions:
   contents: read
@@ -35,7 +38,7 @@ jobs:
       max-parallel: 14
       matrix:
         pass: ${{ fromJSON(inputs.passes == '3' && '[1,2,3]' || '[1]') }}
-        target: ${{ fromJSON(inputs.suite == 'all' && '["quick","redis","postgres","valkey","dragonfly","kividb","mongodb","mysql","redis-cluster","upstash","memcached","dynamodb","etcd"]' || '["quick"]') }}
+        target: ${{ fromJSON(inputs.suite == 'all' && (inputs.store != '' && format('["{0}"]', inputs.store) || '["quick","redis","postgres","valkey","dragonfly","kividb","mongodb","mysql","redis-cluster","upstash","memcached","dynamodb","etcd"]') || '["quick"]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -90,7 +93,7 @@ jobs:
       max-parallel: 6
       matrix:
         # Longest first
-        store: [mysql, mongodb, postgres, memory, redis, valkey, dragonfly, kividb, redis-cluster, upstash, sqlite]
+        store: ${{ fromJSON(inputs.store != '' && format('["{0}"]', inputs.store) || '["mysql","mongodb","postgres","memory","redis","valkey","dragonfly","kividb","redis-cluster","upstash","sqlite"]') }}
 
     steps:
       - uses: actions/checkout@v4

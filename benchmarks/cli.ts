@@ -188,6 +188,7 @@ function runBench(runtime: Runtime, file: string): void {
   if (!fs.existsSync(fullPath)) return
 
   p.log.info(pc.dim(`Running: ${file}`))
+  const startMs = Date.now()
   try {
     if (runtime === 'node') {
       execSync(`npx tsx "${fullPath}"`, {
@@ -198,6 +199,9 @@ function runBench(runtime: Runtime, file: string): void {
     } else {
       execSync(`bun "${fullPath}"`, { cwd: BENCH_DIR, stdio: 'inherit' })
     }
+    // A file that cannot reach its store says so and ends without an error
+    const result = path.resolve(VERSION_DIR, resultNameOf(file))
+    if (!fs.existsSync(result) || fs.statSync(result).mtimeMs < startMs - 1000) throw new Error('no result')
   } catch {
     p.log.warn(pc.yellow(`Benchmark failed: ${file}`))
     // Carry on with the rest, but let the command (and a CI job) end as failed
