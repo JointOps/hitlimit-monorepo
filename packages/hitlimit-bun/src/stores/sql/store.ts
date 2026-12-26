@@ -60,6 +60,13 @@ export interface SqlExecutor extends SqlQuery {
    */
   transaction<T>(fn: (tx: SqlQuery) => Promise<T>): Promise<T>
   /**
+   * SQLite, for a synchronous driver: the same transaction from BEGIN to COMMIT in one go. The
+   * store then uses it instead of `transaction`. The connection is usually the application's
+   * own, and with a transaction left open across an `await` the application's statements would
+   * run inside it, and be undone when it is rolled back.
+   */
+  transactionSync?<T>(fn: (query: (text: string, values: readonly unknown[]) => Record<string, unknown>[]) => T): T
+  /**
    * Set to true when this executor runs inside a transaction its caller already opened
    * (its `transaction` is a savepoint, or reuses the caller's transaction). The store then
    * never retries: a deadlock may have rolled back the caller's whole transaction, and a
@@ -599,54 +606,68 @@ class MySqlSqlStore extends BaseSqlStore implements HitLimitStore {
 // SQLite: the SQLite store's statements and arithmetic (slideStep, bucketStep) with the
 // application's clock. Each read-compute-write runs in one (immediate) transaction; the
 // clock is read inside it, once the write lock is held.
+// The statements of a transaction are written as a generator, so that a synchronous driver can
+// run them without an await in between.
+type Statement = [text: string, values: readonly unknown[]]
+type Steps<T> = Generator<Statement, T, Rows>
+
+function* violationSteps(s: SqliteStatements, key: string, windowMs: number, now: number): Steps<number> {
+  yield [s.violation, [key, now + windowMs, now, now]]
+  const row = (yield [s.violationRead, [key]])[0]
+  return row === undefined ? 1 : Number(row.count)
+}
+
 class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   constructor(ex: SqlExecutor, private readonly s: SqliteStatements, prefix: string, skip: boolean, interval: number) {
     super(ex, s, [prefix, ...['bans', 'violations', 'sliding', 'buckets'].map(n => `${prefix}_${n}`)], skip, interval)
   }
 
   hit(key: string, windowMs: number, _limit: number, cost?: number): Promise<StoreResult> {
+    const { s } = this
     return this.run(key, async () => {
       if (cost === 0) {
         const now = Date.now()
         return (await this.peekAt(key, now)) ?? { count: 0, resetAt: now + windowMs }
       }
-      return this.tx(async tx => {
+      return this.steps(function* (): Steps<StoreResult> {
         const now = Date.now()
         const resetAt = now + windowMs
         if (cost === undefined || cost === 1) {
-          await tx.query(this.s.hit, [key, resetAt, now, now])
+          yield [s.hit, [key, resetAt, now, now]]
         } else if (cost > 0) {
-          await tx.query(this.s.hitCost, [key, cost, resetAt, now, now])
+          yield [s.hitCost, [key, cost, resetAt, now, now]]
         } else {
           // Refunds start nothing for an unknown or expired key.
-          await tx.query(this.s.refund, [cost, key, now])
-          const row = (await tx.query(this.s.peek, [key, now]))[0]
+          yield [s.refund, [cost, key, now]]
+          const row = (yield [s.peek, [key, now]])[0]
           return row === undefined ? { count: 0, resetAt } : stored(row)
         }
-        return stored((await tx.query(this.s.hitRead, [key]))[0])
+        return stored((yield [s.hitRead, [key]])[0])
       })
     })
   }
 
   hitBucket(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> {
+    const { s } = this
     return this.run(key, async () => {
       if (cost === 0) {
         // A read: no transaction, no write, and nothing created for an unknown key.
         const row = (await this.q(this.s.bucket.get, [key]))[0]
         return bucketStep(row, Date.now(), capacity, refillPerMs, 0).result
       }
-      return this.tx(async tx => {
+      return this.steps(function* (): Steps<BucketResult> {
         const now = Date.now()
-        const row = (await tx.query(this.s.bucket.get, [key]))[0]
+        const row = (yield [s.bucket.get, [key]])[0]
         const { result, write, remove } = bucketStep(row, now, capacity, refillPerMs, cost)
-        if (remove) await tx.query(this.s.bucket.delete, [key])
-        else if (write) await tx.query(this.s.bucket.set, [key, ...write])
+        if (remove) yield [s.bucket.delete, [key]]
+        else if (write) yield [s.bucket.set, [key, ...write]]
         return result
       })
     })
   }
 
   hitSliding(key: string, windowMs: number, limit: number, cost: number, window?: number): Promise<SlidingResult> {
+    const { s } = this
     return this.run(key, async () => {
       if (cost === 0) {
         // A read needs no transaction and writes nothing
@@ -654,43 +675,56 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
         const row = (await this.q(this.s.sliding.get, [key]))[0]
         return slideStep(row, now, windowMs, limit, 0, undefined).result
       }
-      return this.tx(async tx => {
+      return this.steps(function* (): Steps<SlidingResult> {
         const now = Date.now()
-        const row = (await tx.query(this.s.sliding.get, [key]))[0]
+        const row = (yield [s.sliding.get, [key]])[0]
         const { result, write } = slideStep(row, now, windowMs, limit, cost, window)
-        if (write) await tx.query(this.s.sliding.set, [key, ...write])
+        if (write) yield [s.sliding.set, [key, ...write]]
         return result
       })
     })
   }
 
+  /** One transaction, retried as a whole on a lock conflict. */
+  private steps<T>(run: () => Steps<T>): Promise<T> {
+    if (this.ex.transactionSync === undefined) {
+      return this.tx(async tx => {
+        const steps = run()
+        let step = steps.next()
+        while (!step.done) step = steps.next(await tx.query(...step.value))
+        return step.value
+      })
+    }
+    return retrying(async () => this.ex.transactionSync!(query => {
+      const steps = run()
+      let step = steps.next()
+      while (!step.done) step = steps.next(query(...step.value))
+      return step.value
+    }), this.ex.nested === true)
+  }
+
   // Ban check, hit, violation and ban in one transaction, as the SQLite store.
   hitWithBan(key: string, windowMs: number, limit: number, banThreshold: number, banDurationMs: number): Promise<HitWithBanResult> {
-    return this.run(key, () => this.tx(async tx => {
+    const { s } = this
+    return this.run(key, () => this.steps(function* (): Steps<HitWithBanResult> {
       const now = Date.now()
-      const ban = (await tx.query(this.s.banExpiresAt, [key, now]))[0]
+      const ban = (yield [s.banExpiresAt, [key, now]])[0]
       if (ban !== undefined) {
         const expiresAt = Number(ban.expires_at)
         return { count: 0, resetAt: expiresAt, banned: true, violations: 0, banExpiresAt: expiresAt }
       }
-      await tx.query(this.s.hit, [key, now + windowMs, now, now])
-      const hit = stored((await tx.query(this.s.hitRead, [key]))[0])
+      yield [s.hit, [key, now + windowMs, now, now]]
+      const hit = stored((yield [s.hitRead, [key]])[0])
       if (hit.count <= limit) return { ...hit, banned: false, violations: 0, banExpiresAt: 0 }
 
       const banExpiresAt = now + banDurationMs
-      const violations = await this.violationIn(tx, key, banDurationMs, now)
+      const violations = yield* violationSteps(s, key, banDurationMs, now)
       if (violations >= banThreshold) {
-        await tx.query(this.s.ban, [key, banExpiresAt])
+        yield [s.ban, [key, banExpiresAt]]
         return { ...hit, banned: true, violations, banExpiresAt }
       }
       return { ...hit, banned: false, violations, banExpiresAt: 0 }
     }))
-  }
-
-  private async violationIn(tx: SqlQuery, key: string, windowMs: number, now: number): Promise<number> {
-    await tx.query(this.s.violation, [key, now + windowMs, now, now])
-    const row = (await tx.query(this.s.violationRead, [key]))[0]
-    return row === undefined ? 1 : Number(row.count)
   }
 
   ban(key: string, durationMs: number): Promise<void> {
@@ -698,7 +732,7 @@ class SqliteSqlStore extends BaseSqlStore implements HitLimitStore {
   }
 
   recordViolation(key: string, windowMs: number): Promise<number> {
-    return this.run(key, () => this.tx(tx => this.violationIn(tx, key, windowMs, Date.now())))
+    return this.run(key, () => this.steps(() => violationSteps(this.s, key, windowMs, Date.now())))
   }
 
   protected async cleanup(): Promise<void> {

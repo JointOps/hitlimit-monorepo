@@ -594,7 +594,7 @@ export interface ResolvedConfig<TRequest = any> {
   /** From `blockCache`. Missing or null: off. */
   blockCache?: {
     find(key: string, limit: number, windowMs: number, cost: number): { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean } | undefined
-    add(key: string, entry: { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean }): void
+    ask(key: string): (entry?: { until: number; resetAt: number; limit: number; windowMs: number; banned: boolean }) => void
     delete(key: string): void
   } | null
   /** From `allowList` / `blockList`. Missing or null: no lists. */

@@ -150,14 +150,12 @@ function asyncExecutor(dialect: 'postgres' | 'mysql', db: any, nested: boolean):
 const RETURNS_ROWS = /^\s*SELECT\b|\bRETURNING\b/i
 
 /**
- * Synchronous SQLite drivers (better-sqlite3, bun:sqlite). Drizzle's `transaction` takes a
- * synchronous callback there, which the store's async fn is not, so the transaction is
- * `BEGIN IMMEDIATE` ... `COMMIT` (or `ROLLBACK`) sent through `db.run`. The connection is
- * one, so every call of every store on it goes through one queue: nothing of another call
- * runs between BEGIN and COMMIT.
+ * Synchronous SQLite drivers (better-sqlite3, bun:sqlite). The connection is the
+ * application's own, so a transaction runs from `BEGIN IMMEDIATE` to `COMMIT` (or
+ * `ROLLBACK`) without giving up the thread: no statement of the application, or of another
+ * call of the store, can land inside it.
  */
 function sqliteExecutor(db: any): SqlExecutor {
-  const connection: object = db.$client !== null && typeof db.$client === 'object' ? db.$client : db
   const run = (text: string, values: readonly unknown[] = []): Rows => {
     const query = bind('sqlite', text, values)
     try {
@@ -169,11 +167,11 @@ function sqliteExecutor(db: any): SqlExecutor {
     }
   }
   return {
-    query: (text, values) => serial(connection, async () => run(text, values)),
-    transaction: fn => serial(connection, async () => {
+    query: async (text, values) => run(text, values),
+    transactionSync: fn => {
       run('BEGIN IMMEDIATE')
       try {
-        const result = await fn({ query: async (text, values) => run(text, values) })
+        const result = fn(run)
         run('COMMIT')
         return result
       } catch (err) {
@@ -181,7 +179,9 @@ function sqliteExecutor(db: any): SqlExecutor {
         try { run('ROLLBACK') } catch { /* already rolled back */ }
         throw err
       }
-    })
+    },
+    // The store uses transactionSync wherever it is there
+    transaction: () => Promise.reject(new Error('A synchronous SQLite driver has only transactionSync'))
   }
 }
 

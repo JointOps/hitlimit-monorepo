@@ -3,7 +3,7 @@ import { buildHeaders } from './headers.js'
 import { buildBody } from './response.js'
 import { logBan } from './log.js'
 import { recordRejection, usesBanPolicy } from './ban.js'
-import { cachedInfo, remember } from './block-cache.js'
+import { cachedInfo, blockOf } from './block-cache.js'
 import { attachReceipt, banEnd, checkWithStrategy, normalizeCost, usesDefaultCounting } from './strategy.js'
 import { hasLimitFunction, limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import type { AbortHook } from './queue.js'
@@ -250,9 +250,15 @@ async function countCached<TRequest>(
     if (config.cost !== undefined && config.cost !== 1) info.cost = units
     return { allowed: false, status: 429, info, headers: buildHeaders(info, config.headers, false, windowMs, tierName), body: buildBody(config.response, info) }
   }
-  const result = await countOnStore(config, req, key, groupId, tierName, limits, abort, units)
-  if (!result.allowed) remember(config, result, limit, windowMs, units)
-  return result
+  const answered = cache.ask(key)
+  try {
+    const result = await countOnStore(config, req, key, groupId, tierName, limits, abort, units)
+    answered(result.allowed ? undefined : blockOf(config, result, limit, windowMs, units))
+    return result
+  } catch (error) {
+    answered()
+    throw error
+  }
 }
 
 function countOnStore<TRequest>(

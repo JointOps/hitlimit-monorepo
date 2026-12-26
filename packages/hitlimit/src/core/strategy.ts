@@ -296,13 +296,19 @@ export function bucketCounter(store: HitLimitStore, defaultCost: number, logger?
     }
   }
 
+  // A bucket of size 0 (a limit function returned 0) never fills: decided without the store
+  const empty = (windowMs: number, cost: number): CountResult =>
+    cost > 0 ? blockedResult(1, Date.now(), windowMs) : { count: 0, resetAt: Date.now() }
+
   return {
     isSync: store.isSync,
     hit(key, windowMs, limit, cost = defaultCost) {
+      if (limit === 0) return empty(windowMs, cost)
       const refillPerMs = limit / windowMs
       return then(store.hitBucket!(key, limit, refillPerMs, cost), (bucket) => toResult(bucket, limit, refillPerMs, cost))
     },
     peek(key, windowMs, limit, cost) {
+      if (limit === 0) return empty(windowMs, cost)
       const refillPerMs = limit / windowMs
       return then(store.hitBucket!(key, limit, refillPerMs, 0), (bucket) => {
         if (bucket.tokens >= cost) return toResult({ allowed: true, tokens: bucket.tokens - cost, retryAfterMs: 0 }, limit, refillPerMs, cost)
@@ -393,6 +399,13 @@ function windowsOf(config: ResolvedConfig<any>): number[] {
  */
 export function resetKey(config: ResolvedConfig<any>, key: string): Promise<void> | void {
   config.blockCache?.delete(key)
+  const done = resetStored(config, key)
+  // Again when the store is done: a request may have been refused, and remembered, meanwhile
+  if (config.blockCache && isThenable(done)) return done.finally(() => config.blockCache!.delete(key))
+  return done
+}
+
+function resetStored(config: ResolvedConfig<any>, key: string): Promise<void> | void {
   const extra = banKeys(config, key)
   if (isDefault(config) && extra.length === 0) return config.store.reset(key)
   const counter = counterFor(config)
@@ -563,11 +576,6 @@ export async function checkWithStrategy<TRequest>(
   const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
   const count = async (at: number): Promise<Decision> => {
     if (rules !== null) return checkRules(counter, key, rules, cost, at)
-    // A bucket of size 0 (a limit function returned 0) blocks without asking the store
-    if (limit === 0 && cost > 0 && config.algorithm === 'token-bucket') {
-      const now = Date.now()
-      return { count: 1, resetAt: blockedUntil(now, windowMs), retryAt: now + windowMs, limit, windowMs, policy: tierName }
-    }
     if (!fits) {
       // Read without counting, for the headers (a fixed window on a store without peek: a full window)
       if (typeof store.peek !== 'function' && (config.algorithm ?? 'fixed-window') === 'fixed-window') {

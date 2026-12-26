@@ -170,6 +170,16 @@ export function describeOptions(t: OptionsTestApi): void {
     })
   })
 
+  for (const algorithm of ['token-bucket', 'leaky-bucket'] as const) {
+    it(`${algorithm}: a rule of limits whose limit is 0 blocks for its window`, async () => {
+      const l = make({ algorithm, limits: [{ limit: 5, window: '1s' }, { limit: () => 0, window: '10s' }] })
+      const r = await l.check()
+      expect(r.allowed).toBe(false)
+      expect(r.info).toMatchObject({ limit: 0, remaining: 0, resetIn: 10, resetAt: START + 10_000 })
+      expect(r.headers['Retry-After']).toBe('10')
+    })
+  }
+
   describe('allowList and blockList', () => {
     it('allowed: not counted, no headers, no store call', async () => {
       const store = spyStore()
@@ -596,6 +606,64 @@ export function describeOptions(t: OptionsTestApi): void {
       expect((await l.check()).allowed).toBe(true)
     })
 
+    // A network store, as the race needs: answers and resets that take their time
+    const slowStore = () => {
+      const inner = memoryStore()
+      const gates: Record<string, Promise<void> | undefined> = {}
+      const wait = (name: string): (() => void) => {
+        let open = () => {}
+        gates[name] = new Promise<void>(resolve => { open = () => { gates[name] = undefined; resolve() } })
+        return open
+      }
+      const store = new Proxy(inner as any, {
+        get: (o, n) => {
+          if (typeof o[n] !== 'function') return n === 'isSync' ? false : o[n]
+          return async (...args: unknown[]) => {
+            // The hit and the ban are done at once and answered late; the reset is carried out late
+            if (n === 'reset') await gates.reset
+            const value = o[n](...args)
+            const copy = value !== null && typeof value === 'object' ? { ...value } : value
+            if (n !== 'reset') await gates[n as string]
+            return copy
+          }
+        }
+      }) as HitLimitStore
+      // Calls from now on are answered at once; the one already waiting still waits
+      const later = (name: string) => { gates[name] = undefined }
+      return { store, wait, later }
+    }
+
+    it('a request refused while a reset is on its way is not remembered', async () => {
+      const { store, wait } = slowStore()
+      const l = make({ limit: 1, window: '1h', blockCache: true }, store)
+      await l.allowed(1)
+      const open = wait('reset')
+      const reset = l.reset('k')
+      expect((await l.check()).allowed).toBe(false)
+      open()
+      await reset
+      expect((await l.check()).allowed).toBe(true)
+    })
+
+    for (const [name, lift] of [
+      ['reset', (l: any) => l.reset('k')], ['reward', (l: any) => l.reward('k', 2)]
+    ] as [string, (l: any) => Promise<void>][]) {
+      it(`a refusal that arrives after ${name}() is not remembered`, async () => {
+        const { store, wait, later } = slowStore()
+        const l = make({ limit: 1, window: '1h', blockCache: true }, store)
+        await l.allowed(1)
+        const open = wait('hit')
+        const late = l.check()
+        await new Promise<void>(resolve => queueMicrotask(resolve))
+        for (let i = 0; i < 20; i++) await null
+        later('hit')
+        await lift(l)
+        open()
+        expect((await late).allowed).toBe(false)
+        expect((await l.check()).allowed).toBe(true)
+      })
+    }
+
     it('refused with options that can free room early, and for wrong values', () => {
       configError(() => make({ blockCache: true, queue: true }), 'queue')
       configError(() => make({ blockCache: true, limits: [{ limit: 1, window: '1s' }] }), 'limits')
@@ -696,6 +764,32 @@ export function describeOptions(t: OptionsTestApi): void {
       const l = make({ limit: 0, ban: { threshold: 1, duration: '10m', backoff: 2, maxDuration: '1h' } }, store)
       expect((await l.check()).info).toMatchObject({ banned: true, banExpiresAt: START + 10 * MIN })
       expect((await l.check()).allowed).toBe(false)
+    })
+
+    it('a short block() after an automatic ban does not keep the client from being banned again', async () => {
+      const l = make({ limit: 0, ban: { threshold: 2, duration: '1h' }, onBan: () => {} })
+      await l.allowed(2)
+      expect((await l.check()).info.banned).toBe(true)
+      await l.block('k', 1000)
+      at(1001)
+      await l.check()
+      expect((await l.check()).info.banned).toBe(true)
+    })
+
+    it('a store that fails while it bans: the client is banned soon after it is back', async () => {
+      const inner = memoryStore()
+      let down = true
+      const store: HitLimitStore = new Proxy(inner as any, {
+        get: (o, n) => typeof o[n] !== 'function' ? o[n] : (...args: unknown[]) => {
+          if (down && (n === 'ban' || n === 'reset')) throw new Error('down')
+          return o[n](...args)
+        }
+      })
+      const l = make({ limit: 0, ban: { threshold: 1, duration: '1h' }, onBan: () => {} }, store)
+      await l.check().catch(() => {})
+      down = false
+      at(11_000)
+      expect((await l.check()).info.banned).toBe(true)
     })
 
     it('blockCache remembers the longer ban', async () => {

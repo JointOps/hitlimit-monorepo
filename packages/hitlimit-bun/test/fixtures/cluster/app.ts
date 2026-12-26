@@ -3,6 +3,7 @@
 //
 //   MODE=rpc     two workers answer store calls sent to them over HTTP; the primary prints
 //                their ports as JSON and takes the commands `stop` and `start` on stdin
+//   MODE=shared  as rpc, but the workers share one port, so the primary also hands out connections
 //   MODE=exit    a worker makes a call, shuts its store down and lets go; everything must end
 //   MODE=pm2     (under PM2) an HTTP app: `/hit` answers whether the request is allowed
 //   MODE=pm2-primary   the separate process for clusterPrimary({ pm2 })
@@ -43,7 +44,7 @@ if (mode === 'pm2-primary') {
     if (mode === 'exit') { console.log(`worker exit ${code}`) }
   })
   for (let i = 0; i < workers; i++) cluster.fork()
-  if (mode === 'rpc') {
+  if (mode === 'rpc' || mode === 'shared') {
     // The primary's own store, and when a bucket it keeps expires
     const own = clusterStore({ timeout })
     http.createServer((req, res) => void answer(own, req, res)).listen(0, '127.0.0.1', function (this: any) { console.log(`primary ${this.address().port}`) })
@@ -64,7 +65,7 @@ if (mode === 'pm2-primary') {
 } else {
   const store = clusterStore({ timeout })
   const server = http.createServer((req, res) => void answer(store, req, res))
-  server.listen({ port: 0, host: '127.0.0.1', exclusive: true }, () => { process.send!({ port: (server.address() as AddressInfo).port }) })
+  server.listen({ port: 0, host: '127.0.0.1', exclusive: mode !== 'shared' }, () => { process.send!({ port: (server.address() as AddressInfo).port }) })
 }
 
 async function answer(store: any, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {

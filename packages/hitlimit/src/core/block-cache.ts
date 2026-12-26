@@ -17,7 +17,13 @@ interface Entry {
 export interface BlockCache {
   /** The live block that also applies to a request of `cost` under `limit` per `windowMs`. */
   find(key: string, limit: number, windowMs: number, cost: number): Entry | undefined
-  add(key: string, entry: Entry): void
+  /**
+   * Call before asking the store about a key, and the function it returns once with the
+   * answer (`entry` when it is a block to remember). Nothing is remembered when the key was
+   * deleted in between: the answer may be from before a reset.
+   */
+  ask(key: string): (entry?: Entry) => void
+  /** Forgets the key, and every answer about it still on its way. */
   delete(key: string): void
 }
 
@@ -37,6 +43,8 @@ export function resolveBlockCache(options: HitLimitOptions<any>): BlockCache | n
   }
 
   const entries = new Map<string, Entry>()
+  // Keys being asked about; delete() drops the record, so that the answers to it are ignored
+  const asking = new Map<string, { calls: number }>()
   return {
     find(key, limit, windowMs, cost) {
       const entry = entries.get(key)
@@ -49,12 +57,27 @@ export function resolveBlockCache(options: HitLimitOptions<any>): BlockCache | n
       // The key can have a higher limit now (a limit function, another tier): ask the store
       return cost >= 1 && limit <= entry.limit && windowMs === entry.windowMs ? entry : undefined
     },
-    add(key, entry) {
-      entries.delete(key)
-      if (entries.size >= maxKeys) entries.delete(entries.keys().next().value as string)
-      entries.set(key, entry)
+    ask(key) {
+      let record = asking.get(key)
+      if (record === undefined) asking.set(key, (record = { calls: 0 }))
+      const mine = record
+      mine.calls++
+      return (entry) => {
+        const current = asking.get(key) === mine
+        if (--mine.calls === 0 && current) asking.delete(key)
+        if (entry !== undefined && current) add(key, entry)
+      }
     },
-    delete(key) { entries.delete(key) }
+    delete(key) {
+      entries.delete(key)
+      asking.delete(key)
+    }
+  }
+
+  function add(key: string, entry: Entry): void {
+    entries.delete(key)
+    if (entries.size >= maxKeys) entries.delete(entries.keys().next().value as string)
+    entries.set(key, entry)
   }
 }
 
@@ -65,8 +88,8 @@ export function noteBlockEnd(result: HitLimitResult, at: number): void {
   blockEnds.set(result, at)
 }
 
-/** Remembers a rejection, when it holds for every later request of the key until it ends. */
-export function remember(config: ResolvedConfig<any>, result: HitLimitResult, limit: number, windowMs: number, cost: number): void {
+/** What to remember of a rejection: an entry when it holds for every later request of the key until it ends. */
+export function blockOf(config: ResolvedConfig<any>, result: HitLimitResult, limit: number, windowMs: number, cost: number): Entry | undefined {
   const { info } = result
   // The primary store knows nothing of a block decided on the fallback
   if (config.fallback?.usingFallback) return
@@ -75,11 +98,10 @@ export function remember(config: ResolvedConfig<any>, result: HitLimitResult, li
     // banExpiresAt() cannot say when an existing ban ends, only the request that set it can
     if (!info.banned) return
     if (typeof config.store.banExpiresAt !== 'function' && info.violations === undefined) return
-    config.blockCache!.add(info.key, { until: info.banExpiresAt!, resetAt: info.banExpiresAt!, limit, windowMs, banned: true })
-    return
+    return { until: info.banExpiresAt!, resetAt: info.banExpiresAt!, limit, windowMs, banned: true }
   }
   if (cost !== 1) return
-  config.blockCache!.add(info.key, { until: blockEnds.get(result) ?? info.resetAt, resetAt: info.resetAt, limit, windowMs, banned: false })
+  return { until: blockEnds.get(result) ?? info.resetAt, resetAt: info.resetAt, limit, windowMs, banned: false }
 }
 
 /** The info for a request answered from the cache. */

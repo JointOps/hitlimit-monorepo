@@ -12,6 +12,9 @@ import { banEnd } from './strategy.js'
 // ban on a key of its own that lasts `maxDuration` longer than the ban itself. The next ban
 // goes one past the highest marker still there.
 
+// How long a claim holds: long enough for the requests of the same burst, and short, so that
+// when the store fails while the ban is set, a later rejection sets it
+const CLAIM_MS = 10_000
 const claimKey = (key: string) => 'ban-claim:' + key
 const repeatKey = (key: string, level: number) => `ban-repeat:${level}:${key}`
 
@@ -28,6 +31,11 @@ export function usesBanPolicy(config: ResolvedConfig<any>): boolean {
   return !!config.ban && (config.ban.levels !== undefined || !!config.onBan)
 }
 
+/** After a ban set by hand, which may end before the claim of an earlier ban: the next one can be set again. */
+export async function releaseClaim(config: ResolvedConfig<any>, key: string): Promise<void> {
+  if (usesBanPolicy(config)) await config.store.reset(claimKey(key))
+}
+
 /** Records the violation of a rejected request and bans the key at the threshold, filling in `info`. */
 export async function recordRejection<TRequest>(
   config: ResolvedConfig<TRequest>, req: TRequest, key: string, info: HitLimitInfo, now: number
@@ -41,7 +49,7 @@ export async function recordRejection<TRequest>(
 
   let duration = ban.durationMs
   if (usesBanPolicy(config)) {
-    if (await store.recordViolation(claimKey(key), ban.durationMs) !== 1) {
+    if (await store.recordViolation(claimKey(key), Math.min(CLAIM_MS, ban.durationMs)) !== 1) {
       // Another request of the same burst is setting this ban
       const ends = await banEnd(store, key, ban.durationMs)
       if (ends !== null) setBanned(info, ends, now)

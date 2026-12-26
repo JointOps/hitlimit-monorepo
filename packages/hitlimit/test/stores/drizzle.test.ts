@@ -321,6 +321,28 @@ for (const d of dialects) {
       store.shutdown?.()
     })
 
+    if (d.dialect === 'sqlite') {
+      it('the app\'s own code never runs inside one of the store\'s transactions', async () => {
+        const client = openSqlite()
+        const store = drizzleStore({ db: sqliteDrizzle(client), cleanupInterval: 1e9 })
+        await store.hit('warm', 60_000, 5)
+        const calls: (() => unknown)[] = [
+          () => store.hit('k', 60_000, 5), () => store.hit('k', 60_000, 5, -1), () => store.hitBucket!('k', 5, 0.01, 1),
+          () => store.hitSliding!('k', 60_000, 5, 1), () => store.hitWithBan!('k', 60_000, 0, 1, 60_000), () => store.recordViolation!('k', 60_000)
+        ]
+        for (const call of calls) {
+          const done = call()
+          for (let i = 0; i < 60; i++) {
+            expect(client.inTransaction).toBe(false)
+            await null
+          }
+          await done
+        }
+        store.shutdown?.()
+        client.close()
+      })
+    }
+
     it('sends each statement\'s text as written, with its values bound in order', async () => {
       if (!available) return
       const log: [string, unknown[]][] = []

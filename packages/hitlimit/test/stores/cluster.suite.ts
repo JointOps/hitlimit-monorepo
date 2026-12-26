@@ -104,6 +104,23 @@ export function describeClusterStore(t: TestApi, name: string, start: (env: Reco
       expect((await remote(ports[1], prefix).hit('k', 60_000, 10)).count).toBe(3)
     })
 
+    it('many clients at once on a port the workers share: each key gets its own count', async () => {
+      const busy = start({ MODE: 'shared' })
+      try {
+        const [port] = JSON.parse(await busy.line(/^\[/))
+        const store = remote(port, unique())
+        const counts = new Map<number, number[]>()
+        await Promise.all(Array.from({ length: 1000 }, async (_, i) => {
+          const key = i % 2 === 0 ? 0 : i
+          const { count } = await store.hit(`k${key}`, 60_000, 10)
+          counts.set(key, [...(counts.get(key) ?? []), count])
+        }))
+        expect(counts.get(0)!.sort((a, b) => a - b)).toEqual(Array.from({ length: 500 }, (_, i) => i + 1))
+        counts.delete(0)
+        expect([...counts.values()].filter(c => c.length !== 1 || c[0] !== 1)).toEqual([])
+      } finally { busy.child.stdin!.end() }
+    }, 30_000)
+
     it('without clusterPrimary() a call fails with a StoreError that says so, within the timeout', async () => {
       const lonely = start({ MODE: 'rpc', NO_PRIMARY: '1', TIMEOUT: '300' })
       try {

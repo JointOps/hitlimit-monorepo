@@ -94,7 +94,10 @@ export function clusterPrimary(options: ClusterPrimaryOptions = {}): ClusterPrim
   const answer = (data: CallData, app: string | undefined): ReplyData => {
     try {
       if (!METHODS.includes(data.method)) throw new Error(`unknown call '${String(data.method)}': do all processes run the same version of hitlimit?`)
-      return { id: data.id, value: (storeFor(app)[data.method] as (...args: unknown[]) => unknown)(...data.args) }
+      const value = (storeFor(app)[data.method] as (...args: unknown[]) => unknown)(...data.args)
+      // Copied: the memory store uses its result object again for the next call, and a message
+      // that waits in the IPC channel is only turned into text when its turn comes
+      return { id: data.id, value: typeof value === 'object' && value !== null ? { ...value } : value }
     } catch (err) {
       return { id: data.id, error: (err as Error).message }
     }

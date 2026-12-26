@@ -3,6 +3,7 @@ import { ConfigError } from '@joint-ops/hitlimit-types'
 import { limitsFor, requireStaticLimit, type RequestLimits } from './limits.js'
 import { requireCapabilities } from './capabilities.js'
 import { banEnd, resetKey, ruleKey } from './strategy.js'
+import { releaseClaim } from './ban.js'
 import { givePoints, takePoints } from './points.js'
 import { ipv6Subnet } from './client-ip.js'
 import { checkKey, listedResult } from './limiter.js'
@@ -190,6 +191,7 @@ export function limiterControls<TRequest>(
       const durationMs = duration === undefined ? config.ban.durationMs : windowOf(duration, 'block(): duration')
       const { key } = await target(keyOrRequest)
       await config.store.ban(key, durationMs)
+      await releaseClaim(config, key)
       // A remembered block could outlast this one
       config.blockCache?.delete(key)
     },
