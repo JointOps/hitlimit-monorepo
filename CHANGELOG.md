@@ -32,7 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Upstash store: calls made in the same turn share one HTTP request** (`upstashStore`, Node.js and Bun) — for example several clients checked with `Promise.all`; up to 64 per request, through Upstash's `/pipeline` endpoint. Each call still gets its own answer or error, and a call made alone is sent as before. If the shared request itself fails, every call in it fails.
+- **Upstash store: calls made in the same turn share one HTTP request** (`upstashStore`, Node.js and Bun) — for example several clients checked with `Promise.all`; up to 4 per request, through Upstash's `/pipeline` endpoint. Each call still gets its own answer or error, and a call made alone is sent as before. If the shared request itself fails, every call in it fails.
 
 ### Fixed
 

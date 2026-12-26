@@ -70,17 +70,15 @@ export function describeUpstashBatch({ describe, it, expect, beforeAll, afterAll
     })
 
     it('share one request, in order, and each gets its own answer', async () => {
-      expect((await hits(make(), 5)).map(r => r.count)).toEqual([0, 1, 2, 3, 4])
+      expect((await hits(make(), 4)).map(r => r.count)).toEqual([0, 1, 2, 3])
       expect(requests.length).toBe(1)
       expect(requests[0].path).toBe('/pipeline')
-      expect(requests[0].commands.map(c => c[3])).toEqual(['p:{k0}:hits', 'p:{k1}:hits', 'p:{k2}:hits', 'p:{k3}:hits', 'p:{k4}:hits'])
+      expect(requests[0].commands.map(c => c[3])).toEqual(['p:{k0}:hits', 'p:{k1}:hits', 'p:{k2}:hits', 'p:{k3}:hits'])
     })
 
-    it('are split into requests of a limited size', async () => {
+    it('leave in small requests side by side, not one large one the server works through in turn', async () => {
       expect((await hits(make(), 100)).map(r => r.count)).toEqual(Array.from({ length: 100 }, (_, i) => i))
-      expect(requests.length).toBeGreaterThan(1)
-      expect(requests.length).toBeLessThan(10)
-      expect(requests.reduce((n, r) => n + r.commands.length, 0)).toBe(100)
+      expect(requests.map(r => r.commands.length)).toEqual(Array.from({ length: 25 }, () => 4))
     })
 
     it('a call made later does not wait for, or join, one that was sent', async () => {

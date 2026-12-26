@@ -247,9 +247,11 @@ type Arg = string | number
 interface Reply { result?: unknown; error?: string }
 interface Queued { args: Arg[]; resolve: (reply: Reply) => void; reject: (error: unknown) => void }
 
-// The most commands one HTTP request carries. Keeps a request far below Upstash's request
-// size limit even when every command is an EVAL carrying its script.
-const MAX_BATCH = 64
+// The most commands one HTTP request carries. The server works through a pipeline one
+// command at a time and answers when all are done, while separate requests run side by
+// side: measured with 16 and 64 calls in flight on Node and Bun, a few small requests are
+// faster than one large one and than one request per command.
+const MAX_BATCH = 4
 
 function env(name: string): string | undefined {
   const value = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[name]

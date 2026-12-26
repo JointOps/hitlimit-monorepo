@@ -621,7 +621,7 @@ upstashStore({
 })
 ```
 - Upstash Redis over its REST API with `fetch` only: no dependencies, no Node.js built-ins; runs on Cloudflare Workers, Deno, Vercel Edge / Next.js middleware, Node.js 18+ and Bun
-- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check, and checks made in the same turn share one request through /pipeline (up to 64); cost, peek, bans and hitBucket (token bucket) supported
+- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check, and checks made in the same turn share one request through /pipeline (up to 4); cost, peek, bans and hitBucket (token bucket) supported
 - Missing url/token, a redis:// URL or a bad timeout throw ConfigError at creation; a rejected token (401/403), an unreachable URL or a timeout fail the call with a message naming the cause (handled by onStoreError, default allow)
 - Tested on Node.js, Bun and in workerd (Miniflare) against serverless-redis-http in front of Redis 7; not run against Upstash's hosted service, Deno or Vercel Edge
 
