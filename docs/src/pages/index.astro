@@ -1,65 +1,222 @@
 ---
-import BaseLayout from '../layouts/BaseLayout.astro';
-import Hero from '../components/Hero.astro';
-import Proof from '../components/Proof.astro';
-import Features from '../components/Features.astro';
-import ComparisonTable from '../components/ComparisonTable.astro';
+import '../landing/landing.css';
+import Seo from '../components/Seo.astro';
+import SpeedInsights from '@vercel/speed-insights/astro';
 import { RUNTIME_STORAGE_KEY } from '../config/navigation';
+import { bench, pairing, formatOpsMeasured, formatRatio, environmentText, methodText, BENCH_PAGE, type Runtime } from '../data/benchmarks';
+
+type Item = { name: string; href: string; only?: Runtime };
+
+const frameworks: Item[] = [
+  { name: 'Express', href: '/docs/adapters/express', only: 'node' },
+  { name: 'Fastify', href: '/docs/adapters/fastify', only: 'node' },
+  { name: 'NestJS', href: '/docs/adapters/nestjs', only: 'node' },
+  { name: 'Koa', href: '/docs/adapters/koa', only: 'node' },
+  { name: 'h3 and Nuxt', href: '/docs/adapters/h3', only: 'node' },
+  { name: 'Next.js and other Request handlers', href: '/docs/adapters/web', only: 'node' },
+  { name: 'Node.js http', href: '/docs/adapters/node', only: 'node' },
+  { name: 'Bun.serve', href: '/docs/bun/bun-serve', only: 'bun' },
+  { name: 'Elysia', href: '/docs/bun/elysia', only: 'bun' },
+  { name: 'Hono', href: '/docs/adapters/hono' },
+];
+
+const stores: Item[] = [
+  { name: 'Memory', href: 'memory' }, { name: 'SQLite', href: 'sqlite' }, { name: 'Redis', href: 'redis' },
+  { name: 'Valkey', href: 'valkey' }, { name: 'Dragonfly', href: 'dragonfly' }, { name: 'KiviDB', href: 'kividb' },
+  { name: 'Upstash', href: 'upstash' }, { name: 'Postgres', href: 'postgres' }, { name: 'MySQL', href: 'mysql' },
+  { name: 'MongoDB', href: 'mongodb' }, { name: 'DynamoDB', href: 'dynamo' }, { name: 'Drizzle', href: 'drizzle' },
+  { name: 'Prisma', href: 'prisma' }, { name: 'Memcached', href: 'memcached' }, { name: 'etcd', href: 'etcd' },
+  { name: 'Cloudflare Durable Objects', href: 'cloudflare', only: 'node' as const },
+  { name: 'Cluster', href: 'cluster' }, { name: 'Multi-region', href: 'multi-region' },
+].map((s) => ({ ...s, href: `/docs/stores/${s.href}` }));
+const storeCount = (r: Runtime) => stores.filter((s) => !s.only || s.only === r).length;
+
+const options = [
+  { name: 'Four algorithms', href: '/docs/configuration/algorithm', text: 'Fixed window, sliding window, token bucket and leaky bucket. Switch with one option.' },
+  { name: 'Limits per plan', href: '/docs/configuration/tiered', text: 'Give free and paid users different limits, chosen on each request.' },
+  { name: 'Bans', href: '/docs/configuration/bans', text: 'Shut out clients who keep hitting the limit, for longer each time if you like.' },
+  { name: 'Queueing', href: '/docs/configuration/queue', text: 'Hold a request for a moment instead of refusing it.' },
+  { name: 'Fallback', href: '/docs/configuration/fallback', text: 'Keep counting in memory while your store is unreachable.' },
+  { name: 'WebSocket messages', href: '/docs/adapters/websocket', text: 'Limit what a client sends after it connects.' },
+];
+
+// Every figure comes from src/data/benchmarks.json, generated from the raw results
+const specs: Record<Runtime, [framework: string, competitor: string, label: string][]> = {
+  node: [
+    ['express', 'express-rate-limit', 'Express'],
+    ['nestjs', '@nestjs/throttler', 'NestJS'],
+    ['hono', 'hono-rate-limiter', 'Hono'],
+    ['fastify', '@fastify/rate-limit', 'Fastify'],
+  ],
+  bun: [
+    ['store', 'rate-limiter-flexible', 'no framework'],
+    ['elysia', 'elysia-rate-limit', 'Elysia'],
+    ['hono', 'hono-rate-limiter', 'Hono'],
+  ],
+};
+const speed = (r: Runtime) => specs[r].flatMap(([framework, competitor, label]) => {
+  const p = pairing(r, framework, 'memory', competitor);
+  if (!p) return [];
+  return [{
+    label, competitor,
+    result: p.verdict === 'tie' ? 'Level' : formatRatio(p.ratio),
+    words: p.verdict === 'tie' ? 'with' : 'the speed of',
+    mine: formatOpsMeasured(p.hitlimit), theirs: formatOpsMeasured(p.competitor),
+  }];
+});
+const runtimes: Runtime[] = ['node', 'bun'];
 ---
 
-<BaseLayout
-  title="hitlimit: Rate Limiting Middleware for Node.js and Bun"
-  description="Rate limiting middleware for Express, Fastify, Hono, NestJS, Koa, h3, Next.js route handlers, Bun.serve and Elysia. MIT, 18 stores, reproducible benchmarks."
-  keywords="rate limiter, node.js rate limit, bun rate limiter, express rate limit, express-rate-limit alternative, nestjs throttler alternative, hono rate limit, redis rate limit"
->
-  <!-- Same runtime mode as the docs: Node.js unless the reader picked Bun before.
-       Set before the page paints, so only one runtime's content is ever shown. -->
-  <script is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
-    (function () {
-      var stored = null;
-      try { stored = localStorage.getItem(storageKey); } catch (e) {}
-      document.documentElement.dataset.runtime = stored === 'bun' ? 'bun' : 'node';
-    })();
-  </script>
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <Seo
+      title="hitlimit: Rate Limiting Middleware for Node.js and Bun"
+      description="Rate limiting middleware for Express, Fastify, Hono, NestJS, Koa, h3, Next.js route handlers, Bun.serve and Elysia. MIT, 18 stores, reproducible benchmarks."
+      keywords="rate limiter, node.js rate limit, bun rate limiter, express rate limit, express-rate-limit alternative, nestjs throttler alternative, hono rate limit, redis rate limit"
+      themeColor="#0b5d4a"
+    />
+    <link rel="preload" href="/fonts/gabarito-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Same runtime as the docs: Node.js unless the reader picked Bun before. Set before
+         the page paints, so only one runtime's content is ever shown. -->
+    <script is:inline define:vars={{ storageKey: RUNTIME_STORAGE_KEY }}>
+      (function () {
+        var stored = null;
+        try { stored = localStorage.getItem(storageKey); } catch (e) {}
+        document.documentElement.dataset.runtime = stored === 'bun' ? 'bun' : 'node';
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="/">hitlimit</a>
+      <nav aria-label="Main">
+        <a href="/docs">Docs</a>
+        <a href="/docs/benchmarks">Benchmarks</a>
+        <a href="https://github.com/JointOps/hitlimit-monorepo">GitHub</a>
+      </nav>
+    </header>
 
-  <Hero />
-  <Proof />
-  <Features />
-  <ComparisonTable />
+    <main>
+      <section class="hero">
+        <div class="pitch">
+          <h1>100 requests fit. Number 101 doesn’t.</h1>
+          <p class="lead">
+            hitlimit is a rate limiter for
+            <span data-runtime-inline="node">Express, Fastify, NestJS, Hono, Koa and any other Node.js server.</span>
+            <span data-runtime-inline="bun">Bun.serve, Elysia and Hono.</span>
+          </p>
+          <div class="install">
+            <div class="switch" role="group" aria-label="Runtime">
+              <button type="button" data-runtime-switch="node" aria-pressed="true">Node.js</button>
+              <button type="button" data-runtime-switch="bun" aria-pressed="false">Bun</button>
+            </div>
+            <div class="command">
+              <code data-runtime-content="node">npm i @joint-ops/hitlimit</code>
+              <code data-runtime-content="bun">bun add @joint-ops/hitlimit-bun</code>
+              <button type="button" id="copy" aria-live="polite">Copy</button>
+            </div>
+          </div>
+          <a class="go" href="/docs/quick-start" data-runtime-content="node">Read the quick start</a>
+          <a class="go" href="/docs/bun/quick-start" data-runtime-content="bun">Read the quick start</a>
+        </div>
 
-  <section class="py-20 px-4 section-divider">
-    <div class="max-w-3xl mx-auto text-center">
-      <h2 class="text-3xl sm:text-4xl font-bold tracking-tight mb-3">Try it on one route</h2>
-      <p class="text-[var(--color-text-secondary)] mb-8">
-        hitlimit is a young project with a small community. Read what to check before adopting it, run the benchmarks on your own hardware, and decide from there.
-      </p>
-      <div class="flex flex-col sm:flex-row items-center justify-center gap-3">
-        <a href="/docs/quick-start" data-runtime-content="node" class="landing-btn landing-btn-primary">Node.js quick start</a>
-        <a href="/docs/bun/quick-start" data-runtime-content="bun" class="landing-btn landing-btn-primary">Bun quick start</a>
-        <a href="/docs/why-hitlimit" class="landing-btn">What to check first</a>
-        <a href="/docs/guides/migrating-to-2" class="landing-btn">Upgrading from 1.x</a>
-      </div>
-    </div>
-  </section>
-</BaseLayout>
+        <div class="demo">
+          <div class="stage">
+            <div id="flat" aria-hidden="true">{Array.from({ length: 100 }, () => <i></i>)}</div>
+            <canvas id="board" aria-hidden="true"></canvas>
+          </div>
+          <div class="panel">
+            <p class="count">
+              <b id="answer" data-refused="false">Try it</b>
+              <span><span id="allowed">0</span> allowed, <span id="refused">0</span> refused, <span id="left">100</span> left. <span id="next">The board is empty.</span></span>
+            </p>
+            <div class="send">
+              <button type="button" data-send="1">Send 1</button>
+              <button type="button" data-send="101">Send 101</button>
+            </div>
+            <fieldset>
+              <legend>Algorithm</legend>
+              <label><input type="radio" name="algorithm" value="fixed-window" checked /><span>Fixed window</span></label>
+              <label><input type="radio" name="algorithm" value="sliding-window" /><span>Sliding window</span></label>
+              <label><input type="radio" name="algorithm" value="token-bucket" /><span>Token bucket</span></label>
+            </fieldset>
+            <p class="truth">This is hitlimit itself, running in your browser at 100 requests per 10 seconds.</p>
+          </div>
+        </div>
+      </section>
 
-<style>
-  .landing-btn {
-    width: 100%;
-    padding: 0.8rem 1.5rem;
-    border-radius: 0.75rem;
-    border: 1px solid var(--color-border);
-    color: #fff;
-    font-weight: 600;
-    text-decoration: none;
-    transition: background 0.2s, border-color 0.2s, transform 0.2s;
-  }
-  .landing-btn:hover { background: rgba(255, 255, 255, 0.05); border-color: var(--color-border-hover); }
-  .landing-btn-primary {
-    border: none;
-    color: #000;
-    background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary));
-  }
-  .landing-btn-primary:hover { transform: translateY(-2px); background: linear-gradient(90deg, var(--color-accent), var(--color-accent-secondary)); }
-  @media (min-width: 640px) { .landing-btn { width: auto; } }
-</style>
+      <section class="setup">
+        <div>
+          <h2>Set a limit and a window</h2>
+          <p>Say windows the way you would out loud: <code>'30s'</code>, <code>'15m'</code>, <code>'1d'</code>. The options are the same in every framework.</p>
+          <ul class="links">
+            {frameworks.map((f) => <li data-runtime-content={f.only}><a href={f.href}>{f.name}</a></li>)}
+          </ul>
+        </div>
+        <pre data-runtime-content="node"><code><span class="kw">import</span> express <span class="kw">from</span> <span class="str">'express'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit'</span>
+
+<span class="kw">const</span> app = <span class="fn">express</span>()
+
+app.<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;))</code></pre>
+        <pre data-runtime-content="bun"><code><span class="kw">import</span> &#123; Elysia &#125; <span class="kw">from</span> <span class="str">'elysia'</span>
+<span class="kw">import</span> &#123; hitlimit &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun/elysia'</span>
+
+<span class="kw">new</span> <span class="fn">Elysia</span>()
+  .<span class="fn">use</span>(<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span> &#125;))
+  .<span class="fn">listen</span>(<span class="num">3000</span>)</code></pre>
+      </section>
+
+      <section class="speed">
+        <h2>Measured against what you use now</h2>
+        {runtimes.map((r) => (
+          <ul data-runtime-content={r}>
+            {speed(r).map((s) => (
+              <li>
+                <strong>{s.result}</strong>
+                <span class="who">{s.words} {s.competitor} <small>{s.label === 'no framework' ? 'with no framework' : `on ${s.label}`}</small></span>
+                <span class="ops">{s.mine} against {s.theirs} calls a second</span>
+              </li>
+            ))}
+          </ul>
+        ))}
+        <p class="fine">
+          hitlimit {bench.version} with the memory store and 10,000 clients, {methodText}, {bench.date}. {environmentText}.
+          "~" marks a figure whose runs were over 15% apart. A database store is limited by its network trip, so gaps there are smaller.
+          <a href={BENCH_PAGE}>See every result, ties included</a>
+        </p>
+      </section>
+
+      <section class="more">
+        <h2>When one number is not enough</h2>
+        <dl>
+          {options.map((o) => <div><dt><a href={o.href}>{o.name}</a></dt><dd>{o.text}</dd></div>)}
+        </dl>
+      </section>
+
+      <section class="stores">
+        <h2>
+          <span data-runtime-inline="node">{storeCount('node')}</span><span data-runtime-inline="bun">{storeCount('bun')}</span> places to keep the count
+        </h2>
+        <ul class="links">
+          {stores.map((s) => <li data-runtime-content={s.only}><a href={s.href}>{s.name}</a></li>)}
+        </ul>
+      </section>
+
+      <section class="honest">
+        <h2>Before you rely on it</h2>
+        <p>hitlimit is young and its community is small. It is MIT licensed and brings no third-party runtime dependencies.</p>
+        <ul class="links">
+          <li><a href="/docs/why-hitlimit">What to check first</a></li>
+          <li><a href="/docs/comparison">How it compares</a></li>
+          <li><a href="/docs/guides/migrating-to-2">Upgrading from 1.x</a></li>
+          <li><a href="https://discord.gg/fTF4qjaMFT">Ask on Discord</a></li>
+        </ul>
+      </section>
+    </main>
+
+    <script>import '../landing/main';</script>
+    <SpeedInsights />
+  </body>
+</html>
