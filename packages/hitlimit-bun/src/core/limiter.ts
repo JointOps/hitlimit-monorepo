@@ -21,24 +21,26 @@ export interface FastResult {
   resetAt: number
 }
 
-// Resolve group-prefixed key
-async function resolveKey<TRequest>(
-  config: ResolvedConfig<TRequest>,
-  req: TRequest
-): Promise<{ key: string; ownKey: string; groupId: string | undefined }> {
-  // The key as the key function returns it, before the group prefix: what the lists compare
-  const ownKey = await config.key(req)
-  let key = config.keyPrefix === undefined ? ownKey : config.keyPrefix + ownKey
-  let groupId: string | undefined
+interface ResolvedKey {
+  key: string
+  /** The key as the key function returns it, before the group prefix: what the lists compare */
+  ownKey: string
+  groupId: string | undefined
+}
 
-  if (config.group) {
-    groupId = typeof config.group === 'function'
-      ? await config.group(req)
-      : config.group
-    key = `group:${groupId}:${key}`
-  }
+// Resolve group-prefixed key. A promise only when the key or the group is one: every `await`
+// on the way costs time on each request.
+function resolveKey<TRequest>(config: ResolvedConfig<TRequest>, req: TRequest): ResolvedKey | Promise<ResolvedKey> {
+  const ownKey = config.key(req)
+  return isThenable<string>(ownKey) ? ownKey.then(own => addGroup(config, req, own)) : addGroup(config, req, ownKey as string)
+}
 
-  return { key, ownKey, groupId }
+function addGroup<TRequest>(config: ResolvedConfig<TRequest>, req: TRequest, ownKey: string): ResolvedKey | Promise<ResolvedKey> {
+  const key = config.keyPrefix === undefined ? ownKey : config.keyPrefix + ownKey
+  if (!config.group) return { key, ownKey, groupId: undefined }
+  const group = typeof config.group === 'function' ? config.group(req) : config.group
+  const grouped = (groupId: string): ResolvedKey => ({ key: `group:${groupId}:${key}`, ownKey, groupId })
+  return isThenable<string>(group) ? group.then(grouped) : grouped(group as string)
 }
 
 // Optimized check for tiered limits - returns minimal object
@@ -50,7 +52,8 @@ export async function checkLimitFast<TRequest>(
     const { allowed, info } = await checkLimit(config, req)
     return { allowed, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn, resetAt: info.resetAt }
   }
-  const { key } = await resolveKey(config, req)
+  const resolved = resolveKey(config, req)
+  const { key } = isThenable<ResolvedKey>(resolved) ? await resolved : resolved
 
   let tierName: string | undefined
   if (config.tier && config.tiers) {
@@ -175,7 +178,8 @@ async function check<TRequest>(
   req: TRequest,
   abort: AbortHook | undefined
 ): Promise<HitLimitResult> {
-  const { key, ownKey, groupId } = await resolveKey(config, req)
+  const resolved = resolveKey(config, req)
+  const { key, ownKey, groupId } = isThenable<ResolvedKey>(resolved) ? await resolved : resolved
 
   if (config.lists) {
     const listed = await config.lists.match(req, ownKey)
@@ -251,7 +255,7 @@ async function countCached<TRequest>(
   return result
 }
 
-async function countOnStore<TRequest>(
+function countOnStore<TRequest>(
   config: ResolvedConfig<TRequest>,
   req: TRequest,
   key: string,
@@ -261,12 +265,21 @@ async function countOnStore<TRequest>(
   abort: AbortHook | undefined,
   cost?: number
 ): Promise<HitLimitResult> {
-  const { limit, windowMs } = limits
   // cost, limits, sliding window, token bucket
-  if (!usesDefaultCounting(config) || (cost !== undefined && cost !== 1)) {
-    return checkWithStrategy(config, req, key, groupId, tierName, limits, abort, cost)
-  }
+  return !usesDefaultCounting(config) || (cost !== undefined && cost !== 1)
+    ? checkWithStrategy(config, req, key, groupId, tierName, limits, abort, cost)
+    : countHit(config, req, key, groupId, tierName, limits)
+}
 
+/** Fixed window, one unit: `store.hit`, with the ban when there is one. */
+async function countHit<TRequest>(
+  config: ResolvedConfig<TRequest>,
+  req: TRequest,
+  key: string,
+  groupId: string | undefined,
+  tierName: string | undefined,
+  { limit, windowMs }: RequestLimits
+): Promise<HitLimitResult> {
   // Atomic path: hitWithBan combines ban check + hit + violation tracking in 1 round-trip
   // fallback + refunds: which store counts the request (see core/fallback.ts)
   const fallback = config.refundWhen && config.fallback ? config.fallback as FallbackStore : null
