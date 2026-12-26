@@ -152,7 +152,7 @@ upstashStore({ url: 'http://localhost:8079', token: 'local-token' })`}</code></p
     <li data-runtime-content="node"><strong>Runtimes:</strong> anything with <code>fetch</code>: Cloudflare Workers, Deno, Vercel Edge, Node.js 18+</li>
     <li data-runtime-content="bun"><strong>Transport:</strong> <code>fetch</code> only, no Redis client to install</li>
     <li><strong>Scalability:</strong> Shared across every instance and region that uses the same database</li>
-    <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check</li>
+    <li><strong>Atomic:</strong> The Redis store's Lua scripts, one HTTP request per check. Checks made in the same turn share a request (up to 64)</li>
     <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>, a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:sliding</code>) and the token bucket (<code>hitBucket</code>, a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:bucket</code>), like the other built-in stores</li>
     <li><strong>Keys:</strong> The <a href="/docs/stores/redis#key-layout">Redis store's key layout</a> (<code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:hits</code>, <code>:ban</code>, <code>:violations</code>, <code>:bucket</code>, <code>:sliding</code>), so a Redis store and an Upstash store with the same prefix on the same database share counts</li>
     <li><strong>Latency:</strong> Every check is an HTTPS request to your Upstash region; put the database near where your code runs</li>

@@ -14,7 +14,7 @@ import { ALGORITHM_LABELS, LIMIT, WINDOW_MS } from './algorithms.js'
  * Same work on both sides: one call per request that decides allowed / blocked for one
  * key, same limit (1,000,000) and window (1 minute), the decision read from the result.
  *
- * hitlimit (defaults: timeout 2000 ms, one REST request per call, EVALSHA):
+ * hitlimit (defaults: timeout 2000 ms, calls made in the same turn share one REST request, EVALSHA):
  *   fixed-window   store.hit(key, 60000, 1e6), allowed when count <= 1e6
  *   sliding-window store.hitSliding(key, 60000, 1e6, 1).allowed
  *   token-bucket   store.hitBucket(key, 1e6, 1e6 / 60000, 1).allowed
@@ -25,10 +25,9 @@ import { ALGORITHM_LABELS, LIMIT, WINDOW_MS } from './algorithms.js'
  *   token-bucket   Ratelimit.tokenBucket(1e6, '60000 ms', 1e6), limit(key).success
  *
  * Both sliding windows are the same weighted two-window estimate, and both token buckets
- * refill 1e6 tokens per minute into a bucket of 1e6. Known difference kept on purpose
- * (it is each library's default): @upstash/redis auto-pipelines, so with many calls in
- * flight it batches several commands into one HTTP request; hitlimit sends one request
- * per call. One call at a time there is nothing to batch.
+ * refill 1e6 tokens per minute into a bucket of 1e6. Both put
+ * calls made in the same turn into one HTTP request by default (hitlimit since 2.1; 2.0.0
+ * sends one request per call). One call at a time there is nothing to batch.
  */
 export const UPSTASH_URL = process.env.UPSTASH_URL || 'http://localhost:8079'
 export const UPSTASH_TOKEN = process.env.UPSTASH_TOKEN || 'hitlimit-test-token'
