@@ -110,8 +110,8 @@ function throughput(runtime: Runtime, store: string): string {
   <p>
     One IPv6 customer usually controls a whole /56 or /64 network, so a limit counted per address is dodged by changing
     address. The default key therefore counts an IPv6 client by its /56 network: <code>2001:db8:abcd:12ff::1</code> is counted
-    under <code>2001:db8:abcd:1200::/56</code>. That string is the key: it is what <code>info.key</code> and the logger show, and
-    what <code>limiter.get()</code> and <code>limiter.reset()</code> take.
+    under <code>2001:db8:abcd:1200::/56</code>. That string is the key: it is what <code>info.key</code> and the logger show.
+    <code>limiter.get()</code> and <code>limiter.reset()</code> take the full address or that network.
   </p>
 
   <table>
@@ -171,7 +171,7 @@ function throughput(runtime: Runtime, store: string): string {
 
   <h2 id="ban-options">Ban Options</h2>
 
-  <p>Automatically ban clients that repeatedly exceed rate limits. After the configured number of violations, the client is blocked for the ban duration without consuming store hits.</p>
+  <p>Automatically ban clients that repeatedly exceed rate limits. After the configured number of violations, the client is blocked for the ban duration. Requests during a ban are not counted; each still makes one store call unless <a href="/docs/configuration/bans#block-cache"><code>blockCache</code></a> is on.</p>
 
   <table class="options-table">
     <thead>
@@ -245,7 +245,7 @@ hitlimit({
 
   <h2 id="stores">Store Configuration</h2>
 
-  <p>hitlimit has <span data-runtime-inline="node">18 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span><span data-runtime-inline="bun">17 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span>. Memory is the default and the fastest of them. The table lists the stores in the current benchmark run, which does not include the Drizzle and Prisma stores:</p>
+  <p>hitlimit has <span data-runtime-inline="node">18 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/cloudflare">Cloudflare Durable Objects</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span><span data-runtime-inline="bun">17 built-in stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MySQL, MongoDB, <a href="/docs/stores/drizzle">Drizzle</a>, <a href="/docs/stores/prisma">Prisma</a>, <a href="/docs/stores/upstash">Upstash</a>, <a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/cluster">cluster workers</a> and <a href="/docs/stores/multi-region">several regions at once</a>)</span>. Memory is the default and the fastest of them. The table lists the stores in the current benchmark run, which covers memory, SQLite, Redis, Valkey, KiviDB, Postgres, MongoDB and MySQL:</p>
 
   <div data-runtime-content="node">
     <table class="options-table">

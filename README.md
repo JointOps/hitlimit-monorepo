@@ -5,7 +5,7 @@
 <h1 align="center">hitlimit</h1>
 
 <p align="center">
-  <b>One rate limiter for every Node.js and Bun framework, stores included.</b><br>
+  <b>One rate limiter for ten Node.js and Bun frameworks and runtimes, stores included.</b><br>
   You write one line. Proxies, standard headers, outages, bans, tiers and sliding windows are handled, with sane defaults.
 </p>
 
@@ -43,8 +43,8 @@ app.use(hitlimit()) // 100 requests per minute per client IP. Headers, 429 body,
 
 | Package | Runtime | Install | Frameworks | Stores |
 |---------|---------|---------|------------|--------|
-| [`@joint-ops/hitlimit`](./packages/hitlimit) | Node.js | `npm i @joint-ops/hitlimit` | Express, Fastify, Hono, NestJS, Koa, h3 / Nuxt, Node.js `http`, Web `Request`/`Response` | 11 |
-| [`@joint-ops/hitlimit-bun`](./packages/hitlimit-bun) | Bun | `bun add @joint-ops/hitlimit-bun` | Bun.serve, Elysia, Hono | 10 |
+| [`@joint-ops/hitlimit`](./packages/hitlimit) | Node.js | `npm i @joint-ops/hitlimit` | Express, Fastify, Hono, NestJS, Koa, h3 / Nuxt, Node.js `http`, Web `Request`/`Response` | 18 |
+| [`@joint-ops/hitlimit-bun`](./packages/hitlimit-bun) | Bun | `bun add @joint-ops/hitlimit-bun` | Bun.serve, Elysia, Hono | 17 |
 | [`@joint-ops/hitlimit-types`](./packages/types) | both | installed with the above | shared TypeScript types, for custom stores | |
 
 ## How fast?
@@ -178,7 +178,7 @@ Full examples for each: [Node.js README](./packages/hitlimit#frameworks) · [Bun
 | nothing | `RateLimit-Limit` / `-Remaining` / `-Reset`, `X-RateLimit-*` and `Retry-After` on every rate-limited response, all on by default |
 | `trustProxy: 1` | The real client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, ignoring what a client forged further left. Presets for `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | nothing | IPv6 clients are counted by their /56 network, so switching address inside one subnet does not dodge the limit. `ipv6Subnet` changes the prefix length, `false` turns it off |
-| `store: redisStore({ url })` | One atomic Lua script per check; commands time out after 2 s instead of hanging when Redis is down |
+| `store: redisStore({ url })` | One atomic Lua script per check with one limit (several with `limits`); commands time out after 2 s instead of hanging when Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory and switch back once it answers |
 | `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with ban headers and the real time left in `Retry-After` |
 | `tiers` + `tier: (req) => req.user.plan` | Free, Pro and Enterprise limits in one config |
@@ -271,7 +271,7 @@ Fair to say: those libraries have larger communities, and some cover things hitl
 ## Community and contributing
 
 - [Discussions](https://github.com/JointOps/hitlimit-monorepo/discussions) for questions and ideas, [Issues](https://github.com/JointOps/hitlimit-monorepo/issues) for bugs and feature requests.
-- To work on hitlimit you need Node.js 18.20.8+ (20+ recommended), pnpm 9+ and Bun 1.0+. The setup script checks them, installs, builds and runs the tests:
+- To work on hitlimit you need Node.js 20+, pnpm 9+ and Bun 1.0+. The setup script checks them, installs, builds and runs the tests:
 
 ```bash
 git clone https://github.com/JointOps/hitlimit-monorepo

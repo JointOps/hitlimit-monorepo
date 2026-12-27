@@ -118,7 +118,7 @@ const installBun = "bun add drizzle-orm pg\n# MySQL: bun add drizzle-orm mysql2\
     <li><strong>MySQL keys:</strong> at most 1020 bytes of UTF-8, compared byte for byte. A longer key is a <code>StoreError</code>.</li>
     <li><strong>Sliding window on MySQL:</strong> the store has no <code>hitSliding</code> on MySQL (it has on Postgres and SQLite). <a href="/docs/configuration/algorithm"><code>algorithm: 'sliding-window'</code></a> still works there: hitlimit builds it from <code>hit</code> and <code>peek</code>, as it does with the MySQL store.</li>
     <li><strong>Postgres query logs:</strong> each statement is sent with a trailing comment, <code>/* $1 $2 ... */</code>, that carries its parameters.</li>
-    <li><strong>One connection without a pool</strong> (a <code>pg</code> Client, a mysql2 connection, a SQLite database): the store's own calls run one at a time on it.</li>
+    <li><strong>One connection without a pool</strong> (a <code>pg</code> Client, a mysql2 connection, a SQLite database): the store's own calls run one at a time on it. With a <code>pg</code> Client or a mysql2 connection, a query your app sends on that same connection while the store's transaction is open becomes part of it, and is lost if the store rolls back. Give the store a pool, or a connection of its own.</li>
     <li><strong>Benchmarks:</strong> none has been run for this store.</li>
   </ul>
 </DocsLayout>

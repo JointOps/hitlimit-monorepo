@@ -23,7 +23,7 @@ export function hasLimitFunction(config: ResolvedConfig<any>): boolean {
 /** Refuses a string key where the limit can only come from a request. */
 export function requireStaticLimit(config: ResolvedConfig<any>, method: string): void {
   if (config.limitFn || config.limits?.some(rule => rule.limitFn !== undefined)) {
-    throw new ConfigError(`${method} with a string cannot tell the limit: limit is a function, which needs the request. Pass the request instead of the key.`)
+    throw new ConfigError(`${method} with a string cannot tell the limit: limit is a function, which needs the request. ${method === 'consume()' ? 'Give this limiter a number as its limit.' : 'Pass the request instead of the key.'}`)
   }
 }
 

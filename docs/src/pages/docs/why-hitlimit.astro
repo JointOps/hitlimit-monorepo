@@ -67,7 +67,7 @@ npm view ${rt === 'node' ? '@joint-ops/hitlimit' : '@joint-ops/hitlimit-bun'} li
 # Clone, start the databases, run the tests
 git clone ${REPO}.git && cd hitlimit-monorepo
 pnpm install
-pnpm docker:up        # Redis, an Upstash-compatible REST proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL
+pnpm docker:up        # Redis, an Upstash-compatible REST proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL, Memcached, DynamoDB Local, etcd
 ${rt === 'node' ? 'pnpm test:node        # vitest' : 'pnpm test:bun         # bun test'}
 
 # Count the test cases yourself
@@ -96,7 +96,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   },
   {
     q: 'Does hitlimit support sliding window or token bucket rate limiting?',
-    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window' algorithm: 'token-bucket' (with an optional burst) or algorithm: 'leaky-bucket'. All of them work on every built-in store.",
+    a: "Yes. The default is a fixed window; set algorithm: 'sliding-window', algorithm: 'token-bucket' (with an optional burst) or algorithm: 'leaky-bucket'. All of them work on every built-in store.",
   },
   {
     q: 'Does hitlimit work with Redis Cluster?',
@@ -146,7 +146,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
       </tr>
       <tr>
         <td>Tests</td>
-        <td><span data-runtime-inline="node">About 1,400 test cases</span><span data-runtime-inline="bun">About 1,240 test cases</span></td>
+        <td><span data-runtime-inline="node">About 1,400 test cases</span><span data-runtime-inline="bun">About 1,250 test cases</span></td>
         <td><a data-runtime-inline="node" href={tree('packages/hitlimit/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit/test</code></a><a data-runtime-inline="bun" href={tree('packages/hitlimit-bun/test')} target="_blank" rel="noopener noreferrer"><code>packages/hitlimit-bun/test</code></a></td>
       </tr>
       <tr>
@@ -205,7 +205,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   <h2 id="tests">3. Tests</h2>
 
   <p>
-    <span data-runtime-inline="node">The package has about 1,400 test cases (vitest, 89 test files under <code>packages/hitlimit/test</code>).</span><span data-runtime-inline="bun">The package has about 1,240 test cases (<code>bun test</code>, 80 test files under <code>packages/hitlimit-bun/test</code>).</span> They cover
+    <span data-runtime-inline="node">The package has about 1,400 test cases (vitest, 92 test files under <code>packages/hitlimit/test</code>).</span><span data-runtime-inline="bun">The package has about 1,250 test cases (<code>bun test</code>, 83 test files under <code>packages/hitlimit-bun/test</code>).</span> They cover
     each adapter, the core limiter, headers, error handling, concurrency, tiers, the algorithms, queueing, the fallback
     store, loggers and every store.
   </p>
@@ -219,7 +219,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
   </p>
   <p>
     CI (<a href={blob('.github/workflows/ci.yml')} target="_blank" rel="noopener noreferrer"><code>.github/workflows/ci.yml</code></a>)
-    runs the suite on <span data-runtime-inline="node">Node.js 18, 20 and 22</span><span data-runtime-inline="bun">Bun latest and canary</span>, with Redis, the
+    runs the suite on <span data-runtime-inline="node">Node.js 20 and 22 (and a smoke test of the built package on 18)</span><span data-runtime-inline="bun">Bun latest and canary</span>, with Redis, the
     Upstash-compatible proxy, Postgres, Valkey, DragonflyDB, KiviDB, MongoDB, MySQL, Memcached, DynamoDB Local and etcd
     containers and the Redis Cluster. Check the repository's Actions tab for the current status.
   </p>
@@ -297,7 +297,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
     <code>response</code>, <code>headers</code>, <code>store</code>, <code>onStoreError</code> and
     <code>logger</code>; 2.0 adds opt-in <code>algorithm</code>, <code>cost</code>, <code>limits</code>,
     <code>skipSuccessfulRequests</code> / <code>skipFailedRequests</code>, <code>queue</code>, <code>fallback</code> and
-    <code>trustProxy</code>, plus <code>ipv6Subnet</code>, which is on by default (IPv6 clients are counted per /56 network) (<a href="/docs/configuration/options">all options and defaults</a>).
+    <code>trustProxy</code>, plus <code>ipv6Subnet</code>, which is on by default (IPv6 clients are counted per /56 network). 2.1 adds <code>allowList</code>, <code>blockList</code>, <code>blockResponse</code>, <code>blockCache</code>, <code>onBan</code>, <code>ban.backoff</code>, <code>algorithm: 'leaky-bucket'</code> and <code>limit</code> as a function (<a href="/docs/configuration/options">all options and defaults</a>).
   </p>
   <div data-runtime-content="node">
   <p>
@@ -335,7 +335,7 @@ const faq: { q: string; a: string; node?: string; bun?: string; only?: Runtime }
       (<a href="/docs/adapters/web">Web adapter</a>, <a href="/docs/guides/proxies">Behind a Proxy</a>)
     </li>
     <li data-runtime-content="node"><strong>Edge runtimes are mostly not tested in place.</strong> The Web adapter is tested on Node.js with the standard Request and Response classes, not inside Next.js, Deno or Cloudflare Workers. The Upstash and Cloudflare Durable Objects stores are tested in workerd through Miniflare, not on Cloudflare or against Upstash's hosted service; the other network store drivers have not been tested on edge platforms.</li>
-    <li data-runtime-content="bun"><strong>MongoDB on Bun.</strong> TLS connections (such as Atlas) can fail under Bun; the MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
+    <li data-runtime-content="bun"><strong>MongoDB on Bun.</strong> We have not tested TLS connections (such as Atlas) under Bun; older Bun releases failed them. The MongoDB page has details. (<a href="/docs/stores/mongodb">MongoDB Store</a>)</li>
     <li><strong>DynamoDB, etcd, Memcached and multi-region are tested locally only.</strong> DynamoDB on its emulator, etcd and Memcached on a single node, several regions on one machine. The first three count on the app servers' clocks. (<a href="/docs/stores/dynamo">DynamoDB</a>, <a href="/docs/stores/etcd">etcd</a>, <a href="/docs/stores/memcached">Memcached</a>, <a href="/docs/stores/multi-region">Multi-region</a>)</li>
     <li><strong>The memory store is per process.</strong> Counts reset on restart and are not shared between instances; the <a href="/docs/stores/cluster">cluster store</a> shares them between the processes of one machine. (<a href="/docs/stores/memory">Memory Store</a>)</li>
     <li data-runtime-content="node"><strong>Koa</strong> is tested on Koa 3; the peer range allows Koa 2 and up.</li>

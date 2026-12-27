@@ -1,7 +1,7 @@
 # hitlimit — Complete Reference
 
 > hitlimit is an open-source rate limiting library (fixed window, sliding window,
-> token bucket) for Node.js
+> token bucket, leaky bucket) for Node.js
 > and Bun, created by JointOps. MIT licensed. Its only runtime dependency is
 > its own types package; frameworks and database drivers are optional peer
 > dependencies. Measured benchmark results, with their caveats, are in the
@@ -118,7 +118,7 @@ createServer(async (req, res) => {
   res.end('Hello')
 }).listen(3000)
 ```
-`createHitLimit(options)` returns `{ check(req), get(keyOrReq), reset(keyOrReq), consume(key, options?), refund(req, status?) }`. `check` may return the result directly or a promise (always `await` it). Default key: `req.socket.remoteAddress`.
+`createHitLimit(options)` returns `{ check(req), get(keyOrReq), reset(keyOrReq), consume(key, options?), penalty(keyOrReq, points?), reward(keyOrReq, points?), block(keyOrReq, duration?), refund(req, status?) }`. `check` may return the result directly or a promise (always `await` it). Default key: `req.socket.remoteAddress`.
 
 ### Koa (Node.js)
 ```typescript
@@ -156,7 +156,7 @@ Tested against h3 v1 and v2; Nuxt/Nitro themselves are not in the test suite.
 ```typescript
 import { createHitLimit, withHitLimit } from '@joint-ops/hitlimit/web'
 
-// createHitLimit(options) -> { check, limit, get, reset, refund }
+// createHitLimit(options) -> { check, limit, get, reset, consume, penalty, reward, block, refund }
 const limiter = createHitLimit({ limit: 10, window: '1m', key: (req) => req.headers.get('x-api-key') ?? 'anon' })
 
 export async function GET(request: Request) {      // Next.js route handler
@@ -249,7 +249,7 @@ hitlimit({
 | onStoreError | (error, req) => 'allow' \| 'deny' | () => 'allow' | Called when the store (sync or async), key function or response formatter throws |
 | logger | { debug, info, warn, error } | undefined | Logs info('hitlimit: limit exceeded', { key, limit, resetIn }) on each 429, warn('hitlimit: store error', { error, action }) when onStoreError decides, warn('hitlimit: banned', { key, banExpiresAt }) when a ban is applied; never for allowed requests; with fallback, warn on switching to the fallback store and info on recovery, once each; logger errors are ignored. Wrappers: console, pino, winston at @joint-ops/hitlimit/loggers/*; console at @joint-ops/hitlimit-bun/loggers/console |
 | algorithm | 'fixed-window' \| 'sliding-window' \| 'token-bucket' \| 'leaky-bucket' | 'fixed-window' | How requests are counted; every built-in store; unknown value throws ConfigError listing them |
-| burst | number | limit | token-bucket and leaky-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket, with tiers or with limits |
+| burst | number | limit | token-bucket and leaky-bucket only: bucket size; refill rate stays limit per window. Throws ConfigError without token-bucket or leaky-bucket, with tiers or with limits |
 | limits | Array<{ limit, window, name? }> | undefined | Several limits on one route, all must allow; instead of limit/window/tiers (ConfigError naming both if combined) |
 | cost | number \| (req) => number \| Promise<number> | 1 | How much one request counts; static must be a whole number >= 1 and <= limit (ConfigError); function results floored, negative/NaN/non-number = 0 |
 | skipSuccessfulRequests | boolean | false | Count only failed responses (refund the rest once the response is sent) |
@@ -305,7 +305,7 @@ hitlimit({ limit: 100, window: '1m', queue: { maxWait: '2s', maxQueue: 20 } })
 - Per key, first come first served; a newcomer joins behind existing waiters. After waking, the first waiter checks again and waits again within what is left of maxWait; a waiter whose maxWait runs out gets a 429 with a fresh Retry-After
 - A client that disconnects while waiting leaves the queue (timer and listener removed), never reaches the handler, is not logged as blocked and is not a ban violation. Banned requests are never queued. Requests that wait and go through are not logged as blocked
 - algorithm: 'leaky-bucket' (new in 2.1) decides exactly like 'token-bucket' without queue. With queue, requests that arrive together go on one per window / limit (10/s: one now, then one every 100 ms) instead of all that fit at once; one that would be held longer than maxWait, or when maxQueue are held already, gets the 429 at once. Processes sharing a store share the pace. Not with skipSuccessfulRequests / skipFailedRequests plus queue (ConfigError)
-- Works with every algorithm, cost, limits, tiers, group, ban (violations only for requests finally rejected), skipSuccessfulRequests / skipFailedRequests (refund as usual) and fallback. Fixed and sliding window need store supportsCost (ConfigError at start-up)
+- Works with every algorithm, cost, limits, tiers, group, ban (violations only for requests finally rejected), skipSuccessfulRequests / skipFailedRequests (refund as usual; not with leaky-bucket) and fallback. Fixed and sliding window need store supportsCost (ConfigError at start-up)
 - Adapters: Express, Fastify, Hono, Koa, h3 (v1 and v2), NestJS, Web withHitLimit, Bun.serve hitlimit(options, handler), Elysia, Bun Hono. createHitLimit().check() / .limit() (Node http, Web, Bun) throw ConfigError with queue, naming withHitLimit / hitlimit(options, handler)
 - Per process; waiting requests hold their connection open, so keep maxWait and maxQueue small. queue unset: no change to the request path
 
@@ -334,7 +334,7 @@ await loginLimit.reset('203.0.113.7')   // clears counter, ban and violations
 ```
 
 - A request goes through key, tier and group like the middleware; a string is what key returns (a static group's `group:<id>:` prefix is added; with a group function pass the full stored key or the request). A string is reported against the top-level limit/window
-- get: null when nothing is stored (token bucket: full bucket); banned: true, remaining 0 when banned (banExpiresAt an upper bound); with limits the rule with the least left. Needs store peek (except token bucket), else ConfigError at call time
+- get: null when nothing is stored (token bucket: full bucket); banned: true, remaining 0 when banned (banExpiresAt is exact on built-in stores, an upper bound on a custom store without banExpiresAt()); with limits the rule with the least left. Needs store peek (except token bucket), else ConfigError at call time
 - reset: every window, rule and bucket, plus ban and violations on built-in stores; synchronous with a sync store and a string key
 - Where: Express, Koa, Hono, h3 -> properties of the returned middleware; Bun.serve -> properties of the returned fetch (get(req, server)); Fastify -> fastify.hitlimit (first plugin in a scope); NestJS -> inject HitLimitService (get(keyOrReq, route?), reset(keyOrReq, route?), route = 'Controller.method'); Elysia -> `hitlimit` context decorator and plugin.hitlimit; Node http / Web / Bun createHitLimit() -> next to check()
 
@@ -412,7 +412,7 @@ app.get('/ws', upgradeWebSocket(limitMessages({ limit: 20, window: '10s' }, (c) 
 - Redis Cluster supported; Sentinel untested
 - Options: url, keyPrefix (must not contain { or }), redisOptions (passed to the ioredis constructor; ignored with client), timeout, client (an existing ioredis Redis or Cluster; the store does not close a client it did not create), cluster ({ nodes: ClusterNode[]; options?: ClusterOptions }, instead of url)
 - Key layout: every key for one client shares a hash tag: <keyPrefix>{<key>}:hits, :ban, :violations, :bucket, :sliding. A key that is empty or contains { or } is stored as <keyPrefix>{<key without braces>}~<key>:..., still one slot, no collisions. redisKeyBase(prefix, key) returns the name without the suffix. Breaking vs 1.x (<keyPrefix><key>, <keyPrefix>ban:<key>, <keyPrefix>violations:<key>): 1.x counters and bans are not read by 2.0 and expire on their own
-- Requests take one round trip and one command (EVALSHA), single node or cluster
+- A request with one limit takes one round trip and one command (EVALSHA), single node or cluster
 - timeout (ms, default 2000, 0 disables): bounds commands and connection attempts on the connection the store creates (redisOptions.commandTimeout and connectTimeout take precedence); never applied to a client passed in. Covers a server that is down and one that accepts but never answers, so with the default onStoreError a request is allowed after about `timeout` instead of hanging. shutdown() closes the connection even when Redis does not answer
 - ioredis auto-pipelining is off by default; enable it with redisOptions: { enableAutoPipelining: true }
 - Valkey, DragonflyDB and KiviDB stores take the same options
@@ -441,7 +441,7 @@ const store = redisStore({ cluster: { nodes: [{ host: '10.0.0.1', port: 6379 }, 
 - Best for: distributed rate limiting with open-source licensing
 
 ### DragonflyDB Store
-- DragonflyDB is a multi-threaded C++ rewrite of Redis (BSL 1.1 license)
+- DragonflyDB is a multi-threaded C++ rewrite of Redis (source-available license; BSL 1.1 up to 2.0)
 - Thin wrapper over RedisStore — same ioredis client, same Lua scripts
 - Parallel Lua execution across different keys (unlike Redis)
 - Requires: ioredis peer dependency
@@ -599,7 +599,7 @@ if (cluster.isPrimary) {
 ### Multi-Region Store (new in 2.1)
 - Wraps two or more stores (any kinds, one per region) and counts every request in all of them
 - Import: multiRegionStore from @joint-ops/hitlimit/stores/multi-region (Node.js) or @joint-ops/hitlimit-bun/stores/multi-region (Bun)
-- Options: stores (required, two or more), wait ('first', default: the first answer decides, the others count in the background, so a client using two regions at once can get slightly more than limit; 'all': the strictest answer, as slow as the slowest region), logger
+- Options: stores (required, two or more), wait ('first', default: the first answer decides, the others count in the background, so a client using two regions at once can get slightly more than limit; 'all': the strictest answer, never more than limit, but fewer when a burst reaches the regions in a different order; as slow as the slowest region), logger
 - A region that fails is skipped, logged once per outage, and the hits it missed are not replayed; when all fail, StoreError. reset, bans, penalty, reward and refunds go to every region and wait for all
 - The store supports what every member supports; onBan with wait: 'first' is not guaranteed to run exactly once per ban
 - Tested with two and three members on one machine; not between real regions
@@ -621,7 +621,7 @@ upstashStore({
 })
 ```
 - Upstash Redis over its REST API with `fetch` only: no dependencies, no Node.js built-ins; runs on Cloudflare Workers, Deno, Vercel Edge / Next.js middleware, Node.js 18+ and Bun
-- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request per check, and checks made in the same turn share one request through /pipeline (up to 4); cost, peek, bans and hitBucket (token bucket) supported
+- The Redis store's Lua scripts via EVALSHA (EVAL once when the script is not cached): atomic, one HTTP request for a check with one limit (limits, a refused cost, and ban with another algorithm need more), and checks made in the same turn share one request through /pipeline (up to 4); cost, peek, bans and hitBucket (token bucket) supported
 - Missing url/token, a redis:// URL or a bad timeout throw ConfigError at creation; a rejected token (401/403), an unreachable URL or a timeout fail the call with a message naming the cause (handled by onStoreError, default allow)
 - Tested on Node.js, Bun and in workerd (Miniflare) against serverless-redis-http in front of Redis 7; not run against Upstash's hosted service, Deno or Vercel Edge
 
@@ -780,7 +780,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - rate-limiter-flexible has, hitlimit does not: a set method that writes a key's points (both can block a key by hand; both have penalty and reward, and weighted requests: points / cost; both read and clear a key: get/delete vs get/reset), BurstyRateLimiter, RateLimiterUnion, a timeout wrapper (both have allow and deny lists: its wrapper / allowList and blockList; both answer blocked keys from memory: in-memory blocking / blockCache; both queue requests: RateLimiterQueue / queue; both keep limiting while the store is down: insurance limiter / fallback)
 - hitlimit has, rate-limiter-flexible does not: ready-made framework middleware with 429 response and headers, a Cloudflare Durable Objects store, stores named for DragonflyDB and KiviDB, a dedicated Bun package (bun:sqlite), tiers, '15m' windows (both have Redis, Valkey, Upstash, SQLite, Postgres, MongoDB, MySQL, Drizzle, Prisma, DynamoDB, etcd, Memcached, Node cluster and PM2)
 - rate-limiter-flexible documents a fixed window that starts at each client's first request, plus BurstyRateLimiter for bursts; hitlimit defaults to a fixed window and also has algorithm: 'sliding-window', 'token-bucket' and 'leaky-bucket'
-- Performance: see the head-to-head table under Performance Benchmarks (memory, Redis and Postgres; on network stores one call at a time both are bound by the round-trip)
+- Performance: see the head-to-head table under Performance Benchmarks (memory, Redis, Postgres, MongoDB and MySQL; on network stores one call at a time both are bound by the round-trip)
 
 ### vs @nestjs/throttler (tested 6.8.0, MIT, 0 dependencies, NestJS only)
 - @nestjs/throttler has, hitlimit does not: named throttlers that can be skipped or overridden one by one (hitlimit's limits: [...] puts several limits on one route as one list), @SkipThrottle(), skipIf, ignoreUserAgents, ttl/blockDuration as functions (both take a limit function), seconds()/minutes()/hours()/days()/weeks() helpers (both can block a client that goes over: blockDuration / ban)
@@ -798,8 +798,8 @@ https://hitlimit.jointops.dev/docs/comparison
 
 - License: MIT (LICENSE; "license" in each package.json)
 - Dependencies: one, @joint-ops/hitlimit-types; 21 optional peers in @joint-ops/hitlimit, 11 in @joint-ops/hitlimit-bun
-- Tests: about 1,400 vitest cases (packages/hitlimit/test) and about 1,240 bun:test cases (packages/hitlimit-bun/test), counted as `it(` calls in the test files. Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
-- CI (.github/workflows/ci.yml): Node.js 18/20/22 and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB, MySQL, Memcached, DynamoDB Local and etcd
+- Tests: about 1,400 vitest cases (packages/hitlimit/test) and about 1,250 bun:test cases (packages/hitlimit-bun/test), counted as `it(` calls in the test files. Run `pnpm docker:up && pnpm test`. Store tests talk to real servers and return early (pass) when a server is not reachable, so start the databases first
+- CI (.github/workflows/ci.yml): Node.js 20/22 (a smoke test of the built package on 18) and Bun latest/canary, each with Redis, Valkey, DragonflyDB, KiviDB, Redis Cluster, the Upstash REST proxy, Postgres, MongoDB, MySQL, Memcached, DynamoDB Local and etcd
 - Benchmarks: generated from benchmarks/results/ by benchmarks/scripts/generate-benchmark-data.ts; re-run with `pnpm install && pnpm benchmark:cli quick` (memory, SQLite) or `pnpm benchmark:cli all` (needs Docker); ties and losses are published with run-to-run spread
 - TypeScript: written in TypeScript, declarations shipped (dist/index.d.ts)
 - Store failure: fails open by default; set onStoreError: () => 'deny' to fail closed
@@ -811,7 +811,7 @@ https://hitlimit.jointops.dev/docs/comparison
 - h3 adapter tested against h3 v1 and v2, not inside Nuxt/Nitro
 - Web adapter's default key (no `trustProxy`, no `key`) trusts X-Forwarded-For / X-Real-IP and warns once; set `trustProxy` or `key`; requests resolving to 'unknown' share one counter
 - Web adapter tested on Node.js with standard Request/Response, not inside Next.js, Deno or Cloudflare Workers; TCP network store drivers (ioredis, pg, mysql2, mongodb) untested on edge runtimes; on edge runtimes use the Upstash store (tested in workerd) or, on Workers, the Durable Objects store
-- MongoDB over TLS (e.g. Atlas) can fail under Bun
+- MongoDB over TLS (e.g. Atlas) is untested under Bun; older Bun releases failed it
 - Memory store is per process; so are the queue and the in-memory fallback (during a store outage each process allows up to limit)
 - DynamoDB (on its emulator), etcd and Memcached (single node) and multi-region (one machine) are tested locally only; the first three count on the app servers' clocks
 - Koa tested on Koa 3 (peer range koa >=2)

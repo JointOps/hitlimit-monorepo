@@ -20,7 +20,7 @@ const storeRows = bench.stores.map((s) => {
 
 <DocsLayout
   title="Bun Store API Reference | hitlimit"
-  description="Store functions in @joint-ops/hitlimit-bun: memory, bun:sqlite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash, and the Drizzle and Prisma stores."
+  description="Store functions in @joint-ops/hitlimit-bun: memory, bun:sqlite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash, DynamoDB, etcd, Memcached, cluster and multi-region, and the Drizzle and Prisma stores."
   keywords="hitlimit-bun store api, bun rate limit store, bun memory store api, bun sqlite store api, bun redis store api, bun valkey store api, bun dragonflydb store api, bun kividb store api, bun postgres store api, bun mongodb store api, bun mysql store api, bun drizzle store api, bun prisma store api, bun upstash store api, hitlimit store interface"
 >
   <h1>Stores API (Bun)</h1>
@@ -223,7 +223,7 @@ const storeRows = bench.stores.map((s) => {
 
   <p>
     Redis-backed storage for distributed deployments. Uses Lua scripts for atomic
-    operations (single round-trip per request). Supports atomic
+    operations (one round-trip for a request with one limit). Supports atomic
     <code>hitWithBan()</code> for combined rate limiting and ban tracking in one call.
   </p>
 
@@ -1087,7 +1087,7 @@ const store = multiRegionStore({
 
   <p>
     Upstash Redis over its REST API. Uses <code>fetch</code> only (no driver, no dependencies) and runs the Redis
-    store's Lua scripts with <code>EVALSHA</code>, so every check is atomic and one HTTP request. The same module
+    store's Lua scripts with <code>EVALSHA</code>, so every store call is atomic and one HTTP request. The same module
     runs on edge runtimes. Nothing to close on <code>shutdown()</code>. See
     <a href="/docs/stores/upstash">Upstash store</a>.
   </p>
@@ -1191,7 +1191,7 @@ const store = multiRegionStore({
   </p>
 
   <p>
-    The token bucket algorithm needs <code>hitBucket(key, capacity, refillPerMs, cost)</code>, which every
+    The token bucket and leaky bucket algorithms need <code>hitBucket(key, capacity, refillPerMs, cost)</code>, which every
     built-in store has: memory and <code>bun:sqlite</code> synchronously, Redis-family stores and Upstash in one Lua script
     on the server's clock (a hash under <code>&lt;keyPrefix&gt;&#123;&lt;key&gt;&#125;:bucket</code> with a TTL), Postgres in
     one upsert on a <code>&lt;tablePrefix&gt;_buckets</code> table (all three connection modes), MySQL in one
@@ -1199,7 +1199,7 @@ const store = multiRegionStore({
     The new tables and collection are created by the store's usual setup, also next to existing 1.x tables.
     <code>tokens</code> is returned unrounded; a cost above capacity is always denied with
     <code>retryAfterMs</code> equal to a full refill. With a custom store that lacks <code>hitBucket</code>,
-    <code>algorithm: 'token-bucket'</code> throws a <code>ConfigError</code> at start-up. Rules and an example are on
+    <code>algorithm: 'token-bucket'</code> or <code>'leaky-bucket'</code> throws a <code>ConfigError</code> at start-up. Rules and an example are on
     <a href="/docs/stores/custom#token-bucket">Custom Stores</a>.
   </p>
 

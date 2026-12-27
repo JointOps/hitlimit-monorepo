@@ -157,7 +157,7 @@ export interface HitLimitOptions<TRequest = any> {
    * finishes (the client disconnects first) is not refunded. Blocked (429) responses
    * from hitlimit are never refunded. `check()`-style APIs (`createHitLimit()`) never see the
    * response: call `limiter.refund(request, status)` yourself. Needs a store with
-   * `supportsCost`, or with `algorithm: 'token-bucket'` only `hitBucket` (every built-in
+   * `supportsCost`, or with a token or leaky bucket only `hitBucket` (every built-in
    * store has both); other stores throw a `ConfigError` when the limiter is created.
    */
   skipSuccessfulRequests?: boolean
@@ -225,7 +225,7 @@ export interface HitLimitOptions<TRequest = any> {
    * guard, `withHitLimit`, Bun's `hitlimit(options, handler)`). `check()`-style APIs
    * (`createHitLimit().check()` / `.limit()`) throw a `ConfigError` when created with it.
    * A waiting request is checked again and gives back what a blocked check counted, so the
-   * store needs `supportsCost`, or with `algorithm: 'token-bucket'` only `hitBucket` (every
+   * store needs `supportsCost`, or with a token or leaky bucket only `hitBucket` (every
    * built-in store has both); other stores throw a `ConfigError` when the limiter is created.
    */
   queue?: boolean | QueueOptions
@@ -406,8 +406,8 @@ export interface HitLimitStore {
    * Bucket state is kept apart from the fixed-window counters, so the same key can be used
    * for both. An idle bucket expires once it would be full again, and `reset(key)` empties it
    * (the next call sees a full bucket). Network stores use the server's clock where they can.
-   * hitlimit throws a `ConfigError` at start-up when `algorithm: 'token-bucket'` is used
-   * with a store that has no `hitBucket`.
+   * hitlimit throws a `ConfigError` at start-up when `algorithm` is `'token-bucket'` or `'leaky-bucket'`
+   * and the store has no `hitBucket`.
    */
   hitBucket?(key: string, capacity: number, refillPerMs: number, cost: number): Promise<BucketResult> | BucketResult
   /**

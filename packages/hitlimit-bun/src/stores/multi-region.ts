@@ -19,7 +19,8 @@ export interface MultiRegionStoreOptions {
   /**
    * `'first'` (default): answer with the first store that responds, normally the nearest; the
    * others count in the background. Clients that use two regions at once can get slightly
-   * more than the limit. `'all'`: wait for every store and give the strictest answer.
+   * more than the limit. `'all'`: wait for every store and give the strictest answer: never
+   * more than the limit, but a burst can get fewer with a fixed window.
    */
   wait?: 'first' | 'all'
   /** Told when a region fails and when it answers again, once per outage. Default: `console.warn` for a failure */

@@ -67,7 +67,7 @@ Network stores are under [Benchmarks](#benchmarks) below; every store, the 2.0 a
 | `trustProxy: 1` | The client IP behind your load balancer: the right-most `X-Forwarded-For` entry your proxy added, so addresses a client forges further left are ignored. Presets: `'cloudflare'`, `'vercel'`, `'fly'`, `'aws'` |
 | nothing | IPv6 clients are counted by their /56 network, so switching address inside one subnet does not dodge the limit. `ipv6Subnet` changes the prefix length, `false` turns it off |
 | `store: sqliteStore({ path: './ratelimit.db' })` | Persistence through Bun's built-in `bun:sqlite`: no native addon to compile, no driver to install |
-| `store: redisStore({ url })` | One atomic Lua script per check. Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
+| `store: redisStore({ url })` | One atomic Lua script per check with one limit (several with `limits`). Commands time out after 2 s (the `timeout` default) instead of hanging while Redis is down |
 | `fallback: true` | Redis down? Keep limiting in memory, switch back once it answers |
 | `ban: { threshold: 5, duration: '1h' }` | Repeat offenders blocked for an hour, with `X-RateLimit-Ban` headers and the real time left in `Retry-After` |
 | a wrong option value | A `ConfigError` at start-up that says what to write, not a silent misconfiguration at 3 a.m. |
@@ -227,7 +227,7 @@ hitlimit({ onStoreError: (err, req) => new URL(req.url).pathname.startsWith('/ad
 Read or reset a client from your own code:
 
 ```typescript
-const fetch = hitlimit({ limit: 5, window: '15m' }, handler)
+const fetch = hitlimit({ limit: 5, window: '15m', ban: { threshold: 10, duration: '1h' } }, handler)
 Bun.serve({ fetch })
 
 await fetch.get(req, server)      // { limit, remaining, resetIn, ... } or null, without counting

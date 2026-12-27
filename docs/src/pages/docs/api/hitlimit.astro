@@ -35,12 +35,12 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><th>Property</th><th>Type</th><th>Default</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>limit</code></td><td>number</td><td>100</td><td>Max requests per window</td></tr>
+      <tr><td><code>limit</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>100</td><td>Max requests per window</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>'1m'</td><td>Time window duration</td></tr>
       <tr><td><code>key</code></td><td>(req) =&gt; string | Promise&lt;string&gt;</td><td>req.ip (falls back to the socket address, then <code>'unknown'</code>)</td><td>Key extraction function</td></tr>
       <tr><td><code>store</code></td><td>Store</td><td>memoryStore()</td><td>Storage backend</td></tr>
-      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
-      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> only: the bucket size</td></tr>
+      <tr><td><code>algorithm</code></td><td>'fixed-window' | 'sliding-window' | 'token-bucket' | 'leaky-bucket'</td><td>'fixed-window'</td><td>How requests are counted. See <a href="/docs/configuration/algorithm">Algorithms</a></td></tr>
+      <tr><td><code>burst</code></td><td>number</td><td><code>limit</code></td><td><code>algorithm: 'token-bucket'</code> or <code>'leaky-bucket'</code> only: the bucket size</td></tr>
       <tr><td><code>limits</code></td><td>Array&lt;&#123; limit, window, name? &#125;&gt;</td><td>-</td><td>Several limits on one route; use instead of <code>limit</code> / <code>window</code> / <code>tiers</code>. See <a href="/docs/configuration/limits">Several Limits</a></td></tr>
       <tr><td><code>cost</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>1</td><td>How much one request counts. See <a href="/docs/configuration/cost">Request Cost</a></td></tr>
       <tr><td><code>skip</code></td><td>(req) =&gt; boolean | Promise&lt;boolean&gt;</td><td>undefined</td><td>Skip rate limiting</td></tr>
@@ -60,6 +60,11 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><td><code>queue</code></td><td>boolean | &#123; maxWait?, maxQueue? &#125;</td><td>-</td><td>A request over the limit waits for room (up to <code>'5s'</code>, 100 per key by default) instead of a 429. Not with <code>createHitLimit()</code> of the Node.js HTTP and Web adapters (a <code>ConfigError</code>); use <code>withHitLimit()</code> on the Web. See <a href="/docs/configuration/queue">Request Queueing</a></td></tr>
       <tr><td><code>fallback</code></td><td>boolean | 'memory' | HitLimitStore</td><td>-</td><td>Where to count while <code>store</code> fails, instead of <code>onStoreError</code>. See <a href="/docs/configuration/fallback">Fallback Store</a></td></tr>
       <tr><td><code>fallbackRetry</code></td><td>string | number</td><td><code>'1s'</code></td><td>With <code>fallback</code>: how long the failing store is skipped before it is tried again</td></tr>
+      <tr><td><code>allowList</code></td><td>string[] | (req, key) =&gt; boolean | Promise&lt;boolean&gt;</td><td>-</td><td>Clients that are never limited: IP addresses, CIDR ranges or keys. See <a href="/docs/configuration/lists">Allow and Block Lists</a></td></tr>
+      <tr><td><code>blockList</code></td><td>as <code>allowList</code></td><td>-</td><td>Clients that are always refused, with a 403</td></tr>
+      <tr><td><code>blockResponse</code></td><td>object | (info) =&gt; object</td><td><code>&#123; hitlimit: true, message: 'Forbidden' &#125;</code></td><td>The body for a client on <code>blockList</code></td></tr>
+      <tr><td><code>blockCache</code></td><td>boolean | &#123; maxKeys?: number &#125;</td><td>off</td><td>Answer blocked clients from memory, without a store call. See <a href="/docs/configuration/bans#block-cache">blockCache</a></td></tr>
+      <tr><td><code>onBan</code></td><td>(info, req) =&gt; void</td><td>-</td><td>Called once when a key becomes banned. See <a href="/docs/configuration/bans#on-ban">onBan</a></td></tr>
     </tbody>
   </table>
 
@@ -71,7 +76,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
     <pre><code><span class="kw">type</span> HitLimitMiddleware = ((req: Request, res: Response, next: NextFunction) => <span class="kw">void</span> | Promise&lt;<span class="kw">void</span>&gt;) &amp; LimiterControls&lt;Request&gt;</code></pre>
   </div>
 
-  <p>The middleware also carries <code>get</code>, <code>reset</code> and <code>consume</code> (below).</p>
+  <p>The middleware also carries <code>get</code>, <code>reset</code>, <code>consume</code>, <code>penalty</code>, <code>reward</code> and <code>block</code> (below).</p>
 
   <h2 id="get-reset">get() and reset()</h2>
 
@@ -102,7 +107,7 @@ await loginLimit.reset('203.0.113.7')`}</code></pre>
 
   <ul>
     <li><strong>A request</strong> goes through your <code>key</code>, <code>tier</code> and <code>group</code> exactly like the middleware, so <code>get(req)</code> and <code>reset(req)</code> reach the middleware's counter.</li>
-    <li><strong>A string</strong> is what your <code>key</code> function returns for the client (with the default key, the IP address; for an IPv6 client, its /56 network such as <code>2001:db8:abcd:1200::/56</code>, which the exported <code>ipv6Subnet(ip)</code> helper returns. A bare IPv6 address string is not grouped for you). A static <code>group</code> adds the same <code>group:&lt;id&gt;:</code> prefix the middleware stores under. With a <code>group</code> function the group cannot be known from a string, so the string is used as the full stored key (<code>group:&lt;id&gt;:&lt;key&gt;</code>); or pass the request. A string is reported against the top-level <code>limit</code> and <code>window</code>, not a tier.</li>
+    <li><strong>A string</strong> is what your <code>key</code> function returns for the client (with the default key, the IP address; for an IPv6 client, either the full address or its /56 network such as <code>2001:db8:abcd:1200::/56</code>). A static <code>group</code> adds the same <code>group:&lt;id&gt;:</code> prefix the middleware stores under. With a <code>group</code> function the group cannot be known from a string, so the string is used as the full stored key (<code>group:&lt;id&gt;:&lt;key&gt;</code>); or pass the request. A string is reported against the top-level <code>limit</code> and <code>window</code>, not a tier.</li>
     <li><code>get</code> returns <code>null</code> when nothing is counted for the key (never seen, expired, reset, every request refunded; with the token bucket, a full bucket), the same for every algorithm and store. It never counts. With <code>limits</code> it describes the rule with the least left. When the key is banned, <code>banned: true</code> and <code>remaining: 0</code>; <code>banExpiresAt</code> is exact on every built-in store (they have <code>banExpiresAt()</code>), and an upper bound (the full ban duration from now) on a custom store with only <code>isBanned()</code>.</li>
     <li><code>get</code> needs a store with <code>peek</code> (every built-in store has it; the token bucket uses <code>hitBucket</code> instead, and the sliding window without <code>limits</code> uses the store's <code>hitSliding</code> when it has one). A custom store without it throws a <code>ConfigError</code> when <code>get</code> is called.</li>
     <li><code>reset</code> clears the counter (every window of the sliding window, every rule of <code>limits</code>, the token bucket) and, on the built-in stores, the key's ban and violation count. With a synchronous store and a string key it has happened when the call returns.</li>

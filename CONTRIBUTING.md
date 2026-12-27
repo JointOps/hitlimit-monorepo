@@ -8,7 +8,7 @@ Before you begin, make sure you have the following installed:
 
 | Tool | Minimum Version | Installation |
 |------|-----------------|--------------|
-| **Node.js** | 18.20.8 (20+ recommended) | [nodejs.org](https://nodejs.org) or `nvm install 20` |
+| **Node.js** | 20+ (the test runner needs it; the package itself supports 18) | [nodejs.org](https://nodejs.org) or `nvm install 20` |
 | **pnpm** | 9.0.0 | `npm install -g pnpm` or `corepack enable` |
 | **Bun** | 1.0.0 | [bun.sh](https://bun.sh) or `curl -fsSL https://bun.sh/install \| bash` |
 
@@ -57,15 +57,15 @@ hitlimit-monorepo/
 
 ```bash
 pnpm test              # Run all tests
-pnpm build             # Build all packages
+pnpm build             # Build every pnpm package (not hitlimit-bun: pnpm build:bun)
 pnpm clean             # Clean all build artifacts and delete node_modules
-pnpm typecheck         # Run TypeScript type checking
+pnpm typecheck         # Type-check the pnpm packages (not hitlimit-bun)
 ```
 
 ### Node.js Packages Only
 
 ```bash
-pnpm test:node         # Test @joint-ops/hitlimit-types and hitlimit
+pnpm test:node         # Test hitlimit (the types package has no tests)
 pnpm build:node        # Build @joint-ops/hitlimit-types and hitlimit
 ```
 
@@ -105,7 +105,7 @@ This allows each runtime to use its optimal tooling:
 
 ## Code Style
 
-- No comments in code - code should be self-documenting
+- Comments explain why, not what
 - Performance first - every line matters
 - Clean, small functions
 - Full TypeScript strict mode
@@ -152,7 +152,7 @@ pnpm test                # Runs ./scripts/test-all.sh
 ### Run tests by runtime
 
 ```bash
-pnpm test:node           # Node.js only (types + hitlimit via Vitest)
+pnpm test:node           # Node.js only (hitlimit via Vitest)
 pnpm test:bun            # Bun only (hitlimit-bun via bun test)
 ```
 
@@ -173,15 +173,15 @@ bun test test/stores/memory.test.ts
 ```
 packages/hitlimit/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash, cloudflare
-├── adapters/       # express, fastify, hono, node, nest, koa, h3, web
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash, cloudflare, dynamo, etcd, memcached, cluster, multi-region, redis-cluster
+├── adapters/       # express, fastify, hono, node, nest, koa, h3, web, ws
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 
 packages/hitlimit-bun/test/
 ├── core/           # limiter, config, headers, response, utils
-├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash
-├── adapters/       # bun-serve, elysia, hono
+├── stores/         # memory, sqlite, redis, valkey, dragonfly, kividb, postgres, mongodb, mysql, drizzle, prisma, upstash, dynamo, etcd, memcached, cluster, multi-region, redis-cluster
+├── adapters/       # bun-serve, elysia, hono, ws
 ├── integration/    # performance, tiered, concurrency, error-handling, store-errors
 └── loggers/        # logger tests
 ```
@@ -189,7 +189,7 @@ packages/hitlimit-bun/test/
 ### Notes on store tests
 
 - **Memory and SQLite** tests need no services
-- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB, KiviDB and Upstash** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
+- Store tests for **Postgres, MongoDB, MySQL, Redis, Valkey, DragonflyDB, KiviDB, Upstash, DynamoDB, etcd and Memcached** need a running service (`pnpm docker:up`). Without one they skip silently (each test returns early and passes)
 - **CI** provides all of them, in the Node.js and the Bun jobs (see `.github/workflows/ci.yml`)
 - **KiviDB** tests connect to `KIVIDB_URL` (default `redis://localhost:6383`, the `kividb` docker-compose service). The service uses the Lua-enabled image (`kividb/kividb:v1.3.0-lua`); the default KiviDB image has no Lua and rejects `EVAL`
 

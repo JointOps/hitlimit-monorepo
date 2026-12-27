@@ -36,11 +36,16 @@ export interface BunHitLimitOptions extends HitLimitOptions<Request> {
 
 type BunServer = { requestIP(req: Request): { address: string } | null }
 
+/** The server as a handler gets it: Bun's own, of which these are the parts typed here. */
+type HandlerServer = BunServer & {
+  upgrade(req: Request, options?: { headers?: HeadersInit; data?: any }): boolean
+}
+
 /**
  * The handler wrapped by {@link hitlimit}. It may return `undefined` (after `server.upgrade(req)`
  * hands the connection to the WebSocket handlers): that is passed through untouched.
  */
-type FetchHandler = (req: Request, server: BunServer) => Response | Promise<Response>
+type FetchHandler<R extends Response | undefined = Response> = (req: Request, server: HandlerServer) => R | Promise<R>
 
 /**
  * `get(keyOrRequest, server?)` and `reset(keyOrRequest, server?)`: read a client's state
@@ -68,8 +73,12 @@ export interface BunLimiterControls {
   block(keyOrRequest: string | Request, duration?: string | number, options?: { server?: BunServer }): Promise<void>
 }
 
-/** The fetch handler returned by {@link hitlimit}, with `get` and `reset`. */
-export type HitLimitFetch = ((req: Request, server: BunServer) => Response | Promise<Response>) & BunLimiterControls
+/**
+ * The fetch handler returned by {@link hitlimit}, with `get` and `reset`. `R` includes
+ * `undefined` only when the wrapped handler may return it.
+ */
+export type HitLimitFetch<R extends Response | undefined = Response> =
+  ((req: Request, server: BunServer) => R | Promise<R>) & BunLimiterControls
 
 function bunControls(config: ResolvedConfig<Request>, servers: WeakMap<Request, BunServer>): BunLimiterControls {
   const controls = limiterControls(config)
@@ -113,17 +122,22 @@ function listAddressFor(options: BunHitLimitOptions, servers: WeakMap<Request, B
   return (req) => address(req, servers.get(req))
 }
 
+export function hitlimit(options: BunHitLimitOptions, handler: FetchHandler): HitLimitFetch
+export function hitlimit(options: BunHitLimitOptions, handler: FetchHandler<Response | undefined>): HitLimitFetch<Response | undefined>
 export function hitlimit(
   options: BunHitLimitOptions,
-  handler: FetchHandler
-): HitLimitFetch {
-  const { fetch, config, servers } = buildFetch(options, handler)
+  handler: FetchHandler<Response | undefined>
+): HitLimitFetch<any> {
+  // Inside, the handler's result is only passed on, and the server is the one Bun passed in
+  const { fetch, config, servers } = buildFetch(options, handler as InnerHandler)
   return Object.assign(fetch, bunControls(config, servers))
 }
 
+type InnerHandler = (req: Request, server: BunServer) => Response | Promise<Response>
+
 function buildFetch(
   options: BunHitLimitOptions,
-  handler: FetchHandler
+  handler: InnerHandler
 ): { fetch: (req: Request, server: BunServer) => Response | Promise<Response>; config: ResolvedConfig<Request>; servers: WeakMap<Request, BunServer> } {
   // Which server each in-flight request came from, for default key resolution in
   // checkLimit (one limiter may be shared by several servers)

@@ -1,6 +1,6 @@
 # hitlimit Benchmarks
 
-Performance benchmarks for hitlimit across every supported framework, store, and runtime, run head to head against each framework's usual rate limiter.
+Performance benchmarks for hitlimit on the frameworks and stores listed below, on Node.js and Bun, run head to head against each framework's usual rate limiter.
 
 ## Latest Results
 
@@ -173,7 +173,7 @@ Two more measurements are taken where they apply:
 
 ### Frameworks × Stores × Runtimes
 
-hitlimit is benchmarked on every framework against all 9 stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL):
+Benchmarks exist for these frameworks against 9 of the 18 stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL). Koa, h3, Node.js `http` and the Web adapter are not benchmarked, and DragonflyDB was not measured again for 2.0.0:
 
 | Runtime | Package | Frameworks |
 |---------|---------|------------|
@@ -424,7 +424,7 @@ The Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, and MySQL benchmarks 
 
 ```bash
 # Start all services (profile all covers redis, valkey, dragonfly, kividb, postgres,
-# mongodb, mysql and the Upstash REST front; the Redis Cluster has its own profile)
+# mongodb, mysql, memcached, dynamodb, etcd and the Upstash REST front; the Redis Cluster has its own profile)
 docker compose --profile all --profile cluster up -d --wait
 
 # Or start individual services
@@ -578,7 +578,7 @@ Flags any benchmark that got >10% slower as a regression. Exits with code 1 if r
 Manual comparison of two specific files:
 
 ```bash
-tsx check-regression.ts results/v1.1.0/node-express-hitlimit-memory.json results/v1.2.0/node-express-hitlimit-memory.json
+tsx check-regression.ts results/v1.5.0/node-express-hitlimit-memory.json results/v2.0.0/node-express-hitlimit-memory.json
 ```
 
 ## How to Add a Competitor
@@ -654,4 +654,4 @@ We don't force `await` on synchronous libraries (that would add fake overhead) a
 | MongoDB | Async | — | — | Async | — |
 | MySQL | Async | — | — | Async | — |
 
-hitlimit is the only library that stays synchronous for synchronous stores. This is an architectural choice, not a benchmark trick.
+Of the libraries in this table, only hitlimit stays synchronous for synchronous stores. This is an architectural choice, not a benchmark trick.

@@ -239,7 +239,7 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
   <p>
     <strong>Who is affected:</strong> apps that use the default key and have IPv6 clients. Clients in the same /56 now share one limit.
     <code>info.key</code>, log lines and store keys show the network, and <code>limiter.get()</code> / <code>limiter.reset()</code> with a
-    string need that network, not the address (passing the request still works). With a persistent store, IPv6 clients' counts start over once.
+    string take the full address or that network (passing the request works too). With a persistent store, IPv6 clients' counts start over once.
     A custom <code>key</code> is never changed.
   </p>
 
@@ -263,10 +263,10 @@ import RuntimeCodeTabs from '../../../components/RuntimeCodeTabs.astro';
     <pre><code><span class="kw">import</span> &#123; hitlimit, ipv6Subnet &#125; <span class="kw">from</span> <span class="str">'@joint-ops/hitlimit-bun'</span>
 
 <span class="cm">// 1.x behaviour: every IPv6 address has its own limit</span>
-<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> &#125;)
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="kw">false</span> &#125;, handler)
 
 <span class="cm">// Group by /64 instead of /56</span>
-<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> &#125;)
+<span class="fn">hitlimit</span>(&#123; limit: <span class="num">100</span>, window: <span class="str">'1m'</span>, ipv6Subnet: <span class="num">64</span> &#125;, handler)
 
 <span class="cm">// Clear a client by address: with the default key, the address or its network both work</span>
 <span class="kw">await</span> limiter.<span class="fn">reset</span>(<span class="str">'2001:db8:abcd:12ff::1'</span>)              <span class="cm">// resets '2001:db8:abcd:1200::/56'</span>

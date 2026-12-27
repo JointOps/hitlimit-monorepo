@@ -60,7 +60,7 @@ Bun.serve({ fetch: hitlimit({ limit: 100, window: '1m', store }, handler) })`}</
     <tbody>
       <tr><td>Answer</td><td>The first store that responds, normally the nearest. The others count in the background</td><td>The strictest of all answers</td></tr>
       <tr><td>Speed</td><td>The nearest store</td><td>The slowest store</td></tr>
-      <tr><td>Accuracy</td><td>A client that uses two regions at once can get slightly more than <code>limit</code>: about the number of requests in flight between the regions</td><td>Never more than <code>limit</code> while all regions are up. Requests that reach the regions in a different order at the edge of the limit can be denied slightly early</td></tr>
+      <tr><td>Accuracy</td><td>A client that uses two regions at once can get slightly more than <code>limit</code>: about the number of requests in flight between the regions</td><td>Never more than <code>limit</code> while all regions are up. It can be fewer with a fixed window: requests sent at the same moment can reach the regions in a different order, and one is allowed only if every region allows it. In a burst well over the limit that can be far fewer (in one test, 100 requests at once with a limit of 20: 13 allowed). One at a time, exactly <code>limit</code></td></tr>
     </tbody>
   </table>
 

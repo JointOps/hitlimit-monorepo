@@ -158,6 +158,13 @@ jobs:
       - name: Start Redis Cluster
         run: docker compose --profile cluster up -d --wait redis-cluster
 
+      - name: Start Memcached, DynamoDB Local and etcd
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
+
+      # Used by the prismaStore tests of both packages (git-ignored)
+      - name: Generate the Prisma test clients
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
+
       - name: Run Node.js tests
         run: pnpm test:node
         env:
@@ -175,6 +182,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
       - name: Run Bun tests
         run: pnpm test:bun
@@ -193,6 +203,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # PUBLISH
