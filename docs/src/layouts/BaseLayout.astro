@@ -2,139 +2,20 @@
 import '../styles/global.css';
 import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
+import Seo from '../components/Seo.astro';
 import SpeedInsights from '@vercel/speed-insights/astro';
+import type { ComponentProps } from 'astro/types';
 
-interface Props {
-  title?: string;
-  description?: string;
-  keywords?: string;
-  canonical?: string;
-  ogType?: string;
-  /** Keep the page out of search indexes (e.g. the 404 page) */
-  noindex?: boolean;
-}
-
-const siteUrl = 'https://hitlimit.jointops.dev';
-
-const {
-  title = 'hitlimit: Rate Limiter for Node.js and Bun',
-  description = 'Rate limiting middleware for Node.js and Bun (fixed window, sliding window, token bucket): Express, Fastify, Hono, NestJS, Koa, h3, Web handlers, Bun.serve and Elysia, with 11 stores.',
-  keywords: keywordsProp = 'rate limiter, rate limit, node.js, bun, express, hitlimit',
-  canonical = `${siteUrl}${Astro.url.pathname}`,
-  ogType = 'website',
-  noindex = false,
-} = Astro.props;
-
-// The keywords meta tag carries no ranking weight; keep it to a handful of terms
-const keywords = keywordsProp.split(',').map((k) => k.trim()).filter(Boolean).slice(0, 8).join(', ');
-
-const ogImage = `${siteUrl}/og-image.png`;
-const isHome = Astro.url.pathname === '/';
-
-const publisher = {
-  "@type": "Organization",
-  "name": "JointOps",
-  "url": "https://github.com/JointOps"
-};
+type Props = ComponentProps<typeof Seo>;
 ---
 
 <!DOCTYPE html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
-    <meta name="description" content={description} />
-    <meta name="keywords" content={keywords} />
-    <meta name="author" content="JointOps" />
-    <meta name="robots" content={noindex ? 'noindex, follow' : 'index, follow'} />
-    <meta name="msvalidate.01" content="E0C78BE519D9EF6FB37805DBB1B59D85" />
-    <meta name="theme-color" content="#050505" />
-    <!-- Preconnect hints for performance -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <Seo {...Astro.props} />
+    <link rel="preload" href="/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="dns-prefetch" href="https://github.com" />
-    <link rel="icon" href="/favicon.ico" sizes="48x48" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96.png" />
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/site.webmanifest" />
-    <link rel="sitemap" href="/sitemap-index.xml" />
-    {!noindex && <link rel="canonical" href={canonical} />}
-    <link rel="alternate" type="text/plain" href={`${siteUrl}/llms.txt`} title="llms.txt" />
-    <title>{title}</title>
-
-    <!-- Open Graph / Facebook -->
-    <meta property="og:type" content={ogType} />
-    <meta property="og:url" content={canonical} />
-    <meta property="og:title" content={title} />
-    <meta property="og:description" content={description} />
-    <meta property="og:image" content={ogImage} />
-    <meta property="og:image:type" content="image/png" />
-    <meta property="og:image:width" content="1200" />
-    <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="hitlimit: rate limiting for Node.js and Bun" />
-    <meta property="og:site_name" content="hitlimit" />
-    <meta property="og:locale" content="en_US" />
-
-    <!-- Twitter -->
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:url" content={canonical} />
-    <meta name="twitter:title" content={title} />
-    <meta name="twitter:description" content={description} />
-    <meta name="twitter:image" content={ogImage} />
-    <meta name="twitter:image:alt" content="hitlimit: rate limiting for Node.js and Bun" />
-
-    {isHome && (
-      <>
-        <script type="application/ld+json" set:html={JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "SoftwareApplication",
-          "name": "hitlimit",
-          "description": description,
-          "url": siteUrl,
-          "applicationCategory": "DeveloperApplication",
-          "applicationSubCategory": "Rate limiting library",
-          "operatingSystem": "Cross-platform (Node.js, Bun)",
-          "license": "https://opensource.org/licenses/MIT",
-          "isAccessibleForFree": true,
-          "offers": {
-            "@type": "Offer",
-            "price": "0",
-            "priceCurrency": "USD"
-          },
-          "downloadUrl": "https://www.npmjs.com/package/@joint-ops/hitlimit",
-          "softwareHelp": `${siteUrl}/docs/`,
-          "sameAs": [
-            "https://github.com/JointOps/hitlimit-monorepo",
-            "https://www.npmjs.com/package/@joint-ops/hitlimit",
-            "https://www.npmjs.com/package/@joint-ops/hitlimit-bun"
-          ],
-          "author": publisher
-        })} />
-
-        <script type="application/ld+json" set:html={JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "SoftwareSourceCode",
-          "name": "hitlimit",
-          "description": "Source of the hitlimit packages: @joint-ops/hitlimit (Node.js), @joint-ops/hitlimit-bun (Bun) and @joint-ops/hitlimit-types.",
-          "codeRepository": "https://github.com/JointOps/hitlimit-monorepo",
-          "programmingLanguage": "TypeScript",
-          "runtimePlatform": ["Node.js", "Bun"],
-          "license": "https://opensource.org/licenses/MIT",
-          "author": publisher
-        })} />
-
-        <script type="application/ld+json" set:html={JSON.stringify({
-          "@context": "https://schema.org",
-          "@type": "WebSite",
-          "name": "hitlimit",
-          "alternateName": ["@joint-ops/hitlimit", "hitlimit-bun"],
-          "url": `${siteUrl}/`,
-          "description": "Documentation for hitlimit, a rate limiting library for Node.js and Bun",
-          "inLanguage": "en",
-          "publisher": publisher
-        })} />
-      </>
-    )}
+    <slot name="head" />
   </head>
   <body class="min-h-screen flex flex-col">
     <!-- Gradient mesh background -->

@@ -1,0 +1,106 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Allow and Block Lists by IP or CIDR | hitlimit"
+  description="Let trusted clients through and refuse others with allowList and blockList: IP addresses, CIDR ranges, keys or a function, without a store call."
+  keywords="rate limit allowlist, rate limit whitelist, ip blocklist, cidr allowlist, block ip addresses, rate limit denylist, trusted ip ranges"
+>
+  <h1>Allow and Block Lists</h1>
+
+  <p>New in 2.1. <code>allowList</code> names clients that are never limited, <code>blockList</code> clients that are always refused. Neither counts anything or calls the store.</p>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m',
+  allowList: ['10.0.0.0/8', '2001:db8::/32', '203.0.113.7'],
+  blockList: ['198.51.100.0/24']
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  limit: 100,
+  window: '1m',
+  allowList: ['10.0.0.0/8', '2001:db8::/32', '203.0.113.7'],
+  blockList: ['198.51.100.0/24']
+}, handler)`}</code></pre>
+  </div>
+  </div>
+
+  <h2 id="entries">What an entry can be</h2>
+  <table class="options-table">
+    <thead><tr><th>Entry</th><th>Matches</th></tr></thead>
+    <tbody>
+      <tr><td>An IP address, <code>203.0.113.7</code></td><td>That client address, also when <code>key</code> is something else</td></tr>
+      <tr><td>A CIDR range, <code>10.0.0.0/8</code> or <code>2001:db8::/32</code></td><td>Every client address in it. IPv4 ranges match IPv4 clients only (including <code>::ffff:1.2.3.4</code>), IPv6 ranges IPv6 clients</td></tr>
+      <tr><td>Any other string, <code>user:42</code></td><td>The key: exactly what your <code>key</code> function returns, before a <code>group</code> prefix</td></tr>
+    </tbody>
+  </table>
+  <p>The client address is the one the default key uses, so set <a href="/docs/configuration/options#trust-proxy"><code>trustProxy</code></a> behind a proxy. IPv6 clients are compared by their full address, not by their /56 network. A range that is not valid throws a <code>ConfigError</code> when the limiter is created.</p>
+  <p data-runtime-content="node">The <a href="/docs/adapters/web">Web adapter</a> has no connection address, and without <code>trustProxy</code> it would read a header clients can forge. Lists with addresses or ranges therefore need <code>trustProxy</code> there; without it they are a <code>ConfigError</code>.</p>
+
+  <h2 id="function">A function</h2>
+  <p>Either list can be a function <code>(req, key) =&gt; boolean</code>, also async:</p>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  allowList: (req) => req.headers['x-internal-token'] === process.env.INTERNAL_TOKEN,
+  blockList: async (req, key) => await isAbuser(key)
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  allowList: (req) => req.headers.get('x-internal-token') === process.env.INTERNAL_TOKEN,
+  blockList: async (req, key) => await isAbuser(key)
+}, handler)`}</code></pre>
+  </div>
+  </div>
+  <p>A function that throws is handled like a store error, by <code>onStoreError</code>.</p>
+
+  <h2 id="responses">What clients get</h2>
+  <ul>
+    <li><strong>On <code>allowList</code>:</strong> the request passes as with <code>skip</code>: nothing counted, no rate limit headers.</li>
+    <li><strong>On <code>blockList</code>:</strong> status 403 and <code>&#123; hitlimit: true, message: 'Forbidden' &#125;</code>, logged as <code>hitlimit: refused by blockList</code>.</li>
+    <li><strong>On both:</strong> refused.</li>
+  </ul>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  blockList: ['198.51.100.0/24'],
+  blockResponse: { status: 404, body: { error: 'Not found' } }
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  blockList: ['198.51.100.0/24'],
+  blockResponse: { status: 404, body: { error: 'Not found' } }
+}, handler)`}</code></pre>
+  </div>
+  </div>
+  <p><code>blockResponse.status</code> can be 400 to 599. <code>body</code> is an object or a function of the limit details, like <code>response</code>.</p>
+
+  <h2 id="consume">With consume()</h2>
+  <p><code>consume(key)</code> has no request, so it applies the string entries that match the key or are addresses, and does not call list functions.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

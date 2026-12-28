@@ -46,7 +46,7 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
       <tr><th>Field</th><th>Type</th><th>Description</th></tr>
     </thead>
     <tbody>
-      <tr><td><code>limit</code></td><td>number</td><td>Maximum requests per window for this tier (required): a whole number, or <code>Infinity</code> for no limit (those requests skip the store). <code>0</code> blocks every request of the tier; with <code>algorithm: 'token-bucket'</code> the limit is the tier's bucket size, so at least 1.</td></tr>
+      <tr><td><code>limit</code></td><td>number | (req) =&gt; number | Promise&lt;number&gt;</td><td>Maximum requests per window for this tier (required): a whole number, or <code>Infinity</code> for no limit (those requests skip the store). <code>0</code> blocks every request of the tier; with <code>algorithm: 'token-bucket'</code> the limit is the tier's bucket size, so at least 1.</td></tr>
       <tr><td><code>window</code></td><td>string | number</td><td>Time window override for this tier. Falls back to the top-level <code>window</code> if omitted.</td></tr>
     </tbody>
   </table>
@@ -141,6 +141,36 @@ import DocsLayout from '../../../layouts/DocsLayout.astro';
 }, handler)`}</code></pre>
   </div>
   </div>
+
+  <h2 id="limit-function">A limit per request</h2>
+
+  <p>New in 2.1. When limits are not a fixed set of tiers, <code>limit</code> can be a function of the request. It may return a promise, and also works as the <code>limit</code> of a tier or of a rule in <a href="/docs/configuration/limits"><code>limits</code></a>:</p>
+
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  window: '1m',
+  key: (req) => req.user?.id ?? req.ip,
+  limit: async (req) => req.user ? await quotaOf(req.user) : 20
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`hitlimit({
+  window: '1m',
+  key: (req) => req.headers.get('x-api-key') ?? 'anonymous',
+  limit: async (req) => await quotaOf(req.headers.get('x-api-key'))
+}, handler)`}</code></pre>
+  </div>
+  </div>
+
+  <ul>
+    <li>It is called once per request, after <code>skip</code> and <code>key</code>. <code>0</code> blocks the request, <code>Infinity</code> is no limit, fractions are rounded down.</li>
+    <li>If it throws, or returns <code>NaN</code>, a negative number or something that is not a number, <code>onStoreError</code> decides (default: allow).</li>
+    <li>With <code>algorithm: 'token-bucket'</code> it sets the refill rate, and the bucket size too unless <code>burst</code> is set.</li>
+    <li><code>get</code>, <code>penalty</code> and <code>reward</code> need the limit: with a string key there is no request to ask, so they throw a <code>ConfigError</code>. Pass the request. <code>consume(key)</code> takes only a string, so with a limit function it always throws.</li>
+  </ul>
 
   <h2 id="unknown-tier">Unknown Tier Fallback</h2>
 

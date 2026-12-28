@@ -118,10 +118,11 @@ export function describeStore(t: TestApi, c: StoreCase): void {
       it('recordViolation counts within its window', async () => {
         if (!available) return
         const key = freshKey()
-        expect(await store.recordViolation!(key, 200)).toBe(1)
-        expect(await store.recordViolation!(key, 200)).toBe(2)
-        await sleep(300)
-        expect(await store.recordViolation!(key, 200)).toBe(1)
+        // a window wide enough that two calls to a networked store on a busy machine stay inside it
+        expect(await store.recordViolation!(key, 1500)).toBe(1)
+        expect(await store.recordViolation!(key, 1500)).toBe(2)
+        await sleep(1700)
+        expect(await store.recordViolation!(key, 1500)).toBe(1)
       })
 
       it('reset clears hits, ban and violations', async () => {

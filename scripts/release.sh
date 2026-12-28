@@ -33,7 +33,10 @@ echo "Releasing version: $VERSION"
 echo ""
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
-if [ "$BRANCH" != "main" ]; then
+# A prerelease (2.1.0-rc.1) may be tagged on its own branch, before it is merged
+PRERELEASE=false
+if [[ "$VERSION" == *-* ]]; then PRERELEASE=true; fi
+if [ "$BRANCH" != "main" ] && [ "$PRERELEASE" = false ]; then
     echo -e "${RED}Must be on main branch (currently on $BRANCH)${NC}"
     exit 1
 fi
@@ -44,9 +47,9 @@ if [ -n "$(git status --porcelain)" ]; then
     exit 1
 fi
 
-git fetch origin main --tags --quiet
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-    echo -e "${RED}Local main is not the same commit as origin/main${NC}"
+git fetch origin "$BRANCH" --tags --quiet
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse FETCH_HEAD)" ]; then
+    echo -e "${RED}Local $BRANCH is not the same commit as on GitHub${NC}"
     echo "   Pull or push first: the tag must point at a commit that is on GitHub."
     exit 1
 fi
@@ -77,6 +80,11 @@ echo -e "${YELLOW}About to tag v$VERSION and push it. GitHub Actions will then t
 echo "   - @joint-ops/hitlimit-types@$VERSION"
 echo "   - @joint-ops/hitlimit@$VERSION"
 echo "   - @joint-ops/hitlimit-bun@$VERSION"
+if [ "$PRERELEASE" = true ]; then
+    echo "   under npm's 'next' tag ('latest' does not move)"
+else
+    echo "   under npm's 'latest' tag"
+fi
 echo ""
 read -p "Continue? (y/N) " -n 1 -r
 echo ""

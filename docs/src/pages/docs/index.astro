@@ -7,7 +7,7 @@ const express = pairing('node', 'express', 'memory', 'express-rate-limit');
 const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
 ---
 
-<DocsLayout title="hitlimit Docs: Rate Limiting for Node.js and Bun" description="Documentation for hitlimit, a rate limiter for Node.js and Bun (fixed window, sliding window, token bucket): Express, Fastify, Hono, NestJS, Koa, h3, Web handlers, Bun.serve, Elysia.">
+<DocsLayout title="hitlimit Docs: Rate Limiting for Node.js and Bun" description="Documentation for hitlimit, a rate limiter for Node.js and Bun (fixed window, sliding window, token bucket, leaky bucket): Express, Fastify, Hono, NestJS, Koa, h3, Web handlers, Bun.serve, Elysia.">
   <div class="max-w-4xl mx-auto">
     <!-- Welcome -->
     <h1 class="text-4xl font-bold tracking-tight mb-4">
@@ -104,8 +104,8 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
     <h2 class="text-2xl font-semibold mb-4">What is hitlimit?</h2>
     <p class="text-[var(--color-text-secondary)] mb-6">
       hitlimit is a high-performance rate limiting library for JavaScript. It provides
-      request throttling with built-in support for tiered limits, multiple storage backends (Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL),
-      and <span data-runtime-inline="node">adapters for Express, Fastify, Hono, NestJS, Koa, h3, raw Node.js HTTP and Web Request/Response handlers</span><span data-runtime-inline="bun">adapters for Bun.serve, Elysia and Hono</span>. It counts requests in fixed windows by default, or with a sliding window or token bucket.
+      request throttling with built-in support for tiered limits, multiple storage backends (<span data-runtime-inline="node">18</span><span data-runtime-inline="bun">17</span>, listed below),
+      and <span data-runtime-inline="node">adapters for Express, Fastify, Hono, NestJS, Koa, h3, raw Node.js HTTP and Web Request/Response handlers</span><span data-runtime-inline="bun">adapters for Bun.serve, Elysia and Hono</span>. It counts requests in fixed windows by default, or with a sliding window, token bucket or leaky bucket.
     </p>
     <p class="text-[var(--color-text-secondary)] mb-6">
       Deciding whether to adopt it? <a href="/docs/why-hitlimit" class="text-[var(--color-accent)] hover:underline">Evaluating hitlimit</a> lists
@@ -126,11 +126,11 @@ const elysia = pairing('bun', 'elysia', 'memory', 'elysia-rate-limit');
       </li>
       <li class="flex items-start gap-2" data-runtime-content="node">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">11 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Upstash and Cloudflare Durable Objects</span>
+        <span><strong class="text-white">18 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, Cloudflare Durable Objects, DynamoDB, etcd, Memcached, cluster workers, multi-region</span>
       </li>
       <li class="flex items-start gap-2" data-runtime-content="bun">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span><strong class="text-white">10 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL and Upstash</span>
+        <span><strong class="text-white">17 storage backends</strong> — Memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL, Drizzle, Prisma, Upstash, DynamoDB, etcd, Memcached, cluster workers, multi-region</span>
       </li>
       <li class="flex items-start gap-2">
         <svg class="w-5 h-5 text-[var(--color-accent)] mt-0.5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 4L12 14.01l-3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>

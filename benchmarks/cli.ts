@@ -50,8 +50,8 @@ const COMPOSE = `docker compose -f "${COMPOSE_FILE}"`
 const VERSION = resultsVersion()
 const VERSION_DIR = path.resolve(RESULTS_DIR, `v${VERSION}`)
 
-const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash'] as const
-const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash'] as const
+const ALL_STORES = ['memory', 'sqlite', 'redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash', 'memcached', 'dynamodb', 'etcd'] as const
+const DOCKER_STORES = ['redis', 'postgres', 'valkey', 'dragonfly', 'kividb', 'mongodb', 'mysql', 'redis-cluster', 'upstash', 'memcached', 'dynamodb', 'etcd'] as const
 const LOCAL_STORES = ['memory', 'sqlite'] as const
 const NODE_FRAMEWORKS = ['store', 'express', 'fastify', 'hono', 'nestjs'] as const
 const BUN_FRAMEWORKS = ['store', 'bun-serve', 'elysia', 'hono'] as const
@@ -188,6 +188,7 @@ function runBench(runtime: Runtime, file: string): void {
   if (!fs.existsSync(fullPath)) return
 
   p.log.info(pc.dim(`Running: ${file}`))
+  const startMs = Date.now()
   try {
     if (runtime === 'node') {
       execSync(`npx tsx "${fullPath}"`, {
@@ -198,8 +199,13 @@ function runBench(runtime: Runtime, file: string): void {
     } else {
       execSync(`bun "${fullPath}"`, { cwd: BENCH_DIR, stdio: 'inherit' })
     }
+    // A file that cannot reach its store says so and ends without an error
+    const result = path.resolve(VERSION_DIR, resultNameOf(file))
+    if (!fs.existsSync(result) || fs.statSync(result).mtimeMs < startMs - 1000) throw new Error('no result')
   } catch {
     p.log.warn(pc.yellow(`Benchmark failed: ${file}`))
+    // Carry on with the rest, but let the command (and a CI job) end as failed
+    process.exitCode = 1
   }
 }
 
@@ -676,6 +682,7 @@ function cmdCompare(): void {
 const SERVICE_PORTS: Record<string, number> = {
   redis: 6379, valkey: 6381, dragonfly: 6382, kividb: 6383, postgres: 5433,
   mongodb: 27017, mysql: 3306, 'redis-cluster': 7000, upstash: 8079,
+  memcached: 11211, dynamodb: 8000, etcd: 2379,
 }
 
 function portOpen(port: number): Promise<boolean> {

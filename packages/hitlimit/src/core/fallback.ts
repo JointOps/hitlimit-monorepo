@@ -1,6 +1,7 @@
 import type { HitLimitLogger, HitLimitOptions, HitLimitStore } from '@joint-ops/hitlimit-types'
 import { ConfigError } from '@joint-ops/hitlimit-types'
 import { memoryStore } from '../stores/memory.js'
+import { EVERY_MEMBER, everyMember, type EveryMember } from './members.js'
 import { logFallback, logRecovered, logResetFailed } from './log.js'
 
 // The `fallback` option: a store that wraps the configured one and counts on a second store
@@ -207,6 +208,13 @@ export function fallbackStore(
     if (typeof primary[name] === 'function' && typeof fallback[name] === 'function') {
       (wrapper as unknown as Record<string, AnyFn>)[name] = (...args: unknown[]) => route(name, args)
     }
+  }
+  const every = everyMember(primary)
+  if (every !== undefined) {
+    // Every member of the primary, or, when it is failing, one run through the breaker as usual
+    const viaBreaker: HitLimitStore = { ...wrapper }
+    ;(wrapper as { [EVERY_MEMBER]?: EveryMember })[EVERY_MEMBER] = run =>
+      state === CLOSED ? every(run).catch(() => run(viaBreaker)) : run(viaBreaker)
   }
   return wrapper
 }

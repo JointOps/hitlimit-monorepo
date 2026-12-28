@@ -393,3 +393,21 @@ export function withIpv6Subnet<TKey extends (source: any, extra?: any) => string
     return (lastKey = groupIPv6(address, prefix))
   }) as TKey
 }
+
+/**
+ * An IP address as 16-bit words: two for IPv4 (and IPv4-mapped IPv6), eight for IPv6, or
+ * null when `text` is not an address. A zone id is ignored.
+ */
+export function addressWords(text: string): number[] | null {
+  const address = normalizeIp(text)
+  if (address === undefined) return null
+  if (address.indexOf(':') === -1) {
+    const parts = address.split('.')
+    return [Number(parts[0]) * 256 + Number(parts[1]), Number(parts[2]) * 256 + Number(parts[3])]
+  }
+  if (!readIPv6(address)) return null
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
+    return [groups[6], groups[7]]
+  }
+  return groups.slice()
+}

@@ -1,0 +1,28 @@
+---
+/** The mark: an h, and the request that does not get in. `id` must be unique on the page. */
+interface Props { id: string; class?: string }
+const { id, class: className } = Astro.props;
+---
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class:list={['hl-logo', className]} aria-hidden="true">
+  <defs>
+    <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="10" y1="6" x2="54" y2="60">
+      <stop offset="0" stop-color="#00e5ff"/>
+      <stop offset="1" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <path d="M17 9.5V54.5M17 39a14 14 0 0 1 28 0V54.5" fill="none" stroke={`url(#${id})`} stroke-width="11" stroke-linecap="round"/>
+  <circle class="hl-ball" cx="45" cy="11.5" r="7.2" fill="#fff"/>
+</svg>
+
+<style>
+  .hl-logo { overflow: visible; }
+  @media (prefers-reduced-motion: no-preference) {
+    a:hover .hl-ball { animation: hl-bounce 0.5s ease-out; }
+  }
+  @keyframes hl-bounce {
+    0%, 100% { transform: none; }
+    30% { transform: translateY(2.5px); animation-timing-function: cubic-bezier(0.2, 0.8, 0.4, 1); }
+    65% { transform: translateY(-7px); animation-timing-function: ease-in; }
+  }
+</style>

@@ -200,7 +200,8 @@ export function describeSliding(t: TestApi, c: SlidingCase): void {
 
     it('a refund after a rollover goes to the window that was counted', async () => {
       if (!life.ready()) return
-      const windowMs = 400
+      // wide enough that the four calls after the rollover stay inside one window on a busy machine
+      const windowMs = 1500
       const key = freshKey()
       await untilNextWindow(windowMs, 30)
       const counted = await slide(key, windowMs, 10, 3)

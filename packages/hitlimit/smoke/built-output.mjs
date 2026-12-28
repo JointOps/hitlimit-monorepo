@@ -10,7 +10,9 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import express from 'express'
 import { hitlimit, memoryStore, ConfigError } from '../dist/index.js'
+import { WebSocket, WebSocketServer } from 'ws'
 import { createHitLimit } from '../dist/node.js'
+import { limitMessages } from '../dist/ws.js'
 import { sqliteStore } from '../dist/stores/sqlite.js'
 import { redisStore } from '../dist/stores/redis.js'
 
@@ -34,7 +36,7 @@ async function statuses(url, n) {
   return out
 }
 
-for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket']) {
+for (const algorithm of ['fixed-window', 'sliding-window', 'token-bucket', 'leaky-bucket']) {
   test(`express, memory store, ${algorithm}: allows the limit, then answers 429`, async () => {
     const s = await expressApp({ limit: 3, window: '1m', algorithm })
     try {
@@ -132,4 +134,108 @@ test('redis store counts hits', { skip: !process.env.REDIS_URL && 'REDIS_URL is 
   } finally {
     await store.shutdown?.()
   }
+})
+
+// The ORM stores import their peer package only if the application has it. Each entry either
+// loads, or fails with an error that names the peer package.
+async function loadStore(file, peer) {
+  try {
+    return await import(file)
+  } catch (err) {
+    assert.equal(err.code, 'ERR_MODULE_NOT_FOUND', String(err))
+    assert.ok(err.message.includes(`'${peer}`), `expected the error to name ${peer}: ${err.message}`)
+    return null
+  }
+}
+
+test('drizzle store entry loads, or fails naming drizzle-orm', async (t) => {
+  const mod = await loadStore('../dist/stores/drizzle.js', 'drizzle-orm')
+  if (mod === null) return t.skip('drizzle-orm is not installed')
+  assert.equal(typeof mod.drizzleStore, 'function')
+})
+
+test('prisma store entry loads, or fails naming @prisma/client', async (t) => {
+  const mod = await loadStore('../dist/stores/prisma.js', '@prisma/client')
+  if (mod === null) return t.skip('@prisma/client is not installed')
+  assert.equal(typeof mod.prismaStore, 'function')
+  assert.throws(() => mod.prismaStore({}), ConfigError)
+})
+
+test('drizzle store counts hits (better-sqlite3)', async (t) => {
+  const mod = await loadStore('../dist/stores/drizzle.js', 'drizzle-orm')
+  if (mod === null) return t.skip('drizzle-orm is not installed')
+  // The native binding is loaded by the constructor, so opening the database belongs in the try.
+  let drizzle, sqlite
+  try {
+    ;({ drizzle } = await import('drizzle-orm/better-sqlite3'))
+    const Database = (await import('better-sqlite3')).default
+    sqlite = new Database(':memory:')
+  } catch (err) {
+    return t.skip(`the SQLite driver could not be loaded: ${String(err.message).split('\n')[0]}`)
+  }
+  const store = mod.drizzleStore({ db: drizzle(sqlite) })
+  try {
+    assert.equal((await store.hit('k', 60_000, 10)).count, 1)
+    assert.equal((await store.hit('k', 60_000, 10)).count, 2)
+  } finally {
+    await store.shutdown?.()
+    sqlite.close()
+  }
+})
+
+test('2.1 options: limit function, lists and blockResponse', async () => {
+  const s = await expressApp({
+    limit: (req) => Number(req.headers['x-limit'] ?? 1),
+    key: (req) => String(req.headers['x-key'] ?? 'a'),
+    allowList: ['friend'],
+    blockList: ['foe'],
+    blockResponse: { status: 451, body: { error: 'no' } }
+  })
+  try {
+    const get = (key, limit = 1) => fetch(s.url, { headers: { 'x-key': key, 'x-limit': String(limit) } }).then((r) => r.status)
+    assert.deepEqual([await get('a'), await get('a'), await get('b', 2), await get('b', 2), await get('b', 2)], [200, 429, 200, 200, 429])
+    assert.deepEqual([await get('friend', 0), await get('foe')], [200, 451])
+  } finally {
+    await s.close()
+  }
+})
+
+test('2.1 options: penalty, reward, blockCache, ban backoff and onBan', async () => {
+  const bans = []
+  const limiter = createHitLimit({
+    limit: 3, window: '1m', key: () => 'a', blockCache: true,
+    ban: { threshold: 1, duration: '1m', backoff: 2, maxDuration: '1h' },
+    onBan: (info) => bans.push(info.duration)
+  })
+  await limiter.penalty('a', 3)
+  assert.equal((await limiter.get('a')).remaining, 0)
+  await limiter.reward('a', 1)
+  const allowed = []
+  for (let i = 0; i < 3; i++) allowed.push((await limiter.check({ headers: {} })).allowed)
+  assert.deepEqual(allowed, [true, false, false])
+  assert.deepEqual(bans, [60_000])
+})
+
+test('2.1 controls: block refuses a key until reset', async () => {
+  const limiter = createHitLimit({ limit: 3, key: () => 'a', ban: { threshold: 3, duration: '1m' } })
+  await limiter.block('a', '1h')
+  assert.equal((await limiter.check({ headers: {} })).allowed, false)
+  await limiter.reset('a')
+  assert.equal((await limiter.check({ headers: {} })).allowed, true)
+})
+
+test('ws: limitMessages drops the messages over the limit', async () => {
+  const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
+  limitMessages(wss, { limit: 2, window: '1m' })
+  wss.on('connection', (socket) => socket.on('message', (data) => socket.send(String(data))))
+  await new Promise((resolve) => wss.once('listening', resolve))
+  const client = new WebSocket(`ws://127.0.0.1:${wss.address().port}`)
+  const got = []
+  client.on('message', (data) => got.push(String(data)))
+  await new Promise((resolve) => client.once('open', resolve))
+  for (const m of ['1', '2', '3']) client.send(m)
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  client.terminate()
+  await new Promise((resolve) => wss.close(resolve))
+  assert.deepEqual(got, ['1', '2'])
 })

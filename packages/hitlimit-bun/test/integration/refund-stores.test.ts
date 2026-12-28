@@ -1,4 +1,4 @@
-// Smoke test on real stores: refunds (skipFailedRequests) and get/reset for every
+// Smoke test on real stores: refunds (skipFailedRequests), get/reset and consume for every
 // strategy on Redis and Postgres (docker-compose services, `pnpm docker:up`).
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test'
 import { SQL } from 'bun'
@@ -59,6 +59,25 @@ function suite(name: string, connect: () => Promise<{ store: HitLimitStore; clos
         await controls.reset(key)
         expect(await controls.get(key)).toBeNull()
         expect((await checkLimit(config, {})).allowed).toBe(true)
+        await controls.reset(key)
+      })
+
+      it(`consume: ${label}`, async () => {
+        if (!store) { console.warn(`${name} not available, skipping`); return }
+        const key = `consume-${label.replace(/ /g, '-')}-${run}`
+        const config = resolveConfig<unknown>({ ...options, key: () => key }, store, () => key)
+        const controls = limiterControls(config)
+        const cost = typeof options.cost === 'number' ? options.cost : 1
+        // A request and consume share one count: limit 2 (cost 2 on a limit of 4)
+        expect((await checkLimit(config, {})).allowed).toBe(true)
+        const second = await controls.consume(key)
+        expect(second.allowed).toBe(true)
+        expect(second.info!.remaining).toBe(0)
+        expect((await controls.consume(key)).allowed).toBe(false)
+        expect((await checkLimit(config, {})).allowed).toBe(false)
+        expect((await controls.get(key))!.remaining).toBe(0)
+        await controls.reset(key)
+        expect((await controls.consume(key, { cost: cost * 2 })).info!.remaining).toBe(0)
         await controls.reset(key)
       })
     }

@@ -3,16 +3,19 @@ import { createMiddleware } from 'hono/factory'
 // export would fail to load on older 4.x releases.
 import * as honoBun from 'hono/bun'
 import type { Context, MiddlewareHandler } from 'hono'
+import type { WSContext, WSEvents, WSMessageReceive } from 'hono/ws'
 import type { HitLimitOptions, HitLimitInfo, ResolvedConfig, ResponseConfig, ResponseFormatter, StandardHeadersMode, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
-import { limiterControls, type LimiterControls } from './core/controls.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
 import { receiptOf, settle, statusOfError, type Receipt } from './core/refund.js'
-import { logBlocked, logStoreError, logSetupWarning } from './core/log.js'
+import { logBlocked, logDenied, logStoreError, logSetupWarning } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
+import { messageLimiter, type MessageLimitOptions } from './core/messages.js'
 import { memoryStore } from './stores/memory.js'
 
 type GetConnInfo = (c: Context) => { remote: { address?: string } }
@@ -70,7 +73,7 @@ function buildResponseBody(
   return { ...response, limit: info.limit, remaining: info.remaining, resetIn: info.resetIn }
 }
 
-export type { LimiterControls }
+export type { LimiterControls, ConsumeOptions, ConsumeResult, PointsOptions }
 
 /** The Hono middleware, plus `get(keyOrContext)` and `reset(keyOrContext)` (see {@link LimiterControls}). */
 export type HonoHitLimitMiddleware = MiddlewareHandler & LimiterControls<Context>
@@ -79,7 +82,7 @@ export function hitlimit(options: HitLimitOptions<Context> = {}): HonoHitLimitMi
   const store = options.store ?? memoryStore()
   // Built only when no key is given, so a custom key never triggers the warning
   const getDefaultKey = options.key ? (() => 'unknown') : defaultKeyFor(options)
-  const config = resolveConfig(options, store, getDefaultKey)
+  const config = resolveConfig(options, store, getDefaultKey, listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined)
   return Object.assign(middlewareFor(options, config, getDefaultKey), limiterControls(config))
 }
 
@@ -220,8 +223,8 @@ function middlewareFor(
       }
 
       if (!result.allowed) {
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
-        return c.json(result.body, 429)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
+        return c.json(result.body, (result.status ?? 429) as 429)
       }
       if (refunds) receipt = receiptOf(result)
     } catch (error) {
@@ -288,4 +291,41 @@ function addHeaders(c: Context, write: (headers: Headers) => void): void {
   }
   write(copy.headers)
   c.res = copy
+}
+
+/** Options of {@link limitMessages}: the limiter's own, `key(ws, c)`, `cost(message, ws, c)` and `onLimit`. */
+export type HonoLimitMessagesOptions = MessageLimitOptions<WSContext<any>, Context, WSMessageReceive>
+
+/**
+ * Limits the messages clients send on WebSocket connections. Wraps the function given to
+ * `upgradeWebSocket`: a message over the limit never reaches `onMessage`.
+ *
+ *     app.get('/ws', upgradeWebSocket(limitMessages({ limit: 20, window: '10s' }, (c) => ({
+ *       onMessage(event, ws) { ws.send('got it') }
+ *     }))))
+ *
+ * Connection attempts are HTTP requests: put `hitlimit()` in front of the route to limit
+ * those. While the store's answer is awaited, at most 10,000 messages or 16 MB per socket
+ * wait; more are over the limit.
+ */
+export function limitMessages(
+  options: HonoLimitMessagesOptions,
+  createEvents: (c: Context) => WSEvents<any> | Promise<WSEvents<any>>
+): (c: Context) => Promise<WSEvents<any>> {
+  const limiter = messageLimiter<WSContext<any>, Context, WSMessageReceive>(options, {
+    name: 'Hono',
+    close: (socket, code, reason) => socket.close(code, reason)
+  })
+  const { trustProxy, ipv6Subnet, logger } = options
+  const address = options.key === undefined ? defaultKeyFor({ trustProxy, ipv6Subnet, logger }) : () => ''
+  const listAddress = limiter.needsListAddress ? defaultKeyFor({ trustProxy, ipv6Subnet: false, logger }) : () => ''
+  return async (c) => {
+    const connection = limiter.connect(c, address(c), listAddress(c))
+    const events = await createEvents(c)
+    return {
+      ...events,
+      onMessage(event, ws) { connection.receive(ws, event.data, () => events.onMessage?.(event, ws)) },
+      onClose(event, ws) { connection.after(() => events.onClose?.(event, ws)) }
+    }
+  }
 }

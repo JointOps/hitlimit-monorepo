@@ -539,6 +539,24 @@ for (const driverName of DRIVER_NAMES) {
       const overLimit = results.filter(r => r.count > 1)
       expect(overLimit.length).toBe(9)
     })
+
+    it('200 concurrent hitWithBan on one key: a ban set mid-burst stops the counting', async () => {
+      if (!isAvailable) return
+      const burst = await Promise.all(Array.from({ length: 200 }, () => store.hitWithBan!('burst', 60_000, 100, 50, 60_000)))
+      expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
+      expect((await store.peek!('burst'))!.count).toBe(150)
+      expect(await store.isBanned!('burst')).toBe(true)
+      // A ban is still exactly a ban.
+      const until = (await store.banExpiresAt!('burst'))!
+      expect(await store.hitWithBan!('burst', 60_000, 100, 50, 60_000)).toEqual({ count: 0, resetAt: until, banned: true, violations: 0, banExpiresAt: until })
+      // A key that is not banned stays not banned, whatever the store keeps for it in the bans table.
+      const quiet = []
+      for (let i = 0; i < 3; i++) quiet.push(await store.hitWithBan!('quiet', 60_000, 100, 50, 60_000))
+      expect(quiet.map(r => r.count)).toEqual([1, 2, 3])
+      expect(quiet.some(r => r.banned)).toBe(false)
+      expect(await store.isBanned!('quiet')).toBe(false)
+      expect(await store.banExpiresAt!('quiet')).toBeNull()
+    }, 30_000)
   })
 }
 

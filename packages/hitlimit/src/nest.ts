@@ -13,19 +13,29 @@ import {
 import { DiscoveryModule, DiscoveryService, Reflector } from '@nestjs/core'
 import type { Request, Response } from 'express'
 import type { HitLimitInfo, HitLimitOptions, HitLimitResult, HitLimitStore, ResolvedConfig, StoreResult } from '@joint-ops/hitlimit-types'
+import { ConfigError } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptOf, settleOnFinish, type FinishableResponse } from './core/refund.js'
-import { limiterControls, type LimiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions, type LimiterControls } from './core/controls.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { closeHook, wasDropped } from './core/queue.js'
 import { memoryStore } from './stores/memory.js'
 
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
+
 export const HITLIMIT_OPTIONS = 'HITLIMIT_OPTIONS'
 export const HITLIMIT_ROUTE_OPTIONS = 'HITLIMIT_ROUTE_OPTIONS'
+
+/** Options for `penalty` and `reward`. */
+export interface NestPointsOptions extends PointsOptions {
+  /** `'LoginController.login'`: that handler's own `@HitLimit()` counter. Default: the module counter. */
+  route?: string
+}
 
 export interface HitLimitModuleOptions extends HitLimitOptions<Request> {}
 
@@ -67,19 +77,19 @@ interface ReplyLike {
 interface ResponseWriter {
   header: HeaderSink<NestResponse>
   number(response: NestResponse, name: string, value: number): void
-  block(response: NestResponse, body: unknown): void
+  block(response: NestResponse, body: unknown, status?: number): void
 }
 
 const expressWriter: ResponseWriter = {
   header: (res, name, value) => { res.setHeader(name, value) },
   number: (res, name, value) => { res.setHeader(name, value) },
-  block: (res, body) => { res.status(429).json(body) }
+  block: (res, body, status = 429) => { res.status(status).json(body) }
 }
 
 const fastifyWriter: ResponseWriter = {
   header: (res, name, value) => { (res as unknown as ReplyLike).header(name, value) },
   number: (res, name, value) => { (res as unknown as ReplyLike).header(name, value) },
-  block: (res, body) => { (res as unknown as ReplyLike).code(429).send(body) }
+  block: (res, body, status = 429) => { (res as unknown as ReplyLike).code(status).send(body) }
 }
 
 // Express's res (and any Node ServerResponse) has setHeader; a FastifyReply does not
@@ -93,6 +103,9 @@ function defaultKeyFor(options: HitLimitOptions<Request>): (req: Request) => str
   const resolve = clientIpResolver(options.trustProxy, readHeader)
   return withIpv6Subnet(options.ipv6Subnet, (req) => resolve(req, req.socket?.remoteAddress))
 }
+
+// The client's own address for allowList / blockList entries that are addresses
+const addressFor = (options: HitLimitOptions<Request>) => listsNeedAddress(options) ? defaultKeyFor({ ...options, key: undefined, ipv6Subnet: false }) : undefined
 
 type GuardCheck = (request: Request, response: Response) => boolean | Promise<boolean>
 
@@ -123,14 +136,7 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
   const counter = simpleCounter(config)
   const fullPath = !!(config.tier && config.tiers) || !!config.ban || !!config.group || counter === null
   if (keyPrefix && fullPath) {
-    const baseKey = config.key
-    config = {
-      ...config,
-      key: (request: Request) => {
-        const key = baseKey(request)
-        return typeof key === 'string' ? keyPrefix + key : Promise.resolve(key).then(k => keyPrefix + k)
-      }
-    }
+    config = { ...config, keyPrefix }
   }
   const logger = config.logger
   const refunds = !!config.refundWhen
@@ -161,8 +167,8 @@ function createCheck(config: ResolvedConfig<Request>, defaultKey: (req: Request)
       for (const name in result.headers) writer.header(response, name, result.headers[name])
 
       if (!result.allowed) {
-        writer.block(response, result.body)
-        if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
+        writer.block(response, result.body, result.status)
+        if (!queued || !wasDropped(result)) logDenied(logger, result)
         return false
       }
 
@@ -325,7 +331,7 @@ class Limiters {
   constructor(private readonly options: HitLimitModuleOptions) {
     this.store = options.store ?? memoryStore()
     const defaultKey = defaultKeyFor(options)
-    const config = resolveConfig(options, this.store, defaultKey)
+    const config = resolveConfig(options, this.store, defaultKey, addressFor(options))
     this.defaultCheck = createCheck(config, defaultKey)
     this.limiters.push({ route: '', controls: limiterControls(config) })
   }
@@ -360,6 +366,25 @@ class Limiters {
     }
   }
 
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    const limiter = this.limiters.find(l => l.route === route)
+    // Counting nothing for an unknown route would let everything through
+    if (!limiter) return Promise.reject(new ConfigError(`consume(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls.consume(key, options)
+  }
+
+  points(method: 'penalty' | 'reward', keyOrRequest: string | Request, points: number | undefined, { route = '', tier }: NestPointsOptions = {}): Promise<void> {
+    const limiter = this.limiters.find(l => l.route === route)
+    if (!limiter) return Promise.reject(new ConfigError(`${method}(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls[method](keyOrRequest, points, { tier })
+  }
+
+  block(keyOrRequest: string | Request, duration: string | number | undefined, { route = '' }: { route?: string } = {}): Promise<void> {
+    const limiter = this.limiters.find(l => l.route === route)
+    if (!limiter) return Promise.reject(new ConfigError(`block(): no limiter for route '${route}'. Use 'Controller.handler' of a handler with @HitLimit(), after it has been built (the first request, or start-up with HitLimitModule).`))
+    return limiter.controls.block(keyOrRequest, duration)
+  }
+
   private resolveCheck(routeOptions: HitLimitRouteOptions | undefined, keyPrefix: string): GuardCheck {
     if (!routeOptions) return this.defaultCheck
     const { shared: _shared, ...options } = routeOptions
@@ -382,7 +407,8 @@ class Limiters {
     const config = resolveConfig(
       merged,
       options.store ?? this.store,
-      options.key ?? defaultKey
+      options.key ?? defaultKey,
+      addressFor(merged)
     )
     const check = createCheck(config, defaultKey, keyPrefix)
     if (keyPrefix) this.limiters.push({ route: keyPrefix.slice(0, -1), controls: limiterControls(config, keyPrefix) })
@@ -442,6 +468,35 @@ export class HitLimitGuard implements CanActivate {
    */
   reset(keyOrRequest: string | Request, route?: string): Promise<void> {
     return this.limiters.reset(keyOrRequest, route)
+  }
+
+  /**
+   * Counts the key on the module counter (or `route`'s) without a request. See
+   * {@link HitLimitService.consume}.
+   */
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    return this.limiters.consume(key, options, route)
+  }
+
+  /**
+   * Uses up points on the module counter (or `route`'s) without a request, for example after a
+   * failed login. An unknown `route` is a `ConfigError`. See {@link LimiterControls.penalty}.
+   */
+  penalty(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('penalty', keyOrRequest, points, options)
+  }
+
+  /** Gives points back on the module counter (or `route`'s). See {@link LimiterControls.reward}. */
+  reward(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('reward', keyOrRequest, points, options)
+  }
+
+  /**
+   * Refuses the key on the module counter (or `route`'s) for `duration` (default `ban.duration`),
+   * until `reset`. Needs the `ban` option. See {@link LimiterControls.block}.
+   */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { route?: string }): Promise<void> {
+    return this.limiters.block(keyOrRequest, duration, options)
   }
 
   canActivate(context: ExecutionContext): boolean | Promise<boolean> {
@@ -504,6 +559,37 @@ export class HitLimitService implements OnModuleInit {
    */
   reset(keyOrRequest: string | Request, route?: string): Promise<void> {
     return this.limiters.reset(keyOrRequest, route)
+  }
+
+  /**
+   * Counts the key on the module counter (or `route`'s) as the guard counts a request
+   * resolving to it, for code without a request (a queue consumer, a scheduled job), and says
+   * whether it is within the limit. Requests and `consume` share one count. An unknown `route`
+   * is a `ConfigError`. Options and semantics: {@link LimiterControls.consume}.
+   */
+  consume(key: string, options?: ConsumeOptions, route = ''): Promise<ConsumeResult> {
+    return this.limiters.consume(key, options, route)
+  }
+
+  /**
+   * Uses up points on the module counter (or `route`'s) without a request, for example after a
+   * failed login. An unknown `route` is a `ConfigError`. See {@link LimiterControls.penalty}.
+   */
+  penalty(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('penalty', keyOrRequest, points, options)
+  }
+
+  /** Gives points back on the module counter (or `route`'s). See {@link LimiterControls.reward}. */
+  reward(keyOrRequest: string | Request, points?: number, options?: NestPointsOptions): Promise<void> {
+    return this.limiters.points('reward', keyOrRequest, points, options)
+  }
+
+  /**
+   * Refuses the key on the module counter (or `route`'s) for `duration` (default `ban.duration`),
+   * until `reset`. Needs the `ban` option. See {@link LimiterControls.block}.
+   */
+  block(keyOrRequest: string | Request, duration?: string | number, options?: { route?: string }): Promise<void> {
+    return this.limiters.block(keyOrRequest, duration, options)
   }
 }
 

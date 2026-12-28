@@ -3,16 +3,19 @@ import { Elysia } from 'elysia'
 import * as elysiaModule from 'elysia'
 import type { HitLimitInfo, HitLimitOptions, StoreResult } from '@joint-ops/hitlimit-types'
 import { resolveConfig } from './core/config.js'
+import { listsNeedAddress } from './core/lists.js'
 import { simpleCounter } from './core/strategy.js'
 import { checkLimit } from './core/limiter.js'
 import { receiptBook, settle } from './core/refund.js'
-import { limiterControls } from './core/controls.js'
-import { logBlocked, logStoreError } from './core/log.js'
+import { limiterControls, type ConsumeOptions, type ConsumeResult, type PointsOptions } from './core/controls.js'
+import { logBlocked, logDenied, logStoreError } from './core/log.js'
 import { memoryStore } from './stores/memory.js'
 import { compileBlockedBody, STORE_ERROR_BODY } from './blocked-response.js'
 import { draftHeaders, type HeaderSink } from './core/headers.js'
 import { clientIpResolver, withIpv6Subnet } from './core/client-ip.js'
 import { signalHook, wasDropped } from './core/queue.js'
+
+export type { ConsumeOptions, ConsumeResult, PointsOptions }
 
 type ElysiaServer = { requestIP(request: Request): { address: string } | null }
 
@@ -57,6 +60,17 @@ type SetContext = { headers: Record<string, unknown>, status?: unknown }
 export interface ElysiaLimiterControls {
   get(keyOrContext: string | ElysiaHitLimitContext): Promise<HitLimitInfo | null>
   reset(keyOrContext: string | ElysiaHitLimitContext): Promise<void> | void
+  /**
+   * Counts the key as a request resolving to it would be counted, for code without a request,
+   * and says whether it is within the limit. Requests and `consume` share one count.
+   */
+  consume(key: string, options?: ConsumeOptions): Promise<ConsumeResult>
+  /** Uses up points without a request, for example after a failed login; see `LimiterControls.penalty`.  */
+  penalty(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
+  /** Gives points back; see `LimiterControls.reward`. */
+  reward(keyOrContext: string | ElysiaHitLimitContext, points?: number, options?: PointsOptions): Promise<void>
+  /** Refuses the key for `duration` (default `ban.duration`), until `reset`. Needs the `ban` option; see `LimiterControls.block`. */
+  block(keyOrContext: string | ElysiaHitLimitContext, duration?: string | number): Promise<void>
 }
 
 let instanceCounter = 0
@@ -129,7 +143,10 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
   const defaultKey = options.trustProxy === undefined
     ? withIpv6Subnet(options.ipv6Subnet, getDefaultKey)
     : (ctx: ElysiaHitLimitContext) => addressKey(ctx.request, ctx.server)
-  const config = resolveConfig(options, store, defaultKey)
+  // The client's own address for allowList / blockList entries that are addresses
+  const address = listsNeedAddress(options) ? addressKeyFor({ ...options, ipv6Subnet: false }) : undefined
+  const listAddress = address && ((ctx: ElysiaHitLimitContext) => address(ctx.request, ctx.server))
+  const config = resolveConfig(options, store, defaultKey, listAddress)
   // What the simple path counts with: the store itself unless cost or an algorithm needs more
   const counter = simpleCounter(config)
   const core = limiterControls(config)
@@ -138,7 +155,11 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
     typeof value === 'string' ? value : { request: value.request, server: value.server }
   const controls: ElysiaLimiterControls = {
     get: (keyOrContext) => core.get(toContext(keyOrContext)),
-    reset: (keyOrContext) => core.reset(toContext(keyOrContext))
+    reset: (keyOrContext) => core.reset(toContext(keyOrContext)),
+    consume: core.consume,
+    penalty: (keyOrContext, points, options) => core.penalty(toContext(keyOrContext), points, options),
+    reward: (keyOrContext, points, options) => core.reward(toContext(keyOrContext), points, options),
+    block: (keyOrContext, duration) => core.block(toContext(keyOrContext), duration)
   }
   // The plugin, with `hitlimit` in every handler's context and on the plugin object
   const base = () => new Elysia({ name: pluginName }).decorate('hitlimit', controls)
@@ -313,13 +334,14 @@ export function hitlimit(options: ElysiaHitLimitOptions = {}) {
         })
 
         if (!result.allowed) {
-          if (!queued || !wasDropped(result)) logBlocked(logger, result.info.key, result.info.limit, result.info.resetIn)
-          set.status = 429
+          if (!queued || !wasDropped(result)) logDenied(logger, result)
+          const status = result.status ?? 429
+          set.status = status
           const headers: Record<string, string> = { 'Content-Type': 'application/json' }
           for (const [k, v] of Object.entries(result.headers)) {
             if (v != null) headers[k] = String(v)
           }
-          return new Response(JSON.stringify(result.body), { status: 429, headers })
+          return new Response(JSON.stringify(result.body), { status, headers })
         }
         if (receipts !== null) receipts.keep(request, result)
       } catch (error) {

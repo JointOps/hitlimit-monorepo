@@ -1,0 +1,160 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="WebSocket Message Rate Limiting | hitlimit"
+  description="Limit how many messages a client may send over WebSocket: drop them, close the socket or answer yourself, with every store and algorithm, in order."
+  keywords="websocket rate limit, websocket message rate limiting, ws rate limit, bun websocket rate limit, hono websocket rate limit, limit websocket messages"
+>
+  <h1>WebSocket Messages</h1>
+
+  <p>New in 2.1. An HTTP limiter sees a WebSocket client once, when it connects. <code>limitMessages</code> limits the messages it sends after that. A message over the limit never reaches your handler; the others arrive in the order they were sent.</p>
+
+  <h2 id="usage">Usage</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`import { WebSocketServer } from 'ws'
+import { limitMessages } from '@joint-ops/hitlimit/ws'
+
+const wss = new WebSocketServer({ port: 8080 })
+
+limitMessages(wss, { limit: 20, window: '10s' })
+
+wss.on('connection', (socket) => {
+  socket.on('message', (data) => {
+    // only messages within the limit arrive here
+  })
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { limitMessages } from '@joint-ops/hitlimit-bun/ws'
+
+Bun.serve({
+  fetch: (req, server) => server.upgrade(req) ? undefined : new Response('Expected a WebSocket'),
+  websocket: limitMessages({ limit: 20, window: '10s' }, {
+    message(ws, message) {
+      // only messages within the limit arrive here
+      ws.send(message)
+    }
+  })
+})`}</code></pre>
+  </div>
+  </div>
+  <p>Connection attempts are ordinary HTTP requests: limit those with the adapter of the server that handles the upgrade.</p>
+
+  <h2 id="hono">Hono</h2>
+  <p>Wrap the function you give to <code>upgradeWebSocket</code>:</p>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit, limitMessages } from '@joint-ops/hitlimit/hono'
+
+app.get('/ws',
+  hitlimit({ limit: 10, window: '1m' }), // connections
+  upgradeWebSocket(limitMessages({ limit: 20, window: '10s' }, (c) => ({
+    onMessage(event, ws) { ws.send('got it') }
+  })))
+)`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit, limitMessages } from '@joint-ops/hitlimit-bun/hono'
+
+app.get('/ws',
+  hitlimit({ limit: 10, window: '1m' }), // connections
+  upgradeWebSocket(limitMessages({ limit: 20, window: '10s' }, (c) => ({
+    onMessage(event, ws) { ws.send('got it') }
+  })))
+)`}</code></pre>
+  </div>
+  </div>
+
+  <h2 id="on-limit">Over the limit</h2>
+  <table class="options-table">
+    <thead><tr><th>`onLimit`</th><th>What happens to a message over the limit</th></tr></thead>
+    <tbody>
+      <tr><td><code>'drop'</code> (default)</td><td>Nothing else: it is dropped</td></tr>
+      <tr><td><code>'close'</code></td><td>The socket is closed with code 1008</td></tr>
+      <tr><td><code>(socket, info) =&gt; void</code></td><td>Your function is called, for example to tell the client</td></tr>
+    </tbody>
+  </table>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`limitMessages(wss, {
+  limit: 20,
+  window: '10s',
+  onLimit: (socket, info) => {
+    socket.send(JSON.stringify({ error: 'slow down', retryIn: info.resetIn }))
+  }
+})`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`limitMessages({
+  limit: 20,
+  window: '10s',
+  onLimit: (ws, info) => {
+    ws.send(JSON.stringify({ error: 'slow down', retryIn: info.resetIn }))
+  }
+}, handlers)`}</code></pre>
+  </div>
+  </div>
+
+  <h2 id="options">Options</h2>
+  <p>The <a href="/docs/configuration/options">limiter's own options</a>: <code>algorithm</code>, <code>store</code>, <code>limits</code>, <code>tiers</code>, <code>ban</code>, <code>allowList</code>, <code>fallback</code> and so on. The functions get the socket instead of a request:</p>
+  <div data-runtime-content="node">
+  <table class="options-table">
+    <thead><tr><th>Option</th><th>Signature with `ws`</th><th>Default</th></tr></thead>
+    <tbody>
+      <tr><td><code>key</code></td><td><code>(socket, request) =&gt; string</code></td><td>The client address when the socket opened: all connections of a client share one count</td></tr>
+      <tr><td><code>cost</code></td><td>number or <code>(message, socket, request) =&gt; number</code></td><td>1. Use it to charge large or expensive messages more</td></tr>
+      <tr><td><code>skip</code></td><td><code>(message, socket, request) =&gt; boolean</code></td><td>-</td></tr>
+      <tr><td><code>limit</code></td><td>number or <code>(socket, request) =&gt; number</code></td><td>100</td></tr>
+    </tbody>
+  </table>
+  <p>With Hono the second value is the Context <code>c</code> instead of the upgrade request.</p>
+  </div>
+  <div data-runtime-content="bun">
+  <table class="options-table">
+    <thead><tr><th>Option</th><th>Signature on Bun.serve</th><th>Default</th></tr></thead>
+    <tbody>
+      <tr><td><code>key</code></td><td><code>(ws) =&gt; string</code></td><td><code>ws.remoteAddress</code>: all connections of a client share one count</td></tr>
+      <tr><td><code>cost</code></td><td>number or <code>(message, ws) =&gt; number</code></td><td>1. Use it to charge large or expensive messages more</td></tr>
+      <tr><td><code>skip</code></td><td><code>(message, ws) =&gt; boolean</code></td><td>-</td></tr>
+      <tr><td><code>limit</code></td><td>number or <code>(ws) =&gt; number</code></td><td>100</td></tr>
+    </tbody>
+  </table>
+  <p>Bun's WebSocket handlers do not get the upgrade request, so there is no <code>trustProxy</code> here (a <code>ConfigError</code>). Behind a proxy, put what you need in <code>server.upgrade(req, &#123; data &#125;)</code> and read it with <code>key: (ws) =&gt; ws.data.address</code>. With Hono, the functions also get the Context <code>c</code>, and <code>trustProxy</code> works.</p>
+  </div>
+  <p>A socket has no response, so <code>headers</code>, <code>response</code>, <code>blockResponse</code>, <code>queue</code>, <code>skipSuccessfulRequests</code>, <code>skipFailedRequests</code> and <code>isFailure</code> are a <code>ConfigError</code>.</p>
+  <p data-runtime-content="node">With <code>ws</code>, <code>limitMessages</code> returns <code>&#123; get, reset, consume, penalty, reward, block &#125;</code> for the keys messages are counted under.</p>
+
+  <h2 id="network-stores">With a network store</h2>
+  <p>Messages wait for the store's answer in order, and <code>close</code> is delivered after them.</p>
+  <ul>
+    <li><span data-runtime-inline="node"><strong><code>ws</code>:</strong> a socket with 100 undecided messages is paused until some are decided, so a flood stays in the network buffers.</span><span data-runtime-inline="bun"><strong>Bun.serve:</strong> sockets cannot be paused, so at most 10,000 messages or 16 MB per socket wait. More count as over the limit.</span></li>
+    <li><span data-runtime-inline="node"><strong>Hono:</strong> sockets cannot be paused, so at most 10,000 messages or 16 MB per socket wait. More count as over the limit.</span><span data-runtime-inline="bun"><strong>Hono:</strong> the same limits apply.</span></li>
+    <li>When the store fails, <code>onStoreError</code> decides per message; the default lets it through.</li>
+  </ul>
+
+  <h2 id="not-covered">Not covered</h2>
+  <p>Socket.IO<span data-runtime-inline="bun"> and Elysia's <code>ws</code></span> are not supported. Control frames (ping, pong) are not counted.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

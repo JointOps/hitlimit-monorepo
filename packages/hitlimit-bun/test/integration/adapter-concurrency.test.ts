@@ -82,6 +82,10 @@ for (const [name, driver] of Object.entries(drivers)) {
   describe(`concurrency on a blocked key: ${name}`, () => {
     for (const [scenario, options] of Object.entries(scenarios)) {
       it(`${scenario}: zero blocked requests admitted, every client sees its own count`, async () => {
+        // The limits use the default one-minute window. Do not start close to its edge: a rollover
+        // between the requests below starts a new count and the third request would be let through.
+        const msLeft = 60_000 - (Date.now() % 60_000)
+        if (msLeft < 2_500) await new Promise(resolve => setTimeout(resolve, msLeft + 50))
         const send = await driver(options())
         await send('attacker')
         await send('attacker')

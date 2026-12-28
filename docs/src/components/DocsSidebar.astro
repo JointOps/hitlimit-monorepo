@@ -1,4 +1,5 @@
 ---
+import Logo from './Logo.astro';
 import SearchModal from './SearchModal.astro';
 import {
   getNavigation,
@@ -9,6 +10,9 @@ import {
   RUNTIME_LABELS,
   RUNTIME_PACKAGES,
 } from '../config/navigation';
+
+// The layout renders the sidebar twice (mobile menu and desktop), so each logo needs its own id
+const { logoId } = Astro.props as { logoId: string };
 
 const currentPath = Astro.url.pathname;
 
@@ -51,21 +55,11 @@ const icons: Record<string, string> = {
     <div class="sidebar-header">
       <a href="/" class="sidebar-logo">
         <span class="logo-icon">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" class="" aria-hidden="true">
-            <defs>
-              <linearGradient id="hl-sidebar" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#00e5ff"/>
-                <stop offset="1" stop-color="#a855f7"/>
-              </linearGradient>
-            </defs>
-            <rect x="1" y="1" width="62" height="62" rx="15" fill="#0b0d12" stroke="#ffffff" stroke-opacity=".12"/>
-            <path d="M10 14.5H54" stroke="#ffffff" stroke-width="3.5" stroke-linecap="round"/>
-            <path d="M9 47H15.5L20.5 36L25.5 47H29.5L36 22.5H45L51 47H55" fill="none" stroke="url(#hl-sidebar)" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
+          <Logo id={logoId} />
         </span>
         <span class="logo-text">hitlimit</span>
       </a>
-      <span class="version-badge">v2.0.0</span>
+      <span class="version-badge">v2.1.0</span>
     </div>
 
     <!-- Search -->
@@ -211,7 +205,7 @@ const icons: Record<string, string> = {
     height: 1.75rem;
   }
 
-  .logo-icon svg {
+  .logo-icon :global(svg) {
     width: 1.75rem;
     height: 1.75rem;
   }

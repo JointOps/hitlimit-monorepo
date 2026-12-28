@@ -45,10 +45,10 @@ app.use(hitlimit({ store }))
 | Method or flag | Unlocks |
 |----------------|---------|
 | `hit(key, windowMs, limit, cost?)` + `reset(key)` | the default fixed window (required) |
-| `supportsCost: true` (and `hit` honouring `cost`, including 0 and refunds below 0) | `cost`, `skipSuccessfulRequests` / `skipFailedRequests`, `queue` |
+| `supportsCost: true` (and `hit` honouring `cost`, including 0 and refunds below 0) | `cost`, `penalty`, `reward`, `skipSuccessfulRequests` / `skipFailedRequests`, `queue` |
 | `peek(key)` | `limiter.get()`; with `supportsCost`: `limits` and the sliding window |
 | `hitSliding(...)` | a one-call sliding window (then `peek` is not needed for it) |
-| `hitBucket(...)` | `algorithm: 'token-bucket'` |
+| `hitBucket(...)` | `algorithm: 'token-bucket'` and `'leaky-bucket'` |
 | `isBanned` + `recordViolation` + `ban` | `ban`; `banExpiresAt(key)` adds the exact time left to `Retry-After`, and `hitWithBan` is an optional one-round-trip shortcut for the default fixed window |
 | `isSync: true` | lets adapters skip promises when `hit` always returns a plain value |
 | `shutdown()` | an optional hook to close connections and timers |
@@ -57,7 +57,7 @@ The exact contract of each method (what `cost: 0` returns, how refunds behave, w
 
 ## Other exports
 
-- **`HitLimitLogger`**: `{ debug, info, warn, error }`, each `(message, meta?)`. The `logger` option calls `info` on each 429, `warn` on store errors, bans and a switch to the fallback store, and `info` when the store recovers.
+- **`HitLimitLogger`**: `{ debug, info, warn, error }`, each `(message, meta?)`. The `logger` option calls `info` on each 429 and each request refused by `blockList`, `warn` on store errors, bans and a switch to the fallback store, and `info` when the store recovers.
 - **Errors**: `HitLimitError` (with a `code`), `ConfigError` (thrown at start-up for options that cannot work) and `StoreError`.
 - **Constants**: `DEFAULT_LIMIT` (`100`), `DEFAULT_WINDOW` (`'1m'`), `DEFAULT_WINDOW_MS` (`60000`), `DEFAULT_MESSAGE`.
 

@@ -217,6 +217,162 @@ export function describeControls(t: ControlsTestApi): void {
     }
   })
 
+  describe('consume', () => {
+    // A store whose every call fails, for onStoreError and fallback
+    const broken = (): HitLimitStore => {
+      const fail = () => { throw new Error('store down') }
+      return { supportsCost: true, isSync: true, hit: fail, peek: fail, hitBucket: fail, reset: fail }
+    }
+
+    it('counts the key: allowed until the limit, then refused', async () => {
+      const l = make({ limit: 3, window: '1m' })
+      const results = []
+      for (let i = 0; i < 4; i++) results.push(await l.consume('u1'))
+      expect(results.map(r => r.allowed)).toEqual([true, true, true, false])
+      expect(results.map(r => r.info!.remaining)).toEqual([2, 1, 0, 0])
+      for (const r of results) expect(r.info).toMatchObject({ limit: 3, resetIn: 60, resetAt: START + 60_000, key: 'u1' })
+    })
+
+    it('a request and consume with the same key share one count, in both orders', async () => {
+      const l = make({ limit: 3, window: '1m' })
+      await l.hit()
+      expect((await l.consume('u1')).info!.remaining).toBe(1)
+      expect((await l.hit()).info.remaining).toBe(0)
+      expect((await l.consume('u1')).allowed).toBe(false)
+      expect((await l.hit()).allowed).toBe(false)
+    })
+
+    it('two keys are counted apart', async () => {
+      const l = make({ limit: 1 })
+      expect((await l.consume('a')).allowed).toBe(true)
+      expect((await l.consume('b')).allowed).toBe(true)
+      expect((await l.consume('a')).allowed).toBe(false)
+    })
+
+    it('cost: counts what is passed; default is the limiter\'s static cost', async () => {
+      const l = make({ limit: 5 })
+      expect((await l.consume('u1', { cost: 2 })).info).toMatchObject({ remaining: 3, cost: 2 })
+      expect(await l.get('u1')).toMatchObject({ remaining: 3 })
+      // More than what is left: refused, nothing counted
+      expect((await l.consume('u1', { cost: 4 })).allowed).toBe(false)
+      expect((await l.consume('u1', { cost: 3 })).info!.remaining).toBe(0)
+
+      const fixed = make({ limit: 10, cost: 3 })
+      expect((await fixed.consume('u1')).info!.remaining).toBe(7)
+      expect((await fixed.consume('u1', { cost: 1 })).info!.remaining).toBe(6)
+    })
+
+    it('a cost that is not a whole number of at least 1 is a ConfigError, before anything is counted', async () => {
+      const l = make({ limit: 5 })
+      for (const cost of [0, -1, 1.5, NaN, Infinity, '2' as unknown as number]) {
+        await expect(l.consume('u1', { cost })).rejects.toThrow(ConfigError)
+      }
+      await expect(l.consume('u1', { cost: 0 })).rejects.toThrow('consume(): cost must be a whole number of at least 1 (got 0)')
+      expect(await l.get('u1')).toBeNull()
+    })
+
+    it('never runs key, skip, tier or a cost function, and reports against the top-level limit', async () => {
+      const boom = () => { throw new Error('needs a request') }
+      const l = make({ limit: 4, key: boom, skip: boom, cost: boom, tiers: { pro: { limit: 50 } }, tier: boom })
+      expect((await l.consume('u1')).info).toMatchObject({ limit: 4, remaining: 3 })
+    })
+
+    it('get sees the count and reset clears it', async () => {
+      const l = make({ limit: 3 })
+      await l.consume('u1')
+      await l.consume('u1')
+      expect(await l.get('u1')).toMatchObject({ remaining: 1 })
+      await l.reset('u1')
+      expect(await l.get('u1')).toBeNull()
+      expect((await l.consume('u1')).info!.remaining).toBe(2)
+    })
+
+    it('sliding window: the weighted estimate, shared with requests', async () => {
+      const l = make({ limit: 10, window: '1m', algorithm: 'sliding-window' })
+      at(30_000)
+      await l.hit({ user: 'u1' }, 6)
+      at(90_000) // 6 * 0.5 = 3 still weighs
+      expect((await l.consume('u1')).info).toMatchObject({ limit: 10, remaining: 6 })
+      expect(await l.get('u1')).toMatchObject({ remaining: 6 })
+    })
+
+    it('token bucket: takes a token, refused when the bucket is empty', async () => {
+      const l = make({ limit: 2, window: '2s', algorithm: 'token-bucket' })
+      expect((await l.consume('u1')).allowed).toBe(true)
+      expect((await l.consume('u1')).allowed).toBe(true)
+      expect((await l.consume('u1')).allowed).toBe(false)
+      advance(1_000)
+      expect((await l.consume('u1')).allowed).toBe(true)
+    })
+
+    it('limits: every rule counts; the answer names the rule with the least left', async () => {
+      const l = make({ limits: [{ limit: 2, window: '1s', name: 'second' }, { limit: 3, window: '1m', name: 'minute' }] })
+      expect((await l.consume('u1')).info).toMatchObject({ limit: 2, remaining: 1, policy: 'second' })
+      expect((await l.consume('u1')).allowed).toBe(true)
+      expect((await l.consume('u1')).info).toMatchObject({ policy: 'second', remaining: 0 })
+      at(1_000)
+      expect((await l.consume('u1')).info).toMatchObject({ limit: 3, remaining: 0, policy: 'minute' })
+      expect((await l.consume('u1')).allowed).toBe(false)
+    })
+
+    it('ban: violations by consume ban the key; consume is then refused and get reports it', async () => {
+      const l = make({ limit: 1, ban: { threshold: 2, duration: '1h' } })
+      expect((await l.consume('u1')).allowed).toBe(true)
+      expect((await l.consume('u1')).info!.banned).toBeUndefined()
+      const banning = await l.consume('u1')
+      expect(banning).toMatchObject({ allowed: false, info: { banned: true, resetIn: 3600 } })
+      advance(60_001)
+      expect(await l.consume('u1')).toMatchObject({ allowed: false, info: { banned: true, remaining: 0 } })
+      expect(await l.get('u1')).toMatchObject({ banned: true, remaining: 0 })
+      // A request with the same key is banned too
+      expect((await l.hit()).info.banned).toBe(true)
+    })
+
+    it('a static group adds its prefix, as for a request', async () => {
+      const l = make({ limit: 3, group: 'api' })
+      await l.hit()
+      expect((await l.consume('u1')).info).toMatchObject({ key: 'group:api:u1', group: 'api', remaining: 1 })
+    })
+
+    it('a store that fails: allowed with no info by default', async () => {
+      const l = make({ limit: 3, store: broken() })
+      expect(await l.consume('u1')).toEqual({ allowed: true, info: null })
+    })
+
+    it('onStoreError passed to consume decides, and receives the error and the key', async () => {
+      const l = make({ limit: 3, store: broken() })
+      const seen: Array<[string, string]> = []
+      const deny = await l.consume('u1', { onStoreError: (error, key) => { seen.push([error.message, key]); return 'deny' } })
+      expect(deny).toEqual({ allowed: false, info: null })
+      expect(seen).toEqual([['store down', 'u1']])
+      expect(await l.consume('u1', { onStoreError: async () => 'allow' })).toEqual({ allowed: true, info: null })
+    })
+
+    it('a limiter with its own onStoreError: consume needs one of its own (that handler takes a request)', async () => {
+      const l = make({ limit: 3, onStoreError: () => 'deny' })
+      await expect(l.consume('u1')).rejects.toThrow(ConfigError)
+      await expect(l.consume('u1')).rejects.toThrow('consume() cannot call the onStoreError option')
+      expect(await l.get('u1')).toBeNull()
+      expect((await l.consume('u1', { onStoreError: () => 'deny' })).allowed).toBe(true)
+    })
+
+    it('fallback: keeps counting in memory while the store fails', async () => {
+      const l = make({ limit: 2, store: broken(), fallback: true })
+      const first = await l.consume('u1')
+      expect(first).toMatchObject({ allowed: true, info: { remaining: 1, fallback: true } })
+      expect((await l.consume('u1')).allowed).toBe(true)
+      expect((await l.consume('u1')).allowed).toBe(false)
+    })
+
+    it('a custom store without cost support: ConfigError for a cost above 1', async () => {
+      const inner = memoryStore()
+      const store: HitLimitStore = { hit: (k, w, l) => inner.hit(k, w, l), peek: (k) => inner.peek!(k), reset: (k) => inner.reset(k) }
+      const l = make({ limit: 5 }, store)
+      expect((await l.consume('u1')).info!.remaining).toBe(4)
+      await expect(l.consume('u1', { cost: 2 })).rejects.toThrow('consume() with a cost needs a store that supports the cost argument on hit()')
+    })
+  })
+
   describe('IPv6 address strings with the default key', () => {
     type IpReq = { ip: string }
     const group = (ip: string, bits: number) => ip.startsWith('2001:db8:abcd:12') ? `2001:db8:abcd:1200::/${bits}` : ip
@@ -239,6 +395,12 @@ export function describeControls(t: ControlsTestApi): void {
 
       await l.reset('2001:db8:abcd:12ff::1')
       expect(await l.get('2001:db8:abcd:1200::/56')).toBeNull()
+    })
+
+    it('consume counts a raw address under its network, with the requests from it', async () => {
+      const l = makeDefault({})
+      await checkLimit(l.config, { ip: '2001:db8:abcd:12ff::1' })
+      expect((await l.consume('2001:db8:abcd:12aa::7')).info).toMatchObject({ key: '2001:db8:abcd:1200::/56', remaining: 3 })
     })
 
     it('IPv4 addresses and keys that are not addresses are used as they are', async () => {

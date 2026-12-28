@@ -1,0 +1,107 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+---
+
+<DocsLayout
+  title="Memcached Rate Limit Store | hitlimit"
+  description="Rate limit across servers with Memcached: one atomic increment for the fixed window, compare-and-swap for sliding window, token bucket and bans."
+  keywords="memcached rate limit, memcached rate limiter, memcache rate limiting, memcached incr rate limit, distributed rate limit memcached"
+>
+  <h1>Memcached Store</h1>
+
+  <p>New in 2.1. The Memcached store counts on one Memcached server through a <code>memcache-client</code> client you already have. A fixed-window request is one atomic <code>incr</code> (plus an <code>add</code> when it starts a window); everything else uses compare-and-swap (<code>gets</code> and <code>cas</code>).</p>
+
+  <h2 id="installation">Installation</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`npm install memcache-client`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`bun add memcache-client`}</code></pre>
+  </div>
+  </div>
+
+  <h2 id="usage">Usage</h2>
+  <div data-runtime-content="node">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit'
+import { memcachedStore } from '@joint-ops/hitlimit/stores/memcached'
+import { MemcacheClient } from 'memcache-client'
+
+const client = new MemcacheClient({ server: '127.0.0.1:11211' })
+
+app.use(hitlimit({
+  limit: 100,
+  window: '1m',
+  store: memcachedStore({ client })
+}))`}</code></pre>
+  </div>
+  </div>
+  <div data-runtime-content="bun">
+  <div class="code-block">
+    <pre><code>{`import { hitlimit } from '@joint-ops/hitlimit-bun'
+import { memcachedStore } from '@joint-ops/hitlimit-bun/stores/memcached'
+import { MemcacheClient } from 'memcache-client'
+
+const client = new MemcacheClient({ server: '127.0.0.1:11211' })
+
+Bun.serve({
+  fetch: hitlimit({
+    limit: 100,
+    window: '1m',
+    store: memcachedStore({ client })
+  }, () => new Response('Hello'))
+})`}</code></pre>
+  </div>
+  </div>
+  <p>The store never closes your client.</p>
+
+  <h2 id="options">Options</h2>
+  <table class="options-table">
+    <thead><tr><th>Option</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td><code>client</code></td><td>MemcacheClient</td><td>-</td><td><strong>Required.</strong> A client from the <code>memcache-client</code> package, connected to <strong>one</strong> server</td></tr>
+      <tr><td><code>keyPrefix</code></td><td>string</td><td>'hitlimit:'</td><td>Prefix of every key: at most 100 printable ASCII characters, no spaces</td></tr>
+      <tr><td><code>timeout</code></td><td>number (ms)</td><td>2000</td><td>How long a call may take before it fails with a <code>StoreError</code>, which <code>onStoreError</code> or <code>fallback</code> then handles</td></tr>
+    </tbody>
+  </table>
+
+  <h2 id="one-server">One server only</h2>
+  <p><code>memcache-client</code> picks one of its servers at random for each command, so with several servers the counts would be split between them. The store refuses such a client with a <code>ConfigError</code>. Mirrored or sharded setups need a proxy that presents one address; that has not been tested.</p>
+
+  <h2 id="how-it-works">How it works</h2>
+  <ul>
+    <li><strong>Fixed window:</strong> the count and the end of the window are packed in one number, so <code>incr</code> changes the count and returns both in one step.</li>
+    <li><strong>Sliding window, token bucket, bans, violations and refunds:</strong> read with <code>gets</code>, write with <code>cas</code>, and try again when another process was faster. Requests for one key that arrive together in one process are applied in order and stored with one write.</li>
+    <li><strong>Keys:</strong> a key that Memcached cannot hold (spaces, control characters, not ASCII, or longer than 140 characters) is stored under its SHA-256 hash.</li>
+    <li><strong>Windows longer than 30 days</strong> work: Memcached reads such expiry times as dates, which the store takes into account.</li>
+    <li><strong>Features:</strong> <code>cost</code>, <code>peek</code>, bans, the sliding window (<code>hitSliding</code>), the token bucket (<code>hitBucket</code>), <code>penalty</code> and <code>reward</code>, like the other built-in stores.</li>
+  </ul>
+
+  <h2 id="limits">Limits and caveats</h2>
+  <ul>
+    <li><strong>Memcached can forget.</strong> A restart clears every count and ban, and a server that runs out of memory evicts items early: the client then starts again from zero. Give it enough memory, or choose a store that persists if a lost ban matters.</li>
+    <li><strong>The app's clock.</strong> This store cannot read the server's clock while counting, so windows, bans and refills follow the clock of the process that handles the request. When two app servers' clocks differ, window edges shift by that difference: keep them synchronized (NTP).</li>
+    <li><strong>Slower than Redis under contention.</strong> Except for the fixed window, several processes hitting one key at the same moment retry against each other. After 50 tries the call fails with a <code>StoreError</code>, never with a wrong count.</li>
+    <li><strong>The client library.</strong> <code>memcache-client</code> is the only one we found that returns exact counts and the <code>cas</code> token; its last release was in October 2023.</li>
+  </ul>
+
+  <h2 id="testing-status">Testing Status</h2>
+  <p>The store's tests run on <span data-runtime-inline="node">Node.js</span><span data-runtime-inline="bun">Bun</span> against Memcached 1.6 with <code>memcache-client</code> 1.0.5. Hosted services such as ElastiCache have not been tested.</p>
+</DocsLayout>
+
+
+<style>
+  .options-table { width: 100%; margin: 1.5rem 0; border-collapse: collapse; border: 1px solid var(--color-border); border-radius: 0.75rem; overflow: hidden; }
+  .options-table th { background: var(--color-bg-surface); text-align: left; padding: 0.75rem 1rem; font-size: 0.875rem; color: var(--color-text-muted); border-bottom: 1px solid var(--color-border); }
+  .options-table td { padding: 0.75rem 1rem; border-bottom: 1px solid var(--color-border); color: var(--color-text-secondary); }
+  .options-table tr:last-child td { border-bottom: none; }
+  .options-table code { background: var(--color-bg-elevated); color: var(--color-accent); padding: 0.2em 0.4em; border-radius: 4px; font-size: 0.875em; }
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-header { padding: 0.5rem 1rem; border-bottom: 1px solid var(--color-border); background: var(--color-bg-elevated); }
+  .code-label { font-size: 0.75rem; color: var(--color-text-muted); font-family: var(--font-mono); }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>

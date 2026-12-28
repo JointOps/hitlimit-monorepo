@@ -142,6 +142,10 @@ const scenarios: Record<string, () => HitLimitOptions<any>> = {
 
 describe.each(Object.entries(drivers))('concurrency on a blocked key: %s', (_name, driver) => {
   it.each(Object.entries(scenarios))('%s: zero blocked requests admitted, every client sees its own count', async (_scenario, options) => {
+    // The limits use the default one-minute window. Do not start close to its edge: a rollover
+    // between the requests below starts a new count and the third request would be let through.
+    const msLeft = 60_000 - (Date.now() % 60_000)
+    if (msLeft < 2_500) await new Promise(resolve => setTimeout(resolve, msLeft + 50))
     const send = await driver(options(), userOf)
     // the attacker uses up its limit of 2
     await send('attacker')

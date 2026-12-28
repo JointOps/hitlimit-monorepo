@@ -1,4 +1,4 @@
-// limiter.get(keyOrReq) / limiter.reset(keyOrReq) through every Bun adapter.
+// limiter.get(keyOrReq) / limiter.reset(keyOrReq) / limiter.consume(key) through every Bun adapter.
 import { describe, it, expect } from 'bun:test'
 import { Elysia } from 'elysia'
 import { Hono } from 'hono'
@@ -13,6 +13,7 @@ const server = { requestIP: () => ({ address: '9.9.9.9', family: 'IPv4', port: 1
 interface Controls {
   get(keyOrReq: any, server?: any): Promise<HitLimitInfo | null>
   reset(keyOrReq: any, server?: any): Promise<void> | void
+  consume(key: string, options?: { cost?: number }): Promise<{ allowed: boolean; info: HitLimitInfo | null }>
 }
 interface Started {
   send: () => Promise<number>
@@ -126,6 +127,18 @@ for (const [name, driver] of Object.entries(drivers)) {
         expect(await controls.get('client')).toBeNull()
         expect(await send()).toBe(200)
       }
+    })
+
+    it('consume(key) counts in the same count as the requests', async () => {
+      const { send, controls } = start({ limit: 3, window: '1m', group: 'api', key: () => 'client' })
+      await send()
+      expect(await controls.consume('client')).toMatchObject({ allowed: true, info: { limit: 3, remaining: 1, key: 'group:api:client' } })
+      expect(await controls.consume('client')).toMatchObject({ allowed: true, info: { remaining: 0 } })
+      expect(await send()).toBe(429)
+      expect(await controls.consume('client')).toMatchObject({ allowed: false, info: { remaining: 0 } })
+      expect(await controls.get('client')).toMatchObject({ remaining: 0 })
+      await controls.reset('client')
+      expect(await controls.consume('client', { cost: 2 })).toMatchObject({ allowed: true, info: { remaining: 1 } })
     })
 
     it('get on a store without peek throws a ConfigError when called', async () => {

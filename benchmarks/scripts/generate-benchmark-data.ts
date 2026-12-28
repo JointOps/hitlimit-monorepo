@@ -1169,7 +1169,7 @@ function generateSuiteComparisons(data: OutputJson, id: 'upstash' | 'cluster'): 
   }
   lines.push('')
   lines.push(id === 'upstash'
-    ? 'Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit sends one request per call.'
+    ? 'Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit does the same since 2.1 (2.0.0 sends one request per call).'
     : 'Store level, 10,000 unique IPs, ops/sec, 3-master Redis Cluster on the same machine, both through an ioredis Cluster client.')
   return lines.join('\n')
 }
@@ -1492,7 +1492,7 @@ function suiteComparisonChart(data: OutputJson, runtime: Runtime, id: 'upstash' 
         title: `${RUNTIME_LABEL[runtime]}: hitlimit upstashStore vs @upstash/ratelimit`,
         subtitle: 'Store level, 10,000 unique IPs, local Upstash-compatible REST front',
         panels,
-        footnote: 'ops/sec, higher is better. Bars start at 0; each panel has its own scale. @upstash/redis auto-pipelines by default, batching calls in flight into fewer HTTP requests; hitlimit sends one request per call. Real Upstash adds a round-trip to a region.',
+        footnote: 'ops/sec, higher is better. Bars start at 0; each panel has its own scale. @upstash/redis auto-pipelines by default, batching calls in flight into fewer HTTP requests; hitlimit does the same since 2.1 (2.0.0 sends one request per call). Real Upstash adds a round-trip to a region.',
       }
     : {
         id: `${runtime}-cluster`,

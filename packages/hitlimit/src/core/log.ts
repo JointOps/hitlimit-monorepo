@@ -1,4 +1,4 @@
-import type { HitLimitLogger } from '@joint-ops/hitlimit-types'
+import type { HitLimitLogger, HitLimitResult } from '@joint-ops/hitlimit-types'
 
 // Logger calls. These run only on the blocked path, the store-error path and when a
 // ban is applied, never for an allowed request. A logger that throws (or returns a
@@ -22,6 +22,16 @@ export function logBlocked(logger: HitLimitLogger | undefined, key: string, limi
   if (logger !== undefined) call(logger, 'info', 'hitlimit: limit exceeded', { key, limit, resetIn })
 }
 
+/**
+ * A request denied on the full path: `logBlocked` for a 429, or
+ * `info('hitlimit: refused by blockList', { key })` for a request on `blockList`.
+ */
+export function logDenied(logger: HitLimitLogger | undefined, { info, status }: HitLimitResult): void {
+  if (logger === undefined) return
+  if (status === undefined || status === 429) logBlocked(logger, info.key, info.limit, info.resetIn)
+  else call(logger, 'info', 'hitlimit: refused by blockList', { key: info.key })
+}
+
 /** `warn('hitlimit: store error', { error, action })` whenever `onStoreError` decided */
 export function logStoreError(logger: HitLimitLogger | undefined, error: unknown, action: 'allow' | 'deny'): void {
   if (logger !== undefined) call(logger, 'warn', 'hitlimit: store error', { error, action })
@@ -40,6 +50,11 @@ export function logFallback(logger: HitLimitLogger | undefined, error: unknown, 
 /** `info('hitlimit: store recovered, counting on it again', {})`, once per recovery */
 export function logRecovered(logger: HitLimitLogger | undefined): void {
   if (logger !== undefined) call(logger, 'info', 'hitlimit: store recovered, counting on it again', {})
+}
+
+/** A `warn` about something beside the request's own answer (a hook, an extra store call) */
+export function logHook(logger: HitLimitLogger | undefined, message: string, meta: Record<string, any>): void {
+  if (logger !== undefined) call(logger, 'warn', message, meta)
 }
 
 // Set-up warnings printed with console.warn (no logger configured), once per process each

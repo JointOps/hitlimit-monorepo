@@ -50,31 +50,54 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
   <div class="code-block">
     <pre><code><span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_hits (
-  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  `key` <span class="str">VARBINARY(1020) NOT NULL PRIMARY KEY</span>,
   count <span class="str">INT NOT NULL DEFAULT 1</span>,
   reset_at <span class="str">BIGINT NOT NULL</span>
 ) ENGINE=InnoDB
 
 <span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_bans (
-  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  `key` <span class="str">VARBINARY(1020) NOT NULL PRIMARY KEY</span>,
   expires_at <span class="str">BIGINT NOT NULL</span>
 ) ENGINE=InnoDB
 
 <span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_violations (
-  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  `key` <span class="str">VARBINARY(1020) NOT NULL PRIMARY KEY</span>,
   count <span class="str">INT NOT NULL DEFAULT 1</span>,
   reset_at <span class="str">BIGINT NOT NULL</span>
 ) ENGINE=InnoDB
 
 <span class="cm">-- token buckets (hitBucket); added in 2.0, created next to existing tables on upgrade</span>
 <span class="kw">CREATE TABLE IF NOT EXISTS</span> hitlimit_buckets (
-  `key` <span class="str">VARCHAR(255) NOT NULL PRIMARY KEY</span>,
+  `key` <span class="str">VARBINARY(1020) NOT NULL PRIMARY KEY</span>,
   tokens <span class="str">DOUBLE NOT NULL</span>,
   updated_at <span class="str">DOUBLE NOT NULL</span>,
   expires_at <span class="str">BIGINT NOT NULL</span>,
   allowed <span class="str">BOOLEAN NOT NULL DEFAULT TRUE</span>
 ) ENGINE=InnoDB</code></pre>
   </div>
+
+  <h2 id="keys">Keys</h2>
+
+  <ul>
+    <li><strong>Compared byte for byte (since 2.1):</strong> <code>A</code> and <code>a</code>, <code>é</code> and <code>e</code>, and a key with a trailing space are separate keys. In 2.0 the key column used the server's default collation, which on MySQL 8 is case- and accent-insensitive, so such keys shared one count and one ban.</li>
+    <li><strong>Length:</strong> at most 1020 bytes of UTF-8 (1020 ASCII characters, 255 four-byte characters such as emoji). A longer key is refused with a <code>StoreError</code> before anything is sent.</li>
+    <li><strong>Reading the table yourself:</strong> the key column is binary; use <code>CAST(`key` AS CHAR)</code>. Every process should connect with the same character set (<code>utf8mb4</code>, the <code>mysql2</code> default).</li>
+  </ul>
+
+  <h2 id="upgrading-from-2-0">Upgrading tables created by 2.0</h2>
+
+  <p>When the store starts (without <code>skipTableCreation</code>), it converts a 2.0 key column to <code>VARBINARY(1020)</code> with one <code>ALTER TABLE</code> per table. Rows, counts and bans are kept. What to know before you deploy:</p>
+
+  <ul>
+    <li>The database user needs the <code>ALTER</code> privilege. If the conversion is refused, the store keeps working on the old column and logs one warning with the statements to run.</li>
+    <li>Each <code>ALTER</code> copies its table, and writes to that table wait meanwhile, in every process. An <code>ALTER</code> that waits behind an open transaction on that table (a long backup, for example) holds up every other statement on it, so upgrade outside backup windows.</li>
+    <li>A count or ban recorded under one spelling stays with that exact spelling: a ban stored as <code>Alice</code> no longer applies to <code>alice</code>.</li>
+    <li>A table whose key column is not <code>utf8mb4</code> (a <code>latin1</code> database, for example) is first converted with <code>ALTER TABLE ... CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_bin</code>, which converts every text column of that table. Restart every process that was already connected when that happened: until then it counts keys with non-ASCII characters on a separate row and does not see their bans. Tables that were already <code>utf8mb4</code>, and ASCII keys, are not affected.</li>
+    <li>Only a <code>VARCHAR</code> or <code>CHAR</code> key column of at most 255 characters is converted. A column you changed yourself is left alone, with a warning at every start.</li>
+    <li>With <code>skipTableCreation: true</code> nothing is converted. Run, for each of the four tables: <code>ALTER TABLE &lt;table&gt; MODIFY `key` VARBINARY(1020) NOT NULL</code> (and the <code>CONVERT TO</code> statement above first if the column is not <code>utf8mb4</code>).</li>
+    <li>While a table still has the 2.0 <code>VARCHAR(255)</code> column, a key of more than 255 characters and at most 1020 bytes is not refused by the store: a strict server rejects the write, and a server without strict <code>sql_mode</code> cuts the key onto another key's row.</li>
+    <li>The conversion is tested on MySQL 8.4 only.</li>
+  </ul>
 
   <h2 id="mysql-vs-postgres">MySQL vs PostgreSQL</h2>
 

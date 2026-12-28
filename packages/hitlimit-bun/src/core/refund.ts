@@ -69,8 +69,9 @@ function giveBack(config: ResolvedConfig<any>, receipt: Receipt): Promise<void> 
       }
     } else {
       const counter = counterFor(config)
-      if (config.limits) {
-        config.limits.forEach((rule, i) => {
+      const rules = receipt.rules !== undefined ? receipt.rules : config.limits
+      if (rules) {
+        rules.forEach((rule, i) => {
           if (fixed && now >= receipt.resetAt[i]) return
           pending.push(counter.refund(ruleKey(receipt.key, rule), rule.windowMs, rule.limit, receipt.cost, receipt.at, receipt.windows?.[i]))
         })

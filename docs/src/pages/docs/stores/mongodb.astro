@@ -7,7 +7,7 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
 
 <DocsLayout
   title="MongoDB Rate Limiting Store | hitlimit"
-  description="Distributed rate limiting on MongoDB: atomic findOneAndUpdate upserts and TTL indexes for cleanup, with notes on Atlas and on Bun's TLS issues."
+  description="Distributed rate limiting on MongoDB: atomic findOneAndUpdate upserts and TTL indexes for cleanup, with notes on Atlas and on Bun."
   keywords="mongodb rate limit, mongodb rate limiter, mongodb throttle, nosql rate limit, mongoose rate limit, mongodb atlas rate limit, mongodb findOneAndUpdate rate limit, mongodb ttl index, bun mongodb rate limit, node mongodb rate limit, distributed rate limiting mongodb, mongodb api protection"
 >
   <h1>MongoDB Store</h1>
@@ -98,16 +98,11 @@ import BenchmarkNote from '../../../components/BenchmarkNote.astro';
   <h2 id="bun-compatibility">Bun Compatibility</h2>
 
   <p>
-    The <code>mongodb</code> 6.x driver is pure JavaScript and works with Bun, but there are known issues
-    to be aware of:
+    The <code>mongodb</code> driver works with Bun. Older Bun releases failed TLS handshakes with MongoDB
+    Atlas (Bun issues #17913 and #24374, closed as fixed in 2026) and had a reported memory leak with the
+    driver (#24118, closed in January 2026). We have not tested MongoDB over TLS on Bun: test your setup
+    before production.
   </p>
-
-  <ul>
-    <li><strong>TLS connections may fail</strong> — MongoDB Atlas and other TLS-enabled connections can fail under Bun due to TLS handling differences (Bun issues #17913, #24374). Use localhost or non-TLS connections for Bun.</li>
-    <li><strong>Memory leaks</strong> — Some users report ~8-12MB/hr memory growth with the MongoDB driver on Bun (issue #24118).</li>
-  </ul>
-
-  <p><strong>Recommendation:</strong> For production MongoDB with TLS, use Node.js. For localhost/non-TLS development or testing, Bun works reliably. Node.js has no such limitations.</p>
   </div>
 
   <h2 id="characteristics">Characteristics</h2>

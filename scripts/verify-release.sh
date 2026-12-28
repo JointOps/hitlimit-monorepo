@@ -32,8 +32,8 @@ else
     VERSION=$(cat VERSION | tr -d '\n')
     echo -e "  ${GREEN}✓${NC} Version: $VERSION"
 
-    if [[ ! $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        echo -e "${RED}Invalid version format (must be X.Y.Z)${NC}"
+    if [[ ! $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+        echo -e "${RED}Invalid version format (must be X.Y.Z or X.Y.Z-rc.N)${NC}"
         ERRORS=$((ERRORS + 1))
     fi
 fi

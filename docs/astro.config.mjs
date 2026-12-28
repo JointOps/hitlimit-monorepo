@@ -1,5 +1,6 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import mdx from '@astrojs/mdx';
 import expressiveCode from 'astro-expressive-code';
@@ -30,5 +31,12 @@ export default defineConfig({
   ],
   vite: {
     plugins: [tailwindcss()],
+    resolve: {
+      // The landing page demo runs the library itself, straight from this repository's source
+      alias: {
+        '@joint-ops/hitlimit/web': fileURLToPath(new URL('../packages/hitlimit/src/web.ts', import.meta.url)),
+        '@joint-ops/hitlimit-types': fileURLToPath(new URL('../packages/types/src/index.ts', import.meta.url)),
+      },
+    },
   },
 });

@@ -1,6 +1,7 @@
-// limiter.get(keyOrReq) / limiter.reset(keyOrReq) through every Node adapter: reading does
-// not count, unknown keys are null, reset clears, and a request resolves the same key the
-// middleware used (default key, group prefix included).
+// limiter.get(keyOrReq) / limiter.reset(keyOrReq) / limiter.consume(key) through every Node
+// adapter: reading does not count, unknown keys are null, reset clears, a request resolves the
+// same key the middleware used (default key, group prefix included), and consume shares the
+// middleware's count.
 import 'reflect-metadata'
 import { describe, it, expect, afterEach } from 'vitest'
 import http from 'http'
@@ -25,6 +26,7 @@ import type { HitLimitInfo, HitLimitStore } from '@joint-ops/hitlimit-types'
 interface Controls {
   get(keyOrReq: any): Promise<HitLimitInfo | null>
   reset(keyOrReq: any): Promise<void> | void
+  consume(key: string, options?: { cost?: number }): Promise<{ allowed: boolean; info: HitLimitInfo | null }>
 }
 interface Started {
   /** One request; resolves to the status */
@@ -183,6 +185,18 @@ describe.each(Object.entries(drivers))('get / reset: %s', (_name, driver) => {
     }
   })
 
+  it('consume(key) counts in the same count as the requests', async () => {
+    const { send, controls } = await start({ limit: 3, window: '1m', group: 'api', key: () => 'client' })
+    await send()
+    expect(await controls.consume('client')).toMatchObject({ allowed: true, info: { limit: 3, remaining: 1, key: 'group:api:client' } })
+    expect(await controls.consume('client')).toMatchObject({ allowed: true, info: { remaining: 0 } })
+    expect(await send()).toBe(429)
+    expect(await controls.consume('client')).toMatchObject({ allowed: false, info: { remaining: 0 } })
+    expect(await controls.get('client')).toMatchObject({ remaining: 0 })
+    await controls.reset('client')
+    expect(await controls.consume('client', { cost: 2 })).toMatchObject({ allowed: true, info: { remaining: 1 } })
+  })
+
   it('get on a store without peek throws a ConfigError when called', async () => {
     const inner = memoryStore()
     const store: HitLimitStore = { hit: (k, w, l) => inner.hit(k, w, l), reset: (k) => inner.reset(k) }
@@ -251,5 +265,23 @@ describe('Nest: per-route counters', () => {
     expect(await service.get('client')).toBeNull()
     expect(await service.get('client', 'LoginController.login')).toBeNull()
     expect(await call('login')).toBe(200)
+  })
+
+  it('consume counts the module counter, or a route\'s with route; an unknown route is a ConfigError', async () => {
+    class SignupController { signup() {} }
+    HitLimit({ limit: 2 })(SignupController.prototype, 'signup', Object.getOwnPropertyDescriptor(SignupController.prototype, 'signup')!)
+    const options = { limit: 10, key: () => 'client', store: memoryStore() }
+    const guard = new HitLimitGuard(options, new Reflector())
+    const service = new HitLimitService(options)
+    const res: any = { setHeader() {}, status() { return res }, json() { return res } }
+    await guard.canActivate({
+      getHandler: () => SignupController.prototype.signup,
+      getClass: () => SignupController,
+      switchToHttp: () => ({ getRequest: () => ({ ip: '1.2.3.4', headers: {} }), getResponse: () => res })
+    } as any)
+    expect(await service.consume('client')).toMatchObject({ allowed: true, info: { limit: 10, remaining: 9 } })
+    expect(await service.consume('client', {}, 'SignupController.signup')).toMatchObject({ allowed: true, info: { limit: 2, remaining: 0, key: 'SignupController.signup:client' } })
+    expect(await guard.consume('client', {}, 'SignupController.signup')).toMatchObject({ allowed: false })
+    await expect(service.consume('client', {}, 'NoSuch.route')).rejects.toThrow("consume(): no limiter for route 'NoSuch.route'")
   })
 })

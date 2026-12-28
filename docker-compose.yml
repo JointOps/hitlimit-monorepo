@@ -36,7 +36,8 @@ services:
         trap 'exit 0' TERM INT
         while true; do sleep 1; done
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -p 7000 cluster info | grep -q cluster_state:ok"]
+      # Every node: they learn that the cluster is complete one after the other
+      test: ["CMD-SHELL", "for port in 7000 7001 7002; do redis-cli -p $$port cluster info | grep -q cluster_state:ok || exit 1; done"]
       interval: 2s
       timeout: 3s
       retries: 30
@@ -64,7 +65,7 @@ services:
       POSTGRES_USER: hitlimit
       POSTGRES_PASSWORD: hitlimit
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hitlimit -d hitlimit_test"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hitlimit -d hitlimit_test"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -162,12 +163,58 @@ services:
       MYSQL_USER: hitlimit
       MYSQL_PASSWORD: hitlimit
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
-      interval: 5s
+      # A real login, over TCP. The temporary server the image sets itself up with has no TCP,
+      # and a new server refuses this user without TLS (as mysql2 connects) until it has
+      # logged in once with it, as this client does.
+      test: ["CMD", "mysql", "-h", "127.0.0.1", "-uhitlimit", "-phitlimit", "-e", "SELECT 1", "hitlimit_test"]
+      interval: 2s
       timeout: 3s
-      retries: 5
+      retries: 60
     profiles:
       - mysql
+      - test
+      - all
+
+  memcached:
+    image: memcached:1.6-alpine
+    container_name: hitlimit-memcached
+    ports:
+      - "11211:11211"
+    healthcheck:
+      test: ["CMD-SHELL", "echo version | nc -w 1 127.0.0.1 11211 | grep -q VERSION"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    profiles:
+      - memcached
+      - test
+      - all
+
+  # AWS's emulator of DynamoDB. In memory: nothing is kept when it stops.
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    container_name: hitlimit-dynamodb
+    ports:
+      - "8000:8000"
+    command: -jar DynamoDBLocal.jar -inMemory -sharedDb
+    profiles:
+      - dynamodb
+      - test
+      - all
+
+  etcd:
+    image: gcr.io/etcd-development/etcd:v3.6.6
+    container_name: hitlimit-etcd
+    ports:
+      - "2379:2379"
+    command: etcd --listen-client-urls http://0.0.0.0:2379 --advertise-client-urls http://127.0.0.1:2379
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    profiles:
+      - etcd
       - test
       - all
 

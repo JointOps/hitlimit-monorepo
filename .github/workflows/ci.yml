@@ -105,11 +105,23 @@ jobs:
       - name: Build Node.js packages
         run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
 
+      # The prismaStore tests use Prisma clients generated from model-less schemas
+      # (git-ignored). Prisma 7 needs Node 20.19 or newer.
+      - name: Generate the Prisma test clients
+        if: matrix.node-version != 18
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
+
       # A 3-master Redis Cluster in one container (docker-compose.yml, profile cluster).
       # Service containers cannot run the cluster-create step, so it is started here.
       - name: Start Redis Cluster
         if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
+
+      # From docker-compose.yml: etcd and DynamoDB Local need a command line, which service
+      # containers cannot be given.
+      - name: Start Memcached, DynamoDB Local and etcd
+        if: matrix.node-version != 18
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
 
       # The test runner (vitest 4) needs Node 20 or newer. Node 18 is still supported
       # by the package, so it runs a smoke test of the built output with Node's own
@@ -123,6 +135,8 @@ jobs:
       - name: Test Node.js packages
         if: matrix.node-version != 18
         run: pnpm turbo run test --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+        # Every name below must also be listed in `passThroughEnv` of the `test` task in turbo.json,
+        # or turbo (strict env mode) drops it before vitest starts.
         env:
           REDIS_CLUSTER_NODES: 127.0.0.1:7000,127.0.0.1:7001,127.0.0.1:7002
           REDIS_URL: redis://localhost:6379
@@ -138,6 +152,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # Bun package (hitlimit-bun) - uses bun natively
@@ -251,8 +268,15 @@ jobs:
         run: bun run build
 
       - name: Start Redis Cluster
-        if: matrix.node-version != 18
         run: docker compose --profile cluster up -d --wait redis-cluster
+
+      - name: Start Memcached, DynamoDB Local and etcd
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
+
+      # The prismaStore tests of the Bun package use the clients generated in the Node
+      # package, by Node (the Prisma CLI is a devDependency there only).
+      - name: Generate the Prisma test clients
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
 
       - name: Test hitlimit-bun
         working-directory: packages/hitlimit-bun
@@ -272,6 +296,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # Typecheck all packages
@@ -300,6 +327,9 @@ jobs:
       - name: Build and typecheck all
         run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
 
+      - name: Typecheck hitlimit and its compile-time tests
+        run: pnpm --filter @joint-ops/hitlimit typecheck
+
       - name: Install Bun dependencies
         working-directory: packages/hitlimit-bun
         run: bun install
@@ -307,6 +337,67 @@ jobs:
       - name: Typecheck hitlimit-bun
         working-directory: packages/hitlimit-bun
         run: bunx tsc --noEmit
+
+      # The snapshot reads the .d.ts files of all three packages, so hitlimit-bun is built too.
+      - name: Build hitlimit-bun
+        working-directory: packages/hitlimit-bun
+        run: bun run build
+
+      - name: Test the API snapshot script
+        run: node --test scripts/api-snapshot.test.mjs
+
+      - name: Check the public API against the snapshot
+        run: node scripts/api-snapshot.mjs --check
+
+  # ============================================================
+  # Packaging: install the packed packages into an empty project, import every entry
+  # ============================================================
+  pack-check:
+    name: Pack check (${{ matrix.runtime }} ${{ matrix.version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - runtime: node
+            version: 18
+          - runtime: node
+            version: 20
+          - runtime: node
+            version: 22
+          - runtime: bun
+            version: latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      # The Bun job still builds with Node 22; only the import check runs under Bun.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.runtime == 'node' && matrix.version || 22 }}
+          cache: 'pnpm'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Node.js dependencies
+        run: pnpm install
+
+      - name: Build Node.js packages
+        run: pnpm turbo run build --filter=@joint-ops/hitlimit-types --filter=@joint-ops/hitlimit
+
+      - name: Install Bun dependencies
+        working-directory: packages/hitlimit-bun
+        run: bun install
+
+      - name: Build hitlimit-bun
+        working-directory: packages/hitlimit-bun
+        run: bun run build
+
+      - name: Import every entry of the packed packages
+        run: node scripts/pack-check.mjs --runtime ${{ matrix.runtime }}
 
   # ============================================================
   # Build docs (verify no build errors)
@@ -339,3 +430,9 @@ jobs:
           fi
           PAGE_COUNT=$(find docs/dist -name "*.html" | wc -l)
           echo "Built $PAGE_COUNT HTML pages"
+
+      - name: Install Chromium for the docs checks
+        run: pnpm --filter ./docs exec playwright install --with-deps chromium
+
+      - name: Check docs pages and runtime switch
+        run: pnpm --filter ./docs check

@@ -1,6 +1,6 @@
 # hitlimit Benchmarks
 
-Performance benchmarks for hitlimit across every supported framework, store, and runtime, run head to head against each framework's usual rate limiter.
+Performance benchmarks for hitlimit on the frameworks and stores listed below, on Node.js and Bun, run head to head against each framework's usual rate limiter.
 
 ## Latest Results
 
@@ -173,7 +173,7 @@ Two more measurements are taken where they apply:
 
 ### Frameworks × Stores × Runtimes
 
-hitlimit is benchmarked on every framework against all 9 stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL):
+Benchmarks exist for these frameworks against 9 of the 18 stores (memory, SQLite, Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, MySQL). Koa, h3, Node.js `http` and the Web adapter are not benchmarked, and DragonflyDB was not measured again for 2.0.0:
 
 | Runtime | Package | Frameworks |
 |---------|---------|------------|
@@ -213,8 +213,11 @@ How the comparisons are kept honest:
 
 - **Algorithms are hitlimit only.** rate-limiter-flexible (checked in its installed source and README: "It uses a fixed window") and the framework limiters benchmarked here (express-rate-limit, @fastify/rate-limit, hono-rate-limiter, elysia-rate-limit, @nestjs/throttler) implement a fixed window only, so there is no like-for-like competitor for a sliding window or a token bucket on these stores. Their fixed window against hitlimit's is already in the main comparisons. The algorithm table shows what each hitlimit algorithm costs next to its fixed window, nothing more.
 - **Options are hitlimit only** and show the price of a feature on the allowed path: every variant leaves far more room than the benchmark uses, so no request is blocked. A static `cost` stays on the fast path; a cost function, `limits` and `queue` take the full path, and that difference is what the numbers show.
-- **Upstash: same work on both sides.** One call per request that decides allowed or blocked for one key, limit 1,000,000 per minute, and the decision read from the result (`count <= limit` / `.allowed` for hitlimit, `.success` for @upstash/ratelimit). Both sliding windows are the same weighted two-window estimate; both token buckets hold 1,000,000 tokens and refill 1,000,000 per minute. Each library runs with its defaults: @upstash/ratelimit as its README sets it up (ephemeral cache on, timeout 5 s, analytics off), and @upstash/redis **auto-pipelines by default**, so with many calls in flight it batches several commands into one HTTP request while hitlimit sends one request per call. That is a real difference between the libraries, not a benchmark setting, and it shows only in the concurrent columns.
+- **Elysia, blocked requests: the answers differ.** Each library sends its default one: hitlimit a JSON `Response` with the limit and when to retry, elysia-rate-limit the text `rate-limit reached`. Recent Elysia versions copy a `Response` a plugin returns, so the JSON answer costs more to send.
+- **Upstash: same work on both sides.** One call per request that decides allowed or blocked for one key, limit 1,000,000 per minute, and the decision read from the result (`count <= limit` / `.allowed` for hitlimit, `.success` for @upstash/ratelimit). Both sliding windows are the same weighted two-window estimate; both token buckets hold 1,000,000 tokens and refill 1,000,000 per minute. Each library runs with its defaults: @upstash/ratelimit as its README sets it up (ephemeral cache on, timeout 5 s, analytics off), and @upstash/redis **auto-pipelines by default**, so with many calls in flight it batches several commands into one HTTP request. hitlimit 2.0.0, which the published figures measure, sends one request per call: a real difference between the libraries, not a benchmark setting, that shows only in the concurrent columns. Since 2.1 hitlimit also puts calls made in the same turn into one request.
 - **Upstash runs locally.** Both libraries talk to [serverless-redis-http](https://github.com/hiett/serverless-redis-http), an Upstash-compatible REST front for the `redis` container (docker compose service `upstash-http`, port 8079), which @upstash/ratelimit supports. A real Upstash database adds an HTTPS round-trip to a region, so real-world numbers are far lower for both; these show client-side cost and the REST round-trip on one machine. Because each call is an HTTP request, Upstash files use 10,000 calls per run instead of 50,000 (recorded in each file's `config.iterations`).
+- **Memcached, DynamoDB and etcd (2.1): store level only,** against rate-limiter-flexible (`lib/kv.ts`). DynamoDB runs on AWS's local emulator, so its figures compare the two libraries and say nothing about the hosted service. DynamoDB and etcd use 5,000 calls per run instead of 50,000. On etcd, many calls at once on a single key are not measured: rate-limiter-flexible gives up after five lost races.
+- **In the cloud.** The manual `Benchmarks` workflow on GitHub Actions runs each store in its own job. Compare libraries within a job only: two jobs may get different machines.
 - **Redis Cluster: same client.** hitlimit's `redisStore({ cluster: { nodes } })` creates an ioredis `Cluster`; rate-limiter-flexible's `RateLimiterRedis` is given one (`storeClient: new Cluster(nodes)`). Only the fixed window is compared, since that is all rate-limiter-flexible implements.
 - **Network suites run the 10,000-key scenario** (cluster also runs `single-ip`), one call at a time and with 16 and 64 in flight, to keep each file within minutes. Memory suites run every scenario, and `algorithms` adds `blocked-1k` for each algorithm (the rejection path: a 429 through the middleware, `allowed: false` from the store).
 
@@ -271,7 +274,7 @@ hitlimit only, 10,000 unique IPs, every request allowed. Shows what an option co
 | Bun | Token bucket | 1 at a time | ~2.4K | @upstash/ratelimit: ~1.9K | hitlimit 1.3x |
 | Bun | Token bucket | 64 in flight | 9.3K | @upstash/ratelimit: 5.9K | hitlimit 1.6x |
 
-Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit sends one request per call.
+Store level, 10,000 unique IPs, ops/sec, against a local Upstash-compatible REST front. @upstash/redis auto-pipelines by default, so with many calls in flight it batches commands into fewer HTTP requests; hitlimit does the same since 2.1 (2.0.0 sends one request per call).
 <!-- /BENCH:UPSTASH -->
 
 <!-- BENCH:CLUSTER -->
@@ -421,7 +424,7 @@ The Redis, Valkey, DragonflyDB, KiviDB, Postgres, MongoDB, and MySQL benchmarks 
 
 ```bash
 # Start all services (profile all covers redis, valkey, dragonfly, kividb, postgres,
-# mongodb, mysql and the Upstash REST front; the Redis Cluster has its own profile)
+# mongodb, mysql, memcached, dynamodb, etcd and the Upstash REST front; the Redis Cluster has its own profile)
 docker compose --profile all --profile cluster up -d --wait
 
 # Or start individual services
@@ -575,7 +578,7 @@ Flags any benchmark that got >10% slower as a regression. Exits with code 1 if r
 Manual comparison of two specific files:
 
 ```bash
-tsx check-regression.ts results/v1.1.0/node-express-hitlimit-memory.json results/v1.2.0/node-express-hitlimit-memory.json
+tsx check-regression.ts results/v1.5.0/node-express-hitlimit-memory.json results/v2.0.0/node-express-hitlimit-memory.json
 ```
 
 ## How to Add a Competitor
@@ -651,4 +654,4 @@ We don't force `await` on synchronous libraries (that would add fake overhead) a
 | MongoDB | Async | — | — | Async | — |
 | MySQL | Async | — | — | Async | — |
 
-hitlimit is the only library that stays synchronous for synchronous stores. This is an architectural choice, not a benchmark trick.
+Of the libraries in this table, only hitlimit stays synchronous for synchronous stores. This is an architectural choice, not a benchmark trick.

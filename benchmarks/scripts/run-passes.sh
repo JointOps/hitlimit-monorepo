@@ -44,7 +44,7 @@ export BENCH_VERSION=$V
 OUT="$BENCH_DIR/results/v$V"
 mkdir -p "$OUT/runs"
 LOG=${2:-$OUT/runs/run-passes.log}
-STORES=${BENCH_STORES:-"memory sqlite redis valkey dragonfly kividb postgres mongodb mysql redis-cluster upstash"}
+STORES=${BENCH_STORES:-"memory sqlite redis valkey dragonfly kividb postgres mongodb mysql redis-cluster upstash memcached dynamodb etcd"}
 
 log() { echo "$*" | tee -a "$LOG"; }
 

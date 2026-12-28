@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      npm_tag: ${{ steps.version.outputs.npm_tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,6 +37,13 @@ jobs:
           fi
 
           echo "version=$TAG_VERSION" >> $GITHUB_OUTPUT
+
+          # A version with a hyphen (2.1.0-rc.1) is a prerelease: it goes to npm's `next`
+          # tag, so `npm install` keeps giving the last full release
+          case "$TAG_VERSION" in
+            *-*) echo "prerelease=true" >> $GITHUB_OUTPUT; echo "npm_tag=next" >> $GITHUB_OUTPUT ;;
+            *)   echo "prerelease=false" >> $GITHUB_OUTPUT; echo "npm_tag=latest" >> $GITHUB_OUTPUT ;;
+          esac
 
       - name: Verify package versions
         run: |
@@ -158,6 +167,13 @@ jobs:
       - name: Start Redis Cluster
         run: docker compose --profile cluster up -d --wait redis-cluster
 
+      - name: Start Memcached, DynamoDB Local and etcd
+        run: docker compose --profile memcached --profile dynamodb --profile etcd up -d --wait memcached dynamodb etcd
+
+      # Used by the prismaStore tests of both packages (git-ignored)
+      - name: Generate the Prisma test clients
+        run: node packages/hitlimit/test/fixtures/prisma/generate.mjs
+
       - name: Run Node.js tests
         run: pnpm test:node
         env:
@@ -175,6 +191,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
       - name: Run Bun tests
         run: pnpm test:bun
@@ -193,6 +212,9 @@ jobs:
           MYSQL_USER: hitlimit
           MYSQL_PASSWORD: hitlimit
           MYSQL_DATABASE: hitlimit_test
+          DYNAMODB_URL: http://127.0.0.1:8000
+          ETCD_URL: http://127.0.0.1:2379
+          MEMCACHED_URL: 127.0.0.1:11211
 
   # ============================================================
   # PUBLISH
@@ -238,7 +260,7 @@ jobs:
             exit 0
           fi
           cd packages/types
-          npm publish --access public
+          npm publish --access public --tag ${{ needs.validate.outputs.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -266,7 +288,7 @@ jobs:
             exit 0
           fi
           cd packages/hitlimit
-          npm publish --access public
+          npm publish --access public --tag ${{ needs.validate.outputs.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -294,7 +316,7 @@ jobs:
             exit 0
           fi
           cd packages/hitlimit-bun
-          npm publish --access public
+          npm publish --access public --tag ${{ needs.validate.outputs.npm_tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -314,18 +336,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The release notes are this version's section of CHANGELOG.md, not the commit list
+      # The release notes are this version's section of CHANGELOG.md, not the commit list.
+      # A prerelease uses the section of the version it leads to.
       - name: Extract the changelog section
         run: |
           VERSION=${{ needs.validate.outputs.version }}
-          awk -v v="$VERSION" '
+          SECTION=${VERSION%%-*}
+          awk -v v="$SECTION" '
             index($0, "## [" v "]") == 1 { on = 1; next }
             on && /^## \[/ { exit }
             on { print }
           ' CHANGELOG.md > /tmp/release-notes.md
 
           if ! grep -q '[^[:space:]]' /tmp/release-notes.md; then
-            echo "::error::CHANGELOG.md has no section for $VERSION (expected a line starting with \"## [$VERSION]\")"
+            echo "::error::CHANGELOG.md has no section for $SECTION (expected a line starting with \"## [$SECTION]\")"
             exit 1
           fi
 
@@ -338,6 +362,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           name: v${{ needs.validate.outputs.version }}
+          prerelease: ${{ needs.validate.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.validate.outputs.prerelease != 'true' }}
           body_path: /tmp/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

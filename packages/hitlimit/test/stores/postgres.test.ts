@@ -378,6 +378,76 @@ describe('PostgresStore concurrent', () => {
     const overLimit = results.filter(r => r.count > 1)
     expect(overLimit.length).toBe(9)
   })
+
+  const TABLES = ['hits', 'bans', 'violations', 'buckets', 'sliding']
+
+  it('200 concurrent hitWithBan on one key: a ban set mid-burst stops the counting', async () => {
+    if (!isPostgresAvailable) return
+    const prefix = `${testPrefix}_burst_${Math.random().toString(36).slice(2, 8)}`
+    const own = postgresStore({ pool, tablePrefix: prefix })
+    try {
+      const burst = await Promise.all(Array.from({ length: 200 }, () => own.hitWithBan!('burst', 60_000, 100, 50, 60_000)))
+      expect([burst.filter(r => r.count > 0).length, burst.filter(r => r.banned).length, Math.max(...burst.map(r => r.violations))]).toEqual([150, 51, 50])
+      expect((await own.peek!('burst'))!.count).toBe(150)
+      expect(await own.isBanned!('burst')).toBe(true)
+      // A ban is still exactly a ban.
+      const until = (await own.banExpiresAt!('burst'))!
+      expect(await own.hitWithBan!('burst', 60_000, 100, 50, 60_000)).toEqual({ count: 0, resetAt: until, banned: true, violations: 0, banExpiresAt: until })
+      // A key that is not banned stays not banned, whatever the store keeps for it in the bans table.
+      const quiet = []
+      for (let i = 0; i < 3; i++) quiet.push(await own.hitWithBan!('quiet', 60_000, 100, 50, 60_000))
+      expect(quiet.map(r => r.count)).toEqual([1, 2, 3])
+      expect(quiet.some(r => r.banned)).toBe(false)
+      expect(await own.isBanned!('quiet')).toBe(false)
+      expect(await own.banExpiresAt!('quiet')).toBeNull()
+    } finally {
+      own.shutdown?.()
+      for (const n of TABLES) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${n}`)
+    }
+  }, 30_000)
+
+  it('hitWithBan locks hits, then violations, then bans', async () => {
+    if (!isPostgresAvailable) return
+    const prefix = `${testPrefix}_order_${Math.random().toString(36).slice(2, 8)}`
+    const own = postgresStore({ pool, tablePrefix: prefix })
+    const holder = await pool.connect()
+    let held = false
+    try {
+      // Over the limit twice: the key has a row in each of the three tables.
+      expect((await own.hitWithBan!('k', 60_000, 0, 1000, 60_000)).count).toBe(1)
+      expect((await own.hitWithBan!('k', 60_000, 0, 1000, 60_000)).count).toBe(2)
+      for (const n of ['hits', 'violations', 'bans']) {
+        expect(Number((await pool.query(`SELECT count(*) AS n FROM ${prefix}_${n} WHERE key = $1`, ['k'])).rows[0].n)).toBe(1)
+      }
+      await holder.query('BEGIN')
+      held = true
+      await holder.query(`SELECT 1 FROM ${prefix}_violations WHERE key = $1 FOR UPDATE`, ['k'])
+      const pending = own.hitWithBan!('k', 60_000, 0, 1000, 60_000)
+      pending.catch(() => {})
+      // The call takes the hits row and then waits for the violations row.
+      let hitsLocked = false
+      for (const deadline = Date.now() + 2000; !hitsLocked && Date.now() < deadline;) {
+        try {
+          await pool.query(`SELECT 1 FROM ${prefix}_hits WHERE key = $1 FOR UPDATE NOWAIT`, ['k'])
+          await new Promise(resolve => setTimeout(resolve, 10))
+        } catch (err: any) {
+          if (err.code !== '55P03') throw err
+          hitsLocked = true
+        }
+      }
+      expect(hitsLocked).toBe(true)
+      // It does not hold the bans row while it waits.
+      expect((await pool.query(`SELECT 1 FROM ${prefix}_bans WHERE key = $1 FOR UPDATE NOWAIT`, ['k'])).rows.length).toBe(1)
+      await holder.query('COMMIT')
+      held = false
+      expect((await pending).count).toBe(3)
+    } finally {
+      if (held) await holder.query('ROLLBACK').catch(() => {})
+      holder.release()
+      own.shutdown?.()
+      for (const n of TABLES) await pool.query(`DROP TABLE IF EXISTS ${prefix}_${n}`)
+    }
+  }, 30_000)
 })
 
 describe('PostgresStore hitSliding at a window boundary', () => {
