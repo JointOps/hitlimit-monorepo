@@ -246,6 +246,14 @@ app.use(hitlimit({ store: upstashStore() }))                            // Upsta
 
 Import paths and setup: [Node.js README](./packages/hitlimit#stores) · [Bun README](./packages/hitlimit-bun#stores).
 
+## In production
+
+<a href="https://usher.jointops.dev"><img src="./docs/public/usher.svg" width="48" height="48" align="left" alt="Usher"></a>
+
+[**Usher**](https://usher.jointops.dev), cinema ticketing software built with Next.js, runs its rate limits on hitlimit and Postgres. Usher and hitlimit are made by the same people. [How it is set up](https://hitlimit.jointops.dev/docs/examples/usher)
+
+Using hitlimit in your app? Tell us in [Show and tell](https://github.com/JointOps/hitlimit-monorepo/discussions/categories/show-and-tell).
+
 ## For AI agents
 
 Picking a rate limiter for code you are writing? The short version:
