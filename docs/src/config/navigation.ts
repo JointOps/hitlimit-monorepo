@@ -121,6 +121,7 @@ export const pageRuntimes: Record<string, PageRuntime> = {
   '/docs/examples/social': 'node',
   '/docs/examples/gaming': 'node',
   '/docs/examples/cinema': 'node',
+  '/docs/examples/usher': 'node',
   '/docs/bun/examples': 'bun',
   '/docs/bun/examples/saas': 'bun',
   '/docs/bun/examples/auth': 'bun',
@@ -306,6 +307,7 @@ export const nodeNavigation: NavSection[] = [
       { label: 'Social Platform', href: '/docs/examples/social' },
       { label: 'Gaming Backend', href: '/docs/examples/gaming' },
       { label: 'Cinema Booking', href: '/docs/examples/cinema' },
+      { label: 'In Production: Usher', href: '/docs/examples/usher' },
     ],
   },
   {

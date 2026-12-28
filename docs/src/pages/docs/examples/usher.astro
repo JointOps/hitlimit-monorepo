@@ -1,0 +1,126 @@
+---
+import DocsLayout from '../../../layouts/DocsLayout.astro';
+
+// Type-checked and run against @joint-ops/hitlimit 2.1.0 and Postgres 16, with the database up and down
+const limits = `import { createHitLimit, memoryStore } from '@joint-ops/hitlimit/web'
+import { postgresStore } from '@joint-ops/hitlimit/stores/postgres'
+import { pool } from './db'
+
+type Caller = { keyId: string }
+const key = (_request: Request, { keyId }: Caller) => keyId
+const shared = postgresStore({ pool, skipTableCreation: true })
+
+// Busy reads: counted in memory, no database write
+export const reads = createHitLimit<Caller>({
+  key, limit: 1000, window: '1m', group: 'reads', store: memoryStore()
+})
+
+// Bookings: one count for all servers, in memory if Postgres is down
+export const bookings = createHitLimit<Caller>({
+  key, limit: 100, window: '1h', group: 'bookings', store: shared,
+  algorithm: 'sliding-window', fallback: true
+})
+
+// Guessable codes: if they cannot be counted, refuse
+export const codes = createHitLimit<Caller>({
+  key, limit: 5, window: '15m', group: 'codes', store: shared,
+  onStoreError: () => 'deny'
+})`;
+
+const route = `export async function POST(request: Request) {
+  // Your own check comes first
+  const { keyId } = await authenticate(request)
+
+  const { response, headers } = await bookings.limit(request, { keyId })
+  if (response) return response // the 429
+
+  return Response.json(await book(request), { headers })
+}`;
+---
+
+<DocsLayout
+  title="hitlimit in Production: Usher, a Next.js App"
+  description="How Usher, a cinema ticketing app built with Next.js, runs its rate limits on hitlimit: which store counts what, and what happens when the database is down."
+  keywords="hitlimit in production, next.js rate limiting example, postgres rate limiter, rate limit case study, ticketing rate limit"
+>
+  <h1>In Production: Usher</h1>
+
+  <p>
+    <a href="https://usher.jointops.dev" target="_blank" rel="noopener">Usher</a> is cinema management and ticketing
+    software built with Next.js. Staff use it to sell seats, scan tickets and close the till, and cinemas connect their own websites
+    to its API. It has run its rate limits on hitlimit in production since December 2026.
+  </p>
+
+  <p>
+    <strong>Usher and hitlimit are made by the same people.</strong> So this is not an independent review. It shows how
+    we use our own package in an app we run, and why it is set up that way.
+  </p>
+
+  <h2 id="setup">The Setup</h2>
+
+  <table>
+    <thead><tr><th>What is limited</th><th>Where it is counted</th><th>If the database is down</th></tr></thead>
+    <tbody>
+      <tr><td>API reads, such as a seat map that refreshes every few seconds</td><td>Memory, per server</td><td>Not affected</td></tr>
+      <tr><td>API writes, such as holding a seat</td><td>Postgres, sliding window</td><td>Counted in memory until it is back</td></tr>
+      <tr><td>Guessable codes, such as a sign-in code</td><td>Postgres, fixed window</td><td>Refused</td></tr>
+    </tbody>
+  </table>
+
+  <p>Usher uses the <a href="/docs/adapters/web">Web adapter</a> and the <a href="/docs/stores/postgres">Postgres store</a>, on the database it already had. It added no Redis.</p>
+
+  <h2 id="code">The Same Setup in Code</h2>
+
+  <p>A simplified version, not Usher's source. The limits are example numbers.</p>
+
+  <div class="code-block"><pre><code>{limits}</code></pre></div>
+
+  <p>In a Next.js route handler:</p>
+
+  <div class="code-block"><pre><code>{route}</code></pre></div>
+
+  <h2 id="decisions">Decisions Worth Copying</h2>
+
+  <h3 id="reads">Not every limit needs a database</h3>
+  <p>
+    A limit on reads is there to stop a runaway client, so a count per server is good enough. The trade-off: with several
+    servers, a client can get up to the limit on each one. Where the number has to be exact, use a shared store.
+  </p>
+
+  <h3 id="outage">Choose what an outage does, limit by limit</h3>
+  <p>
+    By default hitlimit lets a request through when its store fails. Usher picks something stricter each time. A booking
+    keeps going on a count in memory (<a href="/docs/configuration/fallback"><code>fallback</code></a>), so a fault in the limiter
+    does not stop a sale. A guess at a code is refused, because five guesses on every server is no longer five guesses.
+  </p>
+
+  <h3 id="tables">Create the tables in a migration</h3>
+  <p>
+    With <code>skipTableCreation: true</code> the store never creates or changes tables, so the app's database user does not need permission to.
+    The <a href="/docs/stores/postgres#schema">table definitions</a> go into a migration like any others.
+  </p>
+
+  <h3 id="pool">Set time limits on the connection</h3>
+  <p>
+    Usher gives the limiter its own small connection pool, with a timeout for connecting and for each query. A database that hangs
+    then counts as a failed one, and the outage rule above takes over instead of leaving the request waiting.
+  </p>
+
+  <h2 id="next-steps">Next Steps</h2>
+  <ul>
+    <li><a href="/docs/adapters/web#nextjs-route-handler">Next.js route handlers</a></li>
+    <li><a href="/docs/guides/production">Production deployment</a></li>
+    <li><a href="/docs/examples/cinema">Cinema booking example</a>, with a limit for each step</li>
+  </ul>
+
+  <p>
+    Running hitlimit in your own app? Tell us in
+    <a href="https://github.com/JointOps/hitlimit-monorepo/discussions/categories/show-and-tell" target="_blank" rel="noopener">Show and tell</a>.
+  </p>
+</DocsLayout>
+
+<style>
+  .code-block { margin: 1rem 0; border-radius: 0.75rem; border: 1px solid var(--color-border); background: var(--color-bg-surface); overflow: hidden; }
+  .code-block pre { margin: 0; padding: 1rem; overflow-x: auto; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.7; }
+  .code-block code { background: none !important; border: none !important; padding: 0 !important; }
+</style>
